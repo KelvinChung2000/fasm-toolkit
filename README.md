@@ -131,9 +131,11 @@ PyPI by GitHub Actions:
 - The version is derived from the git tag by `hatch-vcs`, so it never needs to be
   edited by hand.
 
-Publishing requires a `PYPI_TOKEN` repository secret. release-please also needs
-*Allow GitHub Actions to create and approve pull requests*, under *Settings >
-Actions > General*. The release workflow can also be run manually via
+Publishing uses a PyPI
+[trusted publisher](https://docs.pypi.org/trusted-publishers/) for
+`release-please.yml`, so it needs no token. release-please needs *Allow GitHub
+Actions to create and approve pull requests*, under *Settings > Actions >
+General*. The release workflow can also be run manually via
 *workflow_dispatch* to publish the latest tag.
 
 ## Status and roadmap
