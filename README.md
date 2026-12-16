@@ -6,12 +6,11 @@ The parser is built on [Lark](https://github.com/lark-parser/lark). Every operat
 
 ## Installation
 
-The command and the library install from the Git repository. fasm-toolkit is not
-on PyPI until the first release is published.
+fasm-toolkit is on [PyPI](https://pypi.org/project/fasm-toolkit/).
 
 ```
-uv tool install git+https://github.com/KelvinChung2000/fasm-toolkit   # command
-pip install git+https://github.com/KelvinChung2000/fasm-toolkit       # library
+uv tool install fasm-toolkit   # command
+pip install fasm-toolkit       # library
 ```
 
 With [Nix](https://nixos.org/), run the command without installing it or add it
