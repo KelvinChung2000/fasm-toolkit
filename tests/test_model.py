@@ -116,7 +116,7 @@ def test_without_annotations() -> None:
 def test_append_and_extend_are_immutable() -> None:
     file = FasmFile()
     one = file.append(FasmLine(set_feature=SetFasmFeature("a")))
-    assert file.lines == ()  # original unchanged
+    assert file.lines == ()
     assert one.to_string() == "a\n"
     two = one.extend((FasmLine(set_feature=SetFasmFeature("b")),))
     assert two.to_string() == "a\nb\n"
@@ -131,3 +131,9 @@ def test_to_string_and_canonical_bridges() -> None:
 def test_merged_bridge() -> None:
     file = parse_string("a[0] = 1\na[1] = 1")
     assert file.merged().to_string() == "a[1:0] = 2'b11\n"
+
+
+def test_annotation_keeps_written_value_and_resolves_text() -> None:
+    line = parse_string('feat { a = "x\\"y" }').lines[0]
+    assert line.annotations[0].value == r"x\"y"
+    assert line.annotations[0].text == 'x"y'

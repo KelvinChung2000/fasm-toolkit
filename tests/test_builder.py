@@ -1,6 +1,11 @@
 """The generation facade (FasmBuilder) and the bits helper."""
 
+import re
+from collections.abc import Callable
+from importlib import resources
+
 import pytest
+from loguru import logger
 
 from fasm_toolkit import (
     Address,
@@ -11,7 +16,8 @@ from fasm_toolkit import (
     bits,
     parse_string,
 )
-from fasm_toolkit.errors import FasmBuildError
+from fasm_toolkit.dsl.builder import _FEATURE_RE
+from fasm_toolkit.errors import FasmBuildError, FasmError
 
 
 def test_bits_orders_high_then_low() -> None:
@@ -86,7 +92,7 @@ def test_scope_pops_after_block() -> None:
     b = FasmBuilder()
     with b.scope("A"):
         b.enable("X")
-    b.enable("Y")  # outside the scope
+    b.enable("Y")
     names = [line.set_feature.feature for line in b.build()]
     assert names == ["A.X", "Y"]
 
@@ -132,33 +138,10 @@ def test_round_trip_invariant() -> None:
     assert parse_string(file.to_string()) == file
 
 
-# -- validation: no fallbacks, fail loudly ------------------------------------
-
-
-def test_value_too_wide_raises() -> None:
-    with pytest.raises(FasmBuildError, match="one bit"):
-        FasmBuilder().set("F", 42)  # unaddressed, so one bit wide
-
-
-def test_addressed_value_too_wide_raises() -> None:
-    with pytest.raises(FasmBuildError, match="does not fit in width"):
-        FasmBuilder().set("F", 16, width=4)  # 16 needs 5 bits
-
-
-def test_invalid_feature_name_raises() -> None:
-    with pytest.raises(FasmBuildError, match="invalid feature name"):
-        FasmBuilder().enable("0bad")
-
-
 def test_invalid_scope_makes_invalid_name() -> None:
     b = FasmBuilder()
     with pytest.raises(FasmBuildError, match="invalid feature name"), b.scope("0bad"):
         b.enable("X")
-
-
-def test_at_and_width_together_raise() -> None:
-    with pytest.raises(FasmBuildError, match="not both"):
-        FasmBuilder().set("F", 1, at=3, width=4)
 
 
 def test_empty_scope_raises() -> None:
@@ -166,20 +149,8 @@ def test_empty_scope_raises() -> None:
         pass
 
 
-def test_zero_width_raises() -> None:
-    with pytest.raises(FasmBuildError, match="width must be >= 1"):
-        FasmBuilder().set("F", 0, width=0)
-
-
-def test_line_rejects_non_fasmline() -> None:
-    with pytest.raises(FasmBuildError, match="expects a FasmLine"):
-        FasmBuilder().line("not a line")  # type: ignore[arg-type]
-
-
 def test_builder_is_silent_by_default() -> None:
     """The library logs nothing unless the consumer enables it (loguru rule)."""
-    from loguru import logger
-
     logger.disable("fasm_toolkit")
     records: list[str] = []
     sink_id = logger.add(records.append, level="DEBUG")
@@ -188,3 +159,50 @@ def test_builder_is_silent_by_default() -> None:
     finally:
         logger.remove(sink_id)
     assert records == []
+
+
+@pytest.mark.parametrize(
+    ("call", "message"),
+    [
+        (lambda: FasmBuilder().set("F", 42), "one bit"),
+        (lambda: FasmBuilder().set("F", 16, width=4), "does not fit in width"),
+        (lambda: FasmBuilder().set("F", -1, width=4), "negative"),
+        (lambda: FasmBuilder().set("F", 0, width=0), "width must be >= 1"),
+        (lambda: FasmBuilder().set("F", 1, at=3, width=4), "not both"),
+        (lambda: FasmBuilder().enable("F", at=-1), "negative"),
+        (lambda: FasmBuilder().enable("F", at=True), "int or Address"),
+        (lambda: FasmBuilder().enable("0bad"), "invalid feature name"),
+        (lambda: FasmBuilder().comment(" first\nINJECTED.FEATURE"), "newline"),
+        (lambda: FasmBuilder().line("not a line"), "expects a FasmLine"),
+        (lambda: bits(0, 15), "high"),
+    ],
+)
+def test_invalid_builder_call_raises(call: Callable[[], object], message: str) -> None:
+    with pytest.raises(FasmBuildError, match=message) as exc_info:
+        call()
+    assert isinstance(exc_info.value, FasmError)
+
+
+def test_enable_with_width() -> None:
+    feature = FasmBuilder().enable("F", width=8).build()[0].set_feature
+    assert feature.address == Address(low=0, high=7)
+    assert (feature.value, feature.value_format) == (1, None)
+
+
+def test_clear_with_width() -> None:
+    feature = FasmBuilder().clear("F", width=8).build()[0].set_feature
+    assert feature.address == Address(low=0, high=7)
+    assert (feature.value, feature.value_format) == (0, ValueFormat.VERILOG_HEX)
+
+
+def test_extend_accepts_any_iterable() -> None:
+    b = FasmBuilder()
+    b.extend([FasmLine(comment=" a"), FasmLine(comment=" b")])
+    assert len(b.build()) == 2
+
+
+def test_feature_regex_matches_grammar_terminal() -> None:
+    grammar = resources.files("fasm_toolkit.grammar").joinpath("fasm.lark").read_text()
+    match = re.search(r"FEATURE:\s*/(.+)/", grammar)
+    assert match is not None
+    assert _FEATURE_RE.pattern == match.group(1)

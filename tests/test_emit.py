@@ -7,6 +7,7 @@ from fasm_toolkit import (
     FasmLine,
     SetFasmFeature,
     ValueFormat,
+    canonical_features,
     parse_string,
 )
 
@@ -28,7 +29,6 @@ def test_range_emits_high_low() -> None:
 
 
 def test_width_is_derived_from_address_not_literal() -> None:
-    # 5'h1F written at a 32-bit address re-emits with the address width.
     assert parse_string("a[63:32] = 5'h1F").to_string() == "a[63:32] = 32'h1F\n"
 
 
@@ -66,3 +66,28 @@ def test_canonical_expands_and_sorts() -> None:
 
 def test_canonical_drops_zero_values() -> None:
     assert parse_string("a[7:0] = 8'b0").to_string(canonical=True) == "\n"
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (0b1010, [SetFasmFeature("A", 1), SetFasmFeature("A", 3)]),
+        (0b0001, [SetFasmFeature("A")]),
+        (0, []),
+    ],
+)
+def test_canonical_features(value: int, expected: list[SetFasmFeature]) -> None:
+    feature = SetFasmFeature(
+        feature="A",
+        start=0,
+        end=3,
+        value=value,
+        value_format=ValueFormat.VERILOG_BINARY,
+    )
+    assert list(canonical_features(feature)) == expected
+
+
+def test_canonicalize_file_dedupes_and_sorts() -> None:
+    file = parse_string("B[1] = 1\nA\nA")
+    canonical = file.canonical()
+    assert canonical.to_string() == "A\nB[1]\n"

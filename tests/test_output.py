@@ -4,7 +4,7 @@ import pytest
 
 import fasm_toolkit as fasm
 from fasm_toolkit import parse_string
-from fasm_toolkit.output import merge_and_sort
+from fasm_toolkit.output import merge_and_sort, merge_features
 
 
 @pytest.mark.parametrize(
@@ -74,3 +74,48 @@ def test_contradictory_writes_raise_during_merge() -> None:
     lines = fasm.parse_fasm_string("A[1]\nA[1] = 0")
     with pytest.raises(fasm.FasmMergeError):
         fasm.output.merge_and_sort(lines)
+
+
+@pytest.mark.parametrize(
+    ("features", "expected"),
+    [
+        ("A[0]\nA[1]", "A[1:0] = 2'b11\n"),
+        ("A[5]\nA[7]", "A[7:0] = 8'b10100000\n"),
+    ],
+)
+def test_merge_features_packs_bits(features: str, expected: str) -> None:
+    merged = merge_features(parse_string(features).features())
+    assert merged.value_format is fasm.ValueFormat.VERILOG_BINARY
+    assert fasm.FasmFile((fasm.FasmLine(merged),)).to_string() == expected
+
+
+@pytest.mark.parametrize("features", ["A[0]\nB[1]", "A\nB"])
+def test_merge_features_rejects_mixed_names(features: str) -> None:
+    with pytest.raises(fasm.FasmMergeError, match="one feature name"):
+        merge_features(parse_string(features).features())
+
+
+def test_merged_rejects_contradictory_bits() -> None:
+    with pytest.raises(fasm.FasmMergeError) as exc_info:
+        parse_string("A[0] = 1\nA[0] = 0").merged()
+    assert isinstance(exc_info.value, fasm.FasmError)
+
+
+def test_merge_and_sort_merges_and_orders_groups() -> None:
+    file = parse_string("B.x[1] = 1\nA.y\nB.x[0] = 1")
+    result = file.merged()
+    assert result.to_string() == "A.y\n\nB.x[1:0] = 2'b11\n"
+
+
+def test_merge_and_sort_discards_blank_lines() -> None:
+    file = parse_string("A.y\n\n\nA.z")
+    result = file.merged()
+    assert "\n\n" not in result.to_string().strip("\n")
+
+
+def test_merge_and_sort_zero_function_drops_zero_tiles() -> None:
+    file = parse_string("TILE_A.x = 0\nTILE_B.y")
+    result = file.merged(zero_function=lambda name: name.startswith("TILE_A"))
+    text = result.to_string()
+    assert "TILE_A" not in text
+    assert "TILE_B.y" in text

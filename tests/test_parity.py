@@ -1,10 +1,4 @@
-"""Cross-validate output against the reference ``fasm`` library.
-
-These tests run the original library (found in a sibling ``../fasm`` checkout)
-in its own virtualenv via a subprocess and compare its output to ours. They are
-skipped automatically when that checkout or its environment is unavailable, so
-the suite stays self-contained.
-"""
+"""Compare output with the reference ``fasm`` package in a sibling checkout."""
 
 import subprocess
 from pathlib import Path

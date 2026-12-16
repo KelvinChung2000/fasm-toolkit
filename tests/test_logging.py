@@ -44,7 +44,7 @@ def test_configure_logging_debug_writes_to_stderr(
 ) -> None:
     buffer = io.StringIO()
     monkeypatch.setattr(sys, "stderr", buffer)
-    cli_module._configure_logging(2)  # -vv => DEBUG  # noqa: SLF001
+    cli_module._configure_logging(2)  # noqa: SLF001
     try:
         parse_string("a = 1")
     finally:
@@ -58,9 +58,9 @@ def test_configure_logging_default_suppresses_debug(
 ) -> None:
     buffer = io.StringIO()
     monkeypatch.setattr(sys, "stderr", buffer)
-    cli_module._configure_logging(0)  # default => WARNING  # noqa: SLF001
+    cli_module._configure_logging(0)  # noqa: SLF001
     try:
-        parse_string("a = 1")  # only emits debug-level logs
+        parse_string("a = 1")
     finally:
         logger.remove()
         logger.disable("fasm_toolkit")
