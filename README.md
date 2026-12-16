@@ -4,6 +4,28 @@ A modern parser and manipulation toolkit for the [FPGA Assembly (FASM)](https://
 
 It is a clean-room successor to the reference [`fasm`](https://github.com/chipsalliance/fasm) library. The core parser is built on [Lark](https://github.com/lark-parser/lark), and all manipulation happens on a small, typed intermediate representation (IR). Output is byte-for-byte compatible with the reference library (verified by the parity tests).
 
+## Installation
+
+The command and the library install from the Git repository. fasm-toolkit is not
+on PyPI until the first release is published.
+
+```
+uv tool install git+https://github.com/KelvinChung2000/fasm-toolkit   # command
+pip install git+https://github.com/KelvinChung2000/fasm-toolkit       # library
+```
+
+With [Nix](https://nixos.org/), run the command without installing it or add it
+to a profile.
+
+```
+nix run github:KelvinChung2000/fasm-toolkit -- format FILE
+nix profile add github:KelvinChung2000/fasm-toolkit
+```
+
+The flake's `overlays.default` adds `fasm-toolkit` to nixpkgs and to every
+Python package set, for example `python313Packages.fasm-toolkit`. Without flakes,
+`nix-build` in a checkout builds the command against `<nixpkgs>`.
+
 ## Pipeline
 
 The library follows a `parse -> IR -> manipulate -> emit` flow.
@@ -88,6 +110,9 @@ uv sync --extra docs && uv run sphinx-build -b html docs docs/_build/html  # doc
 
 Install the git hooks with `uv run pre-commit install`.
 
+With Nix, `nix develop` opens a shell with the dependencies, `pytest`, `ruff` and
+`ty`. `nix flake check` builds the package and runs the test suite.
+
 The parity tests in `tests/test_parity.py` compare output against a reference
 `fasm` checkout in a sibling `../fasm` directory and are skipped when it is not
 present.
@@ -106,8 +131,10 @@ PyPI by GitHub Actions:
 - The version is derived from the git tag by `hatch-vcs`, so it never needs to be
   edited by hand.
 
-Publishing requires a `PYPI_TOKEN` repository secret. The release workflow can
-also be run manually via *workflow_dispatch* to publish the latest tag.
+Publishing requires a `PYPI_TOKEN` repository secret. release-please also needs
+*Allow GitHub Actions to create and approve pull requests*, under *Settings >
+Actions > General*. The release workflow can also be run manually via
+*workflow_dispatch* to publish the latest tag.
 
 ## Status and roadmap
 
