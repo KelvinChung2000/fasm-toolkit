@@ -30,6 +30,18 @@
    :members: canonicalize, canonical_set_features, merge_features, merge_and_sort
 ```
 
+## Reference `fasm` interface
+
+```{eval-rst}
+.. automodule:: fasm_toolkit.compat
+   :members:
+```
+
+```{eval-rst}
+.. automodule:: fasm_toolkit.compat.output
+   :members:
+```
+
 ## eDSL: generation
 
 ```{eval-rst}
