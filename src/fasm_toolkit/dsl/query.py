@@ -1,7 +1,7 @@
 """Editing facade: select lines of an existing file and transform only those.
 
 Editing is format preserving and functional. :func:`edit` wraps an immutable
-:class:`~fasm_toolkit.ir.FasmFile` in an :class:`Editor`. :meth:`Editor.select`
+:class:`~fasm_toolkit.file.FasmFile` in an :class:`Editor`. :meth:`Editor.select`
 returns a :class:`Selection`, a view of the matching line indices. Each
 selection transform produces a brand new :class:`Editor` over a new file, with
 only the selected lines changed and everything else, comments, annotations, and
@@ -18,26 +18,24 @@ ordering included, left exactly as it was.
 """
 
 from collections.abc import Callable, Iterable, Iterator
-from dataclasses import replace
 
 from loguru import logger
 
 from fasm_toolkit.dsl.builder import (
-    build_feature_value,
-    check_value_fits,
+    check_feature,
     coerce_lines,
     default_value_format,
     validate_annotation_name,
     validate_feature_name,
 )
-from fasm_toolkit.emit import line_to_string
+from fasm_toolkit.emit import fasm_line_to_string
 from fasm_toolkit.errors import FasmBuildError
-from fasm_toolkit.ir import (
+from fasm_toolkit.file import FasmFile
+from fasm_toolkit.model import (
     Address,
     Annotation,
-    FasmFile,
     FasmLine,
-    SetFeature,
+    SetFasmFeature,
     ValueFormat,
 )
 
@@ -58,26 +56,28 @@ def _matches(
 ) -> bool:
     """Return whether ``line`` satisfies every supplied criterion (logical AND)."""
     if prefix is not None and (
-        line.feature is None or not line.feature.name.startswith(prefix)
+        line.set_feature is None or not line.set_feature.feature.startswith(prefix)
     ):
         return False
-    if name is not None and (line.feature is None or line.feature.name != name):
+    if name is not None and (
+        line.set_feature is None or line.set_feature.feature != name
+    ):
         return False
     if has_annotation is not None and not any(
-        a.name == has_annotation for a in line.annotations
+        a.name == has_annotation for a in line.annotations or ()
     ):
         return False
     return predicate is None or predicate(line)
 
 
-def _require_feature(line: FasmLine, op: str) -> SetFeature:
-    if line.feature is None:
+def _require_feature(line: FasmLine, op: str) -> SetFasmFeature:
+    if line.set_feature is None:
         raise FasmBuildError(
             f"{op} requires a feature line, but selected line "
-            f"{line_to_string(line)!r} has none; narrow the selection "
+            f"{next(fasm_line_to_string(line))!r} has none; narrow the selection "
             f"(e.g. with prefix= or name=)"
         )
-    return line.feature
+    return line.set_feature
 
 
 class Editor:
@@ -221,13 +221,13 @@ class Selection:
             feature = _require_feature(line, "set_value")
             if fmt is not None:
                 chosen = fmt
-            elif feature.value is not None:
-                chosen = feature.value.format
+            elif feature.value_format is not None:
+                chosen = feature.value_format
             else:
                 chosen = default_value_format(feature.address)
-            new_feature = replace(feature, value=build_feature_value(value, chosen))
-            check_value_fits(new_feature)
-            return replace(line, feature=new_feature)
+            new_feature = feature._replace(value=value, value_format=chosen)
+            check_feature(new_feature)
+            return line._replace(set_feature=new_feature)
 
         return self._apply(transform)
 
@@ -240,9 +240,9 @@ class Selection:
 
         def transform(line: FasmLine) -> FasmLine:
             feature = _require_feature(line, "set_address")
-            new_feature = replace(feature, address=address)
-            check_value_fits(new_feature)
-            return replace(line, feature=new_feature)
+            new_feature = feature.with_address(address)
+            check_feature(new_feature)
+            return line._replace(set_feature=new_feature)
 
         return self._apply(transform)
 
@@ -251,8 +251,8 @@ class Selection:
 
         def transform(line: FasmLine) -> FasmLine:
             feature = _require_feature(line, "rename")
-            new_name = validate_feature_name(fn(feature.name))
-            return replace(line, feature=replace(feature, name=new_name))
+            new_name = validate_feature_name(fn(feature.feature))
+            return line._replace(set_feature=feature._replace(feature=new_name))
 
         return self._apply(transform)
 
@@ -266,10 +266,10 @@ class Selection:
         validate_annotation_name(name)
         if "\n" in value or "\r" in value:
             raise FasmBuildError("annotation value must not contain a newline")
-        annotation = Annotation(name, value)
+        annotation = Annotation.from_text(name, value)
 
         def transform(line: FasmLine) -> FasmLine:
-            return replace(line, annotations=line.annotations + (annotation,))
+            return line._replace(annotations=(*(line.annotations or ()), annotation))
 
         return self._apply(transform)
 

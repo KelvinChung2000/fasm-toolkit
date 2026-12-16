@@ -1,12 +1,11 @@
-"""The compat module against the reference ``fasm`` package's behaviour."""
+"""The interface shared with openXC7's ``fasm`` package."""
 
 from pathlib import Path
 
 import pytest
 from conftest import EXAMPLES, example
 
-from fasm_toolkit import compat as fasm
-from fasm_toolkit import parse_file
+import fasm_toolkit as fasm
 
 BINARY = fasm.ValueFormat.VERILOG_BINARY
 DECIMAL = fasm.ValueFormat.VERILOG_DECIMAL
@@ -45,7 +44,7 @@ def test_parse_returns_reference_tuples(
     annotations: tuple[tuple[str, str], ...] | None,
     comment: str | None,
 ) -> None:
-    assert fasm.parse_fasm_string(text) == [(set_feature, annotations, comment)]
+    assert list(fasm.parse_fasm_string(text)) == [(set_feature, annotations, comment)]
 
 
 def test_reference_field_names() -> None:
@@ -96,7 +95,7 @@ def test_feature_output_helpers(
 def test_canonical_format_check_rejects_noncanonical_features(text: str) -> None:
     feature = fasm.parse_fasm_string(text)[0].set_feature
     assert feature is not None
-    with pytest.raises(AssertionError):
+    with pytest.raises(fasm.FasmValidationError):
         fasm.set_feature_to_str(feature, check_if_canonical=True)
 
 
@@ -134,12 +133,13 @@ def test_line_to_string_yields_strings(canonical: bool, expected: list[str]) -> 
 
 @pytest.mark.parametrize("canonical", [False, True])
 @pytest.mark.parametrize("name", EXAMPLES)
-def test_tuple_to_string_matches_native_output(name: str, canonical: bool) -> None:
-    path = example(name)
-    model = fasm.parse_fasm_filename(str(path))
-    assert fasm.fasm_tuple_to_string(model, canonical=canonical) == parse_file(
-        path
-    ).to_string(canonical=canonical)
+def test_tuple_to_string_accepts_files_and_iterators(
+    name: str, canonical: bool
+) -> None:
+    model = fasm.parse_fasm_filename(str(example(name)))
+    expected = model.to_string(canonical=canonical)
+    assert fasm.fasm_tuple_to_string(model, canonical=canonical) == expected
+    assert fasm.fasm_tuple_to_string(iter(model), canonical=canonical) == expected
 
 
 @pytest.mark.parametrize("text", ["a b", "a = 2", "a[0:3] = 1"])
@@ -154,7 +154,7 @@ def test_rejected_input_reports_a_parse_error(tmp_path: Path, text: str) -> None
 
 def test_overflowing_tuple_is_rejected() -> None:
     feature = fasm.SetFasmFeature("a", 0, 1, 4, BINARY)
-    with pytest.raises(AssertionError):
+    with pytest.raises(fasm.FasmValidationError):
         list(fasm.canonical_features(feature))
-    with pytest.raises(AssertionError):
+    with pytest.raises(fasm.FasmValidationError):
         list(fasm.fasm_line_to_string(fasm.FasmLine(feature, None, None)))

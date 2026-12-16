@@ -1,27 +1,27 @@
-"""Output of the reference FASM grouping and merging functions."""
+"""Grouping, merging and sorting of FASM lines."""
 
 import pytest
 
-from fasm_toolkit import compat as fasm
+import fasm_toolkit as fasm
 from fasm_toolkit import parse_string
-from fasm_toolkit.compat.output import merge_and_sort
+from fasm_toolkit.output import merge_and_sort
 
 
 @pytest.mark.parametrize(
     ("text", "comment", "annotation", "blank"),
     [
-        ("#", "", None, True),
-        ("# text", " text", None, False),
+        ("#", False, False, True),
+        ("# text", True, False, False),
         ('{ x = "v" }', False, True, False),
         ('{ x = "v" } # note', False, False, False),
         ("A # note", False, False, False),
     ],
 )
 def test_line_classification(
-    text: str, comment: str | bool, annotation: bool | None, blank: bool
+    text: str, comment: bool, annotation: bool, blank: bool
 ) -> None:
     (line,) = fasm.parse_fasm_string(text)
-    assert fasm.output.is_only_comment(line) == comment
+    assert fasm.output.is_only_comment(line) is comment
     assert fasm.output.is_only_annotation(line) is annotation
     assert fasm.output.is_blank_line(line) is blank
 
@@ -44,7 +44,7 @@ def test_merge_and_sort(source: str, expected: str) -> None:
     assert fasm.fasm_tuple_to_string(merged) == expected
 
 
-def test_reference_comment_group_repetition_is_confined_to_compat() -> None:
+def test_merged_file_keeps_each_comment_group_once() -> None:
     source = "# lead\nT.B\n# next\nT.A"
     merged = fasm.output.merge_and_sort(fasm.parse_fasm_string(source))
     expected = "# next\nT.A\n# lead\nT.B\n"
@@ -72,5 +72,5 @@ def test_merge_features_returns_binary_reference_tuple() -> None:
 
 def test_contradictory_writes_raise_during_merge() -> None:
     lines = fasm.parse_fasm_string("A[1]\nA[1] = 0")
-    with pytest.raises(AssertionError):
+    with pytest.raises(fasm.FasmMergeError):
         fasm.output.merge_and_sort(lines)

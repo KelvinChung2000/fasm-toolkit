@@ -6,7 +6,7 @@ Run it:
 
 ``edit(file)`` selects lines by prefix, name, predicate, or annotation, then
 transforms only those. Comments, annotations, ordering, and unselected lines are
-preserved byte for byte because the IR is format preserving.
+preserved byte for byte because every line keeps its written form.
 """
 
 from fasm_toolkit import FasmBuilder, FasmLine, edit, parse_string

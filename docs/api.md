@@ -1,44 +1,39 @@
 # API reference
 
-## IR
+## Files
 
 ```{eval-rst}
-.. automodule:: fasm_toolkit.ir
+.. automodule:: fasm_toolkit.file
    :members:
-   :undoc-members:
-   :show-inheritance:
+```
+
+## Lines
+
+```{eval-rst}
+.. automodule:: fasm_toolkit.model
+   :members:
 ```
 
 ## Parsing
 
 ```{eval-rst}
 .. automodule:: fasm_toolkit.parser
-   :members: parse_string, parse_file
+   :members: parse_fasm_string, parse_fasm_filename
 ```
 
-## Emitting
+`parse_string` and `parse_file` are shorter names for the same two functions.
+
+## Writing
 
 ```{eval-rst}
 .. automodule:: fasm_toolkit.emit
    :members:
 ```
 
-## Transforms
+## Merging
 
 ```{eval-rst}
-.. automodule:: fasm_toolkit.transform
-   :members: canonicalize, canonical_set_features, merge_features, merge_and_sort
-```
-
-## Reference `fasm` interface
-
-```{eval-rst}
-.. automodule:: fasm_toolkit.compat
-   :members:
-```
-
-```{eval-rst}
-.. automodule:: fasm_toolkit.compat.output
+.. automodule:: fasm_toolkit.output
    :members:
 ```
 

@@ -1,6 +1,6 @@
 """The FASM++ embedded DSL: generate and edit FASM with full Python power.
 
-Two facades sit on top of the immutable IR:
+Two facades sit on top of the immutable :class:`FasmFile`:
 
 * :class:`~fasm_toolkit.dsl.builder.FasmBuilder` generates FASM from scratch,
   with scoped dotted names, value formatting, and width validation.

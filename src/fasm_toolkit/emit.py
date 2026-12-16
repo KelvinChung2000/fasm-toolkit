@@ -1,103 +1,113 @@
-"""Serialise the IR back to FASM text.
+"""Write FASM lines as text.
 
-Two forms are produced:
-
-* default - reproduces each line, preserving value formats, annotations, and
-  comments. Whitespace is normalised to single spaces, so the output is not
-  byte-identical to a hand-written file, but re-parsing it yields equal IR.
-* canonical - the F4PGA canonical form: every set bit on its own line as a
-  width-one, value-one feature, de-duplicated and sorted.
+The default form keeps value formats, annotations and comments. The canonical
+form has one line per set bit, sorted and without duplicates.
 """
 
-from fasm_toolkit.ir import (
-    Address,
-    Annotation,
-    FasmFile,
-    FasmLine,
-    FeatureValue,
-    SetFeature,
-    ValueFormat,
-)
+import re
+from collections.abc import Iterable, Iterator
+
+from fasm_toolkit.errors import FasmValidationError
+from fasm_toolkit.model import Annotation, FasmLine, SetFasmFeature, ValueFormat
 
 __all__ = [
-    "to_string",
-    "line_to_string",
-    "set_feature_to_string",
-    "feature_value_to_string",
-    "escape_annotation_value",
+    "canonical_features",
+    "fasm_line_to_string",
+    "fasm_tuple_to_string",
+    "fasm_value_to_str",
+    "set_feature_to_str",
+    "set_feature_width",
 ]
 
+_ANNOTATION_VALUE = re.compile(r'(?:[^"\\\n]|\\["\\])*')
 
-def feature_value_to_string(value: FeatureValue, width: int) -> str:
-    """Render a value. Sized formats use ``width`` (taken from the address)."""
-    v = value.value
-    match value.format:
+
+def fasm_value_to_str(value: int, width: int, value_format: ValueFormat) -> str:
+    """Render a value in the requested format and bit width."""
+    match value_format:
         case ValueFormat.PLAIN:
-            return str(v)
+            return str(value)
         case ValueFormat.VERILOG_HEX:
-            return f"{width}'h{v:X}"
+            return f"{width}'h{value:X}"
         case ValueFormat.VERILOG_DECIMAL:
-            return f"{width}'d{v}"
+            return f"{width}'d{value}"
         case ValueFormat.VERILOG_OCTAL:
-            return f"{width}'o{v:o}"
+            return f"{width}'o{value:o}"
         case ValueFormat.VERILOG_BINARY:
-            return f"{width}'b{v:b}"
-    raise ValueError(f"unknown value format: {value.format!r}")  # pragma: no cover
+            return f"{width}'b{value:b}"
 
 
-def _address_to_string(address: Address) -> str:
-    if address.high is None:
-        return f"[{address.low}]"
-    return f"[{address.high}:{address.low}]"
+def set_feature_width(set_feature: SetFasmFeature) -> int:
+    """Return the number of bits a feature addresses."""
+    return set_feature.width
 
 
-def set_feature_to_string(feature: SetFeature) -> str:
-    """Render a feature assignment, e.g. ``a[3:0] = 4'b1010``."""
-    out = feature.name
-    if feature.address is not None:
-        out += _address_to_string(feature.address)
-    if feature.value is not None:
-        out += " = " + feature_value_to_string(feature.value, feature.width)
-    return out
+def canonical_features(set_feature: SetFasmFeature) -> Iterator[SetFasmFeature]:
+    """Yield one width-one, value-one feature per set bit."""
+    set_feature.checked_width()
+    base = set_feature.start or 0
+    for offset in range(set_feature.value.bit_length()):
+        if set_feature.value >> offset & 1:
+            yield SetFasmFeature(set_feature.feature, base + offset or None)
 
 
-def escape_annotation_value(value: str) -> str:
-    """Escape backslashes and double quotes in a FASM annotation value."""
-    return value.replace("\\", "\\\\").replace('"', '\\"')
+def set_feature_to_str(
+    set_feature: SetFasmFeature, check_if_canonical: bool = False
+) -> str:
+    """Render a feature assignment, e.g. ``a[3:0] = 4'b1010``.
+
+    Raises FasmValidationError if the text could not represent the feature, or
+    if ``check_if_canonical`` is set and the feature is not canonical.
+    """
+    name, start, end, value, value_format = set_feature
+    width = set_feature.checked_width()
+    if check_if_canonical and (
+        end is not None or start == 0 or value_format is not None
+    ):
+        raise FasmValidationError(f"feature is not canonical: {set_feature}")
+    if end is not None:
+        name += f"[{end}:{start}]"
+    elif start is not None:
+        name += f"[{start}]"
+    if value_format is not None:
+        return f"{name} = {fasm_value_to_str(value, width, value_format)}"
+    if value != 1:
+        raise FasmValidationError(f"value {value} needs a value_format: {set_feature}")
+    return name
 
 
-def _annotations_to_string(annotations: tuple[Annotation, ...]) -> str:
-    body = ", ".join(
-        f'{a.name} = "{escape_annotation_value(a.value)}"' for a in annotations
-    )
-    return f"{{ {body} }}"
+def _annotation_to_str(annotation: Annotation) -> str:
+    name, value = annotation
+    if _ANNOTATION_VALUE.fullmatch(value) is None:
+        raise FasmValidationError(
+            f"annotation {name} has an unescaped value {value!r}; "
+            f"build it with Annotation.from_text()"
+        )
+    return f'{name} = "{value}"'
 
 
-def line_to_string(line: FasmLine) -> str:
-    """Render a whole line: feature, annotations, and comment, space-joined."""
-    parts: list[str] = []
-    if line.feature is not None:
-        parts.append(set_feature_to_string(line.feature))
-    if line.annotations:
-        parts.append(_annotations_to_string(line.annotations))
-    if line.comment is not None:
-        parts.append("#" + line.comment)
-    return " ".join(parts)
-
-
-def to_string(file: FasmFile, *, canonical: bool = False) -> str:
-    """Serialise a :class:`FasmFile` to FASM text (always newline-terminated)."""
+def fasm_line_to_string(fasm_line: FasmLine, canonical: bool = False) -> Iterator[str]:
+    """Yield the line as text, or one string per set bit when ``canonical``."""
+    set_feature, annotations, comment = fasm_line
     if canonical:
-        return _to_canonical_string(file)
-    lines = [line_to_string(line) for line in file.lines]
-    return "\n".join(lines) + "\n"
+        if set_feature is not None:
+            yield from map(set_feature_to_str, canonical_features(set_feature))
+        return
+    parts: list[str] = []
+    if set_feature is not None:
+        parts.append(set_feature_to_str(set_feature))
+    if annotations:
+        parts.append(f"{{ {', '.join(map(_annotation_to_str, annotations))} }}")
+    if comment is not None:
+        parts.append(f"#{comment}")
+    yield " ".join(parts)
 
 
-def _to_canonical_string(file: FasmFile) -> str:
-    from fasm_toolkit.transform import canonical_set_features
-
-    strings: set[str] = set()
-    for feature in file.features():
-        for canonical in canonical_set_features(feature):
-            strings.add(set_feature_to_string(canonical))
-    return "\n".join(sorted(strings)) + "\n"
+def fasm_tuple_to_string(model: Iterable[FasmLine], canonical: bool = False) -> str:
+    """Return the lines as FASM text, sorted and unique when ``canonical``."""
+    lines = (
+        text
+        for line in model
+        for text in fasm_line_to_string(line, canonical=canonical)
+    )
+    return "\n".join(sorted(set(lines)) if canonical else lines) + "\n"

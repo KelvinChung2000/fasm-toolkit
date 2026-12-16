@@ -1,16 +1,13 @@
-"""Emission of IR back to FASM text."""
+"""Writing lines back to FASM text."""
 
 import pytest
 
 from fasm_toolkit import (
-    Address,
     FasmFile,
     FasmLine,
-    FeatureValue,
-    SetFeature,
+    SetFasmFeature,
     ValueFormat,
     parse_string,
-    to_string,
 )
 
 
@@ -45,7 +42,7 @@ def test_width_is_derived_from_address_not_literal() -> None:
     ],
 )
 def test_value_format_emission(fmt: ValueFormat, expected: str) -> None:
-    file = FasmFile((FasmLine(SetFeature("a", Address(0, 7), FeatureValue(255, fmt))),))
+    file = FasmFile((FasmLine(SetFasmFeature("a", 0, 7, 255, fmt)),))
     assert file.to_string() == expected
 
 
@@ -60,7 +57,6 @@ def test_comment_only_emission() -> None:
 
 def test_blank_file_emits_single_newline() -> None:
     assert FasmFile().to_string() == "\n"
-    assert to_string(FasmFile()) == "\n"
 
 
 def test_canonical_expands_and_sorts() -> None:

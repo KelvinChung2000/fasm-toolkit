@@ -11,7 +11,6 @@ from fasm_toolkit import (
     Address,
     FasmBuilder,
     FasmLine,
-    FeatureValue,
     ValueFormat,
     bits,
     edit,
@@ -29,8 +28,8 @@ def test_add_annotation_with_quote_round_trips() -> None:
         .add_annotation("net", 'a"b')
         .commit()
     )
-    assert out[0].annotations[0].value == 'a"b'  # logical value preserved
-    assert parse_string(out.to_string()) == out  # and it re-parses to equal IR
+    assert out[0].annotations[0].text == 'a"b'
+    assert parse_string(out.to_string()) == out  # and it parses back to an equal file
 
 
 def test_add_annotation_with_backslash_round_trips() -> None:
@@ -40,13 +39,14 @@ def test_add_annotation_with_backslash_round_trips() -> None:
         .add_annotation("path", "C:\\tmp")
         .commit()
     )
-    assert out[0].annotations[0].value == "C:\\tmp"
+    assert out[0].annotations[0].text == "C:\\tmp"
     assert parse_string(out.to_string()) == out
 
 
-def test_parser_unescapes_annotation_value() -> None:
+def test_annotation_keeps_written_value_and_resolves_text() -> None:
     line = parse_string('feat { a = "x\\"y" }').lines[0]
-    assert line.annotations[0].value == 'x"y'
+    assert line.annotations[0].value == r"x\"y"
+    assert line.annotations[0].text == 'x"y'
 
 
 def test_emit_escapes_annotation_value() -> None:
@@ -98,11 +98,11 @@ def test_bool_at_rejected() -> None:
 
 
 def test_merge_features_mixed_names_raises_merge_error() -> None:
-    from fasm_toolkit import SetFeature
-    from fasm_toolkit.transform import merge_features
+    from fasm_toolkit import SetFasmFeature
+    from fasm_toolkit.output import merge_features
 
     with pytest.raises(FasmMergeError):
-        merge_features([SetFeature("A"), SetFeature("B")])
+        merge_features([SetFasmFeature("A"), SetFasmFeature("B")])
 
 
 def test_authoring_errors_are_all_fasm_errors() -> None:
@@ -145,7 +145,7 @@ def test_selection_insert_after_is_chainable() -> None:
         .insert_after(extra)
         .commit()
     )
-    names = [line.feature.name for line in out.feature_lines()]
+    names = [line.set_feature.feature for line in out.feature_lines()]
     assert names.index("TILE_X0Y0.EXTRA") == names.index("TILE_X0Y0.MUX.SEL0") + 1
 
 
@@ -193,15 +193,15 @@ def test_insert_after_accepts_single_line() -> None:
 
 
 def test_enable_with_width() -> None:
-    feature = FasmBuilder().enable("F", width=8).build()[0].feature
+    feature = FasmBuilder().enable("F", width=8).build()[0].set_feature
     assert feature.address == Address(low=0, high=7)
-    assert feature.value is None
+    assert (feature.value, feature.value_format) == (1, None)
 
 
 def test_clear_with_width() -> None:
-    feature = FasmBuilder().clear("F", width=8).build()[0].feature
+    feature = FasmBuilder().clear("F", width=8).build()[0].set_feature
     assert feature.address == Address(low=0, high=7)
-    assert feature.value == FeatureValue(0, ValueFormat.VERILOG_HEX)
+    assert (feature.value, feature.value_format) == (0, ValueFormat.VERILOG_HEX)
 
 
 def test_extend_accepts_any_iterable() -> None:

@@ -43,7 +43,7 @@ def test_parse_command_dumps_ir(tmp_path: Path) -> None:
     file = _write(tmp_path, "feat\n")
     result = runner.invoke(app, ["parse", str(file)])
     assert result.exit_code == 0
-    assert "SetFeature" in result.stdout
+    assert "SetFasmFeature" in result.stdout
 
 
 def test_missing_file_is_an_error() -> None:

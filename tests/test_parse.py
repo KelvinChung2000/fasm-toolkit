@@ -1,4 +1,4 @@
-"""Parsing FASM text into the IR."""
+"""Parsing FASM text."""
 
 import pytest
 from conftest import example
@@ -7,8 +7,7 @@ from fasm_toolkit import (
     Address,
     Annotation,
     FasmLine,
-    FeatureValue,
-    SetFeature,
+    SetFasmFeature,
     ValueFormat,
     parse_file,
     parse_string,
@@ -40,17 +39,16 @@ def test_comment_preserves_trailing_whitespace() -> None:
 def test_implicit_one_feature() -> None:
     file = parse_file(example("feature_only.fasm"))
     assert file.lines == (
-        FasmLine(feature=SetFeature(name="EXAMPLE_FEATURE.X0.Y0.BLAH")),
+        FasmLine(set_feature=SetFasmFeature(feature="EXAMPLE_FEATURE.X0.Y0.BLAH")),
     )
-    # No value object: implicit one carries no FeatureValue.
-    assert file.lines[0].feature.value is None
+    assert file.lines[0].set_feature.value_format is None
 
 
 def test_explicit_one_differs_from_implicit_one() -> None:
-    implicit = parse_string("feat").lines[0].feature
-    explicit = parse_string("feat = 1").lines[0].feature
-    assert implicit.value is None
-    assert explicit.value == FeatureValue(1, ValueFormat.PLAIN)
+    implicit = parse_string("feat").lines[0].set_feature
+    explicit = parse_string("feat = 1").lines[0].set_feature
+    assert (implicit.value, implicit.value_format) == (1, None)
+    assert (explicit.value, explicit.value_format) == (1, ValueFormat.PLAIN)
 
 
 @pytest.mark.parametrize("newline", ["\n", "\r\n"])
@@ -60,23 +58,23 @@ def test_feature_runs_preserve_line_boundaries(newline: str) -> None:
         [*names, "", "\tA  ", "A", "# route  ", 'B[2] { x = "y" } # tail', "C"]
     )
     assert parse_string(text).lines == (
-        *(FasmLine(SetFeature(name)) for name in names),
-        FasmLine(SetFeature("A")),
-        FasmLine(SetFeature("A")),
+        *(FasmLine(SetFasmFeature(name)) for name in names),
+        FasmLine(SetFasmFeature("A")),
+        FasmLine(SetFasmFeature("A")),
         FasmLine(comment=" route  "),
-        FasmLine(SetFeature("B", Address(2)), (Annotation("x", "y"),), " tail"),
-        FasmLine(SetFeature("C")),
+        FasmLine(SetFasmFeature("B", 2), (Annotation("x", "y"),), " tail"),
+        FasmLine(SetFasmFeature("C")),
     )
 
 
 def test_single_bit_address() -> None:
-    feature = parse_string("a.b.INIT[17]").lines[0].feature
+    feature = parse_string("a.b.INIT[17]").lines[0].set_feature
     assert feature.address == Address(low=17, high=None)
     assert feature.address.width == 1
 
 
 def test_range_address_high_low_order() -> None:
-    feature = parse_string("a[63:32] = 32'h1").lines[0].feature
+    feature = parse_string("a[63:32] = 32'h1").lines[0].set_feature
     assert feature.address == Address(low=32, high=63)
     assert feature.address.width == 32
 
@@ -94,23 +92,23 @@ def test_range_address_high_low_order() -> None:
 def test_value_formats(
     text: str, expected_value: int, expected_format: ValueFormat
 ) -> None:
-    value = parse_string(text).lines[0].feature.value
-    assert value == FeatureValue(expected_value, expected_format)
+    feature = parse_string(text).lines[0].set_feature
+    assert (feature.value, feature.value_format) == (expected_value, expected_format)
 
 
 def test_unsized_value() -> None:
-    value = parse_string("a[7:0] = 'hFF").lines[0].feature.value
-    assert value == FeatureValue(255, ValueFormat.VERILOG_HEX)
+    feature = parse_string("a[7:0] = 'hFF").lines[0].set_feature
+    assert (feature.value, feature.value_format) == (255, ValueFormat.VERILOG_HEX)
 
 
 def test_underscores_in_values_are_ignored() -> None:
-    value = parse_string("a[31:0] = 32'b1111_0000_1111_0000").lines[0].feature.value
-    assert value.value == 0xF0F0
+    feature = parse_string("a[31:0] = 32'b1111_0000_1111_0000").lines[0].set_feature
+    assert feature.value == 0xF0F0
 
 
 def test_annotations() -> None:
     line = parse_string('feat { module = "top", file = "/a/b.txt" }').lines[0]
-    assert line.feature.name == "feat"
+    assert line.set_feature.feature == "feat"
     assert line.annotations == (
         Annotation("module", "top"),
         Annotation("file", "/a/b.txt"),
@@ -124,20 +122,20 @@ def test_empty_annotation_value() -> None:
 
 def test_annotation_only_line() -> None:
     line = parse_string('{ .top_module = "/a/b/c/d.txt" }').lines[0]
-    assert line.feature is None
+    assert line.set_feature is None
     assert line.annotations == (Annotation(".top_module", "/a/b/c/d.txt"),)
 
 
 def test_feature_annotation_and_comment_on_one_line() -> None:
     line = parse_string('feat { a = "b" } # trailing').lines[0]
-    assert line.feature.name == "feat"
+    assert line.set_feature.feature == "feat"
     assert line.annotations == (Annotation("a", "b"),)
     assert line.comment == " trailing"
 
 
 def test_zero_value_is_kept() -> None:
-    feature = parse_string("a[0:0] = 1'b0").lines[0].feature
-    assert feature.value == FeatureValue(0, ValueFormat.VERILOG_BINARY)
+    feature = parse_string("a[0:0] = 1'b0").lines[0].set_feature
+    assert (feature.value, feature.value_format) == (0, ValueFormat.VERILOG_BINARY)
 
 
 def test_many_example_parses_without_error() -> None:

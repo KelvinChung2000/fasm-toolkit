@@ -8,7 +8,8 @@ from typing import Annotated
 import typer
 from loguru import logger
 
-from fasm_toolkit.parser import FasmError, parse_file
+from fasm_toolkit.errors import FasmError
+from fasm_toolkit.parser import parse_file
 
 app = typer.Typer(
     add_completion=False,
@@ -64,7 +65,7 @@ def format_command(file: FileArg) -> None:
 
     def run() -> str:
         fasm_file = parse_file(file)
-        logger.info("Formatting {} ({} line(s))", file, len(fasm_file.lines))
+        logger.info("Formatting {} ({} line(s))", file, len(fasm_file))
         return fasm_file.to_string()
 
     typer.echo(_guard(run), nl=False)
@@ -96,7 +97,7 @@ def merge(file: FileArg) -> None:
 
 @app.command()
 def parse(file: FileArg) -> None:
-    """Parse and print the IR (one line per FASM line) for inspection."""
+    """Parse and print each line as a Python object, for inspection."""
 
     def run() -> str:
         fasm_file = parse_file(file)

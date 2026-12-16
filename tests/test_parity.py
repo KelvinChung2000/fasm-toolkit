@@ -12,7 +12,8 @@ from pathlib import Path
 import pytest
 from conftest import EXAMPLES, example
 
-from fasm_toolkit import compat, parse_file
+import fasm_toolkit as fasm
+from fasm_toolkit import parse_file
 
 _ORIGINAL_PYTHON = (
     Path(__file__).resolve().parents[2] / "fasm" / ".venv" / "bin" / "python"
@@ -68,5 +69,5 @@ def test_merged_output_matches_reference(tmp_path: Path, source: str) -> None:
     path = tmp_path / "input.fasm"
     path.write_text(source, encoding="utf-8")
     reference = _reference_output(path, canonical=False, merged=True)
-    merged = compat.output.merge_and_sort(compat.parse_fasm_filename(path))
-    assert compat.fasm_tuple_to_string(merged) == reference
+    merged = fasm.output.merge_and_sort(fasm.parse_fasm_filename(path))
+    assert fasm.fasm_tuple_to_string(merged) == reference
