@@ -13,7 +13,7 @@ the same rules the parser enforces, so anything it builds re-parses to equal IR.
 """
 
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Generator, Iterable
 from contextlib import contextmanager
 
 from loguru import logger
@@ -198,7 +198,7 @@ class FasmBuilder:
     # -- scoping ----------------------------------------------------------
 
     @contextmanager
-    def scope(self, prefix: str) -> Iterator["FasmBuilder"]:
+    def scope(self, prefix: str) -> Generator["FasmBuilder"]:
         """Prepend ``prefix.`` to every feature name emitted inside the block.
 
         Scopes nest: an inner ``scope`` composes onto the outer prefix, so the
