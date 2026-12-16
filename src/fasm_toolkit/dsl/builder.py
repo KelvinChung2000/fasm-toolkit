@@ -37,11 +37,7 @@ __all__ = [
     "coerce_lines",
 ]
 
-# The FEATURE terminal from the FASM grammar (grammar/fasm.lark). A resolved,
-# scope-joined feature name must match this exactly. The grammar is the single
-# source of truth; tests/test_dsl_ergonomics.py asserts these stay in step.
-_FEATURE_RE = re.compile(r"[a-zA-Z][0-9a-zA-Z_.]*")
-# The ANNOTATION_NAME terminal from the same grammar.
+_FEATURE_RE = re.compile(r"[a-zA-Z][0-9a-zA-Z_]*(?:\.[a-zA-Z][0-9a-zA-Z_]*)*")
 _ANNOTATION_NAME_RE = re.compile(r"[.a-zA-Z][0-9a-zA-Z_]*")
 
 
@@ -56,7 +52,7 @@ def validate_feature_name(name: str) -> str:
     if _FEATURE_RE.fullmatch(name) is None:
         raise FasmBuildError(
             f"invalid feature name {name!r}: must match the FASM feature "
-            f"pattern [a-zA-Z][0-9a-zA-Z_.]*"
+            f"pattern {_FEATURE_RE.pattern}"
         )
     return name
 

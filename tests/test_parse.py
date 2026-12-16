@@ -53,6 +53,22 @@ def test_explicit_one_differs_from_implicit_one() -> None:
     assert explicit.value == FeatureValue(1, ValueFormat.PLAIN)
 
 
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_feature_runs_preserve_line_boundaries(newline: str) -> None:
+    names = [f"INT_X{i}.WIRE" for i in range(513)]
+    text = newline.join(
+        [*names, "", "\tA  ", "A", "# route  ", 'B[2] { x = "y" } # tail', "C"]
+    )
+    assert parse_string(text).lines == (
+        *(FasmLine(SetFeature(name)) for name in names),
+        FasmLine(SetFeature("A")),
+        FasmLine(SetFeature("A")),
+        FasmLine(comment=" route  "),
+        FasmLine(SetFeature("B", Address(2)), (Annotation("x", "y"),), " tail"),
+        FasmLine(SetFeature("C")),
+    )
+
+
 def test_single_bit_address() -> None:
     feature = parse_string("a.b.INIT[17]").lines[0].feature
     assert feature.address == Address(low=17, high=None)

@@ -1,18 +1,14 @@
-"""Parse FASM text into the IR.
+"""Parse FASM with Lark and build native or reference-compatible lines."""
 
-The parser is a two-stage pipeline: Lark builds a parse tree with an LALR(1)
-grammar, then :class:`_ToIR` lowers that tree into the dataclasses in
-:mod:`fasm_toolkit.ir`. Keeping the transform as a separate pass (rather than
-running it inside the Lark constructor) leaves the grammar decoupled from the
-IR and makes the lowering independently testable.
-"""
-
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from importlib import resources
+from itertools import chain
 from pathlib import Path
+from typing import cast
 
 from lark import Lark, Token, Transformer, v_args
-from lark.exceptions import LarkError, UnexpectedInput, VisitError
+from lark.exceptions import LarkError
 from loguru import logger
 
 from fasm_toolkit.errors import FasmError, FasmSyntaxError, FasmValidationError
@@ -48,12 +44,6 @@ def _digits(token: object) -> str:
 
 
 def _unescape_annotation_value(raw: str) -> str:
-    r"""Turn ESCAPED_STRING inner text into the logical annotation value.
-
-    The inverse of :func:`fasm_toolkit.emit.escape_annotation_value`: a backslash
-    escapes the character that follows it (so ``\"`` becomes ``"`` and ``\\``
-    becomes ``\``), which is what lets a value containing a quote round-trip.
-    """
     out: list[str] = []
     i = 0
     while i < len(raw):
@@ -67,10 +57,19 @@ def _unescape_annotation_value(raw: str) -> str:
 
 
 class _ToIR(Transformer):
-    """Lower a Lark parse tree into :mod:`fasm_toolkit.ir` dataclasses."""
+    def start(self, groups: list[Iterable[str | FasmLine]]) -> list[str | FasmLine]:
+        return list(chain.from_iterable(groups))
 
-    def start(self, lines: list[FasmLine | None]) -> FasmFile:
-        return FasmFile(tuple(line for line in lines if line is not None))
+    def simple_lines(self, items: list[Token]) -> Sequence[str | FasmLine]:
+        block = items[0]
+        if "#" not in block:
+            return block.split()
+        lines: list[str | FasmLine] = []
+        for raw in block.split("\n"):
+            text = raw.removesuffix("\r")
+            if text:
+                lines.append(FasmLine(comment=text[1:]) if text[0] == "#" else text)
+        return lines
 
     @v_args(inline=True)
     def fasm_line(
@@ -78,12 +77,12 @@ class _ToIR(Transformer):
         feature: SetFeature | None,
         annotations: tuple[Annotation, ...] | None,
         comment: object | None,
-    ) -> FasmLine | None:
+    ) -> list[FasmLine]:
         comment_text = None if comment is None else str(comment)[1:]
         anns = annotations if annotations is not None else ()
         if feature is None and not anns and comment_text is None:
-            return None  # blank line: dropped from the IR
-        return FasmLine(feature=feature, annotations=anns, comment=comment_text)
+            return []
+        return [FasmLine(feature=feature, annotations=anns, comment=comment_text)]
 
     @v_args(inline=True)
     def set_feature(
@@ -96,10 +95,16 @@ class _ToIR(Transformer):
         if parsed is not None:
             value = parsed.value
             width = address.width if address is not None else 1
-            if parsed.declared_width is not None and parsed.declared_width > width:
+            declared = parsed.declared_width
+            if declared is not None and declared > width:
                 raise FasmValidationError(
-                    f"declared width {parsed.declared_width} exceeds address "
+                    f"declared width {declared} exceeds address "
                     f"width {width} for feature {feature!s}"
+                )
+            if declared and value.value >= 1 << declared:
+                raise FasmValidationError(
+                    f"value {value.value} does not fit in declared width {declared} "
+                    f"for feature {feature!s}"
                 )
         result = SetFeature(name=str(feature), address=address, value=value)
         if value is not None and not result.value_fits():
@@ -122,8 +127,6 @@ class _ToIR(Transformer):
 
     @v_args(inline=True)
     def annotation(self, name: object, value: object) -> Annotation:
-        # ESCAPED_STRING includes the surrounding quotes; strip them, then
-        # resolve escapes so the IR holds the logical value (emit re-escapes).
         return Annotation(
             name=str(name), value=_unescape_annotation_value(str(value)[1:-1])
         )
@@ -155,18 +158,49 @@ class _ToIR(Transformer):
 
 
 def _build_parser() -> Lark:
-    grammar = resources.files("fasm_toolkit.grammar").joinpath("fasm.lark").read_text()
+    grammar = (
+        resources.files("fasm_toolkit.grammar")
+        .joinpath("fasm.lark")
+        .read_text(encoding="utf-8")
+    )
     return Lark(
         grammar,
+        start=["start", "line"],
         parser="lalr",
         lexer="contextual",
         maybe_placeholders=True,
-        propagate_positions=True,
+        propagate_positions=False,
+        transformer=_ToIR(),
     )
 
 
 _PARSER = _build_parser()
-_TRANSFORMER = _ToIR()
+
+
+def _parse_lines(text: str) -> list[str | FasmLine]:
+    rule = "line" if "\n" not in text else "start"
+    if not text.endswith("\n"):
+        text = text + "\n"
+    try:
+        result = cast("list[str | FasmLine]", _PARSER.parse(text, start=rule))
+    except LarkError as exc:
+        logger.debug("FASM syntax error: {}", exc)
+        raise FasmSyntaxError(str(exc)) from exc
+    except FasmValidationError as exc:
+        logger.debug("FASM validation error: {}", exc)
+        raise
+    except ValueError as exc:
+        logger.debug("FASM validation error: {}", exc)
+        raise FasmValidationError(str(exc)) from exc
+    assert isinstance(result, list)
+    logger.debug("Parsed {} FASM line(s) from {} characters", len(result), len(text))
+    return result
+
+
+def _read_file(path: str | Path) -> str:
+    path = Path(path)
+    logger.debug("Reading FASM file: {}", path)
+    return path.read_text(encoding="utf-8")
 
 
 def parse_string(text: str) -> FasmFile:
@@ -175,32 +209,14 @@ def parse_string(text: str) -> FasmFile:
     >>> parse_string("a.b.c = 1").lines[0].feature.name
     'a.b.c'
     """
-    # The grammar expects every line, including the last, to end in a newline.
-    if not text.endswith("\n"):
-        text = text + "\n"
-    logger.debug("Parsing {} characters of FASM", len(text))
-    try:
-        tree = _PARSER.parse(text)
-    except UnexpectedInput as exc:
-        logger.debug("FASM syntax error: {}", exc)
-        raise FasmSyntaxError(str(exc)) from exc
-    except LarkError as exc:  # pragma: no cover - defensive
-        logger.debug("FASM parse error: {}", exc)
-        raise FasmSyntaxError(str(exc)) from exc
-    try:
-        result = _TRANSFORMER.transform(tree)
-    except VisitError as exc:
-        # Lark wraps exceptions raised inside the transform; surface ours.
-        if isinstance(exc.orig_exc, FasmError):
-            logger.debug("FASM validation error: {}", exc.orig_exc)
-            raise exc.orig_exc from None
-        raise
-    logger.debug("Parsed {} FASM line(s)", len(result.lines))
-    return result
+    return FasmFile(
+        tuple(
+            FasmLine(SetFeature(line)) if isinstance(line, str) else line
+            for line in _parse_lines(text)
+        )
+    )
 
 
 def parse_file(path: str | Path) -> FasmFile:
-    """Parse a FASM file into a :class:`FasmFile`."""
-    path = Path(path)
-    logger.debug("Reading FASM file: {}", path)
-    return parse_string(path.read_text())
+    """Parse a UTF-8 FASM file into a :class:`FasmFile`."""
+    return parse_string(_read_file(path))

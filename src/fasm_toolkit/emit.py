@@ -62,13 +62,7 @@ def set_feature_to_string(feature: SetFeature) -> str:
 
 
 def escape_annotation_value(value: str) -> str:
-    """Escape a logical annotation value into ESCAPED_STRING inner text.
-
-    The inverse of the parser's unescaping: a backslash or double quote in the
-    value is escaped so the emitted ``"..."`` literal re-parses to the same
-    logical value. Backslash is escaped first so a value's quotes are not
-    double-counted.
-    """
+    """Escape backslashes and double quotes in a FASM annotation value."""
     return value.replace("\\", "\\\\").replace('"', '\\"')
 
 
