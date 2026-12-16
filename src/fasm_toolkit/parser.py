@@ -1,5 +1,6 @@
 """Parse FASM text with a Lark grammar."""
 
+import gc
 from collections.abc import Iterable
 from itertools import chain
 from pathlib import Path
@@ -130,11 +131,15 @@ _PARSER = Lark.open_from_package(
 def parse_fasm_string(s: str) -> FasmFile:
     """Parse FASM text. Raises FasmSyntaxError or FasmValidationError.
 
+    Garbage collection is paused for the whole process while it parses.
+
     >>> parse_fasm_string("a.b.c = 1")[0].set_feature.feature
     'a.b.c'
     """
     rule = "start" if "\n" in s else "line"
     text = s if s.endswith("\n") else s + "\n"
+    collector_was_enabled = gc.isenabled()
+    gc.disable()
     try:
         lines = cast("list[FasmLine]", _PARSER.parse(text, start=rule))
     except LarkError as exc:
@@ -143,6 +148,9 @@ def parse_fasm_string(s: str) -> FasmFile:
     except (FasmValidationError, ValueError) as exc:
         logger.debug("FASM validation error: {}", exc)
         raise FasmValidationError(f"Parse error - {exc}") from exc
+    finally:
+        if collector_was_enabled:
+            gc.enable()
     logger.debug("Parsed {} FASM line(s) from {} characters", len(lines), len(text))
     return FasmFile(tuple(lines))
 
