@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
-from typing import Any, overload
+from typing import Any, Self, overload
 
 from loguru import logger
 
@@ -13,8 +13,6 @@ from fasm_toolkit.emit import (
 )
 from fasm_toolkit.model import FasmLine, SetFasmFeature
 from fasm_toolkit.output import merge_and_sort
-
-__all__ = ["FasmFile"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,11 +32,11 @@ class FasmFile(Sequence[FasmLine]):
     @overload
     def __getitem__(self, index: int) -> FasmLine: ...
     @overload
-    def __getitem__(self, index: slice) -> "FasmFile": ...
-    def __getitem__(self, index: int | slice) -> "FasmLine | FasmFile":
+    def __getitem__(self, index: slice) -> Self: ...
+    def __getitem__(self, index: int | slice) -> FasmLine | Self:
         """Return one line, or a new file for a slice."""
         if isinstance(index, slice):
-            return FasmFile(self.lines[index])
+            return type(self)(self.lines[index])
         return self.lines[index]
 
     def features(self) -> Iterator[SetFasmFeature]:
@@ -49,13 +47,13 @@ class FasmFile(Sequence[FasmLine]):
         """Yield only lines that assign a feature."""
         return (line for line in self.lines if line.set_feature is not None)
 
-    def filter(self, predicate: Callable[[FasmLine], bool]) -> "FasmFile":
+    def filter(self, predicate: Callable[[FasmLine], bool]) -> Self:
         """Keep only lines for which ``predicate`` holds."""
-        return FasmFile(tuple(filter(predicate, self.lines)))
+        return type(self)(tuple(filter(predicate, self.lines)))
 
-    def with_feature_prefix(self, prefix: str) -> "FasmFile":
+    def with_feature_prefix(self, prefix: str) -> Self:
         """Keep only feature lines whose feature name starts with ``prefix``."""
-        return FasmFile(
+        return type(self)(
             tuple(
                 line
                 for line in self.lines
@@ -64,36 +62,36 @@ class FasmFile(Sequence[FasmLine]):
             )
         )
 
-    def without_comments(self) -> "FasmFile":
+    def without_comments(self) -> Self:
         """Drop comments, then drop lines left blank by that removal."""
         stripped = (line._replace(comment=None) for line in self.lines)
-        return FasmFile(tuple(line for line in stripped if not line.is_blank))
+        return type(self)(tuple(line for line in stripped if not line.is_blank))
 
-    def without_annotations(self) -> "FasmFile":
+    def without_annotations(self) -> Self:
         """Drop annotations, then drop lines left blank by that removal."""
         stripped = (line._replace(annotations=None) for line in self.lines)
-        return FasmFile(tuple(line for line in stripped if not line.is_blank))
+        return type(self)(tuple(line for line in stripped if not line.is_blank))
 
-    def append(self, line: FasmLine) -> "FasmFile":
+    def append(self, line: FasmLine) -> Self:
         """Return a new file with ``line`` appended."""
-        return FasmFile((*self.lines, line))
+        return type(self)((*self.lines, line))
 
-    def extend(self, lines: Iterable[FasmLine]) -> "FasmFile":
+    def extend(self, lines: Iterable[FasmLine]) -> Self:
         """Return a new file with ``lines`` appended."""
-        return FasmFile((*self.lines, *lines))
+        return type(self)((*self.lines, *lines))
 
     def to_string(self, *, canonical: bool = False) -> str:
         """Return FASM text. See :func:`~fasm_toolkit.emit.fasm_tuple_to_string`."""
         return fasm_tuple_to_string(self.lines, canonical=canonical)
 
-    def canonical(self) -> "FasmFile":
+    def canonical(self) -> Self:
         """Return one line per set bit, sorted and without duplicates."""
         unique = {
             set_feature_to_str(bit): bit
             for feature in self.features()
             for bit in canonical_features(feature)
         }
-        result = FasmFile(tuple(FasmLine(unique[text]) for text in sorted(unique)))
+        result = type(self)(tuple(FasmLine(unique[text]) for text in sorted(unique)))
         logger.debug("canonical: {} line(s) -> {} line(s)", len(self), len(result))
         return result
 
@@ -102,12 +100,12 @@ class FasmFile(Sequence[FasmLine]):
         *,
         zero_function: Callable[[str], bool] | None = None,
         sort_key: Callable[[str], Any] | None = None,
-    ) -> "FasmFile":
+    ) -> Self:
         """Merge bit ranges and sort by tile, writing each comment group once.
 
         See :class:`~fasm_toolkit.output.MergeModel` for the arguments.
         """
-        result = FasmFile(
+        result = type(self)(
             tuple(
                 merge_and_sort(
                     self.lines,

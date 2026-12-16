@@ -10,15 +10,6 @@ from collections.abc import Iterable, Iterator
 from fasm_toolkit.errors import FasmValidationError
 from fasm_toolkit.model import Annotation, FasmLine, SetFasmFeature, ValueFormat
 
-__all__ = [
-    "canonical_features",
-    "fasm_line_to_string",
-    "fasm_tuple_to_string",
-    "fasm_value_to_str",
-    "set_feature_to_str",
-    "set_feature_width",
-]
-
 _ANNOTATION_VALUE = re.compile(r'(?:[^"\\\n]|\\["\\])*')
 
 

@@ -7,15 +7,6 @@ from typing import Any
 from fasm_toolkit.errors import FasmMergeError
 from fasm_toolkit.model import FasmLine, SetFasmFeature, ValueFormat
 
-__all__ = [
-    "MergeModel",
-    "is_blank_line",
-    "is_only_annotation",
-    "is_only_comment",
-    "merge_and_sort",
-    "merge_features",
-]
-
 
 def is_only_comment(line: FasmLine) -> bool:
     """Whether the line has a non-empty comment and nothing else."""

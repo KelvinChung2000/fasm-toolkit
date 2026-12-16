@@ -17,7 +17,9 @@ ordering included, left exactly as it was.
     )
 """
 
-from collections.abc import Callable, Iterable, Iterator
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
 
 from loguru import logger
 
@@ -39,10 +41,11 @@ from fasm_toolkit.model import (
     ValueFormat,
 )
 
-__all__ = ["edit", "Editor", "Selection"]
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterable, Iterator
 
 
-def edit(file: FasmFile) -> "Editor":
+def edit(file: FasmFile) -> Editor:
     """Wrap an immutable :class:`FasmFile` in an :class:`Editor`."""
     return Editor(file)
 
@@ -103,7 +106,7 @@ class Editor:
         name: str | None = None,
         predicate: Callable[[FasmLine], bool] | None = None,
         has_annotation: str | None = None,
-    ) -> "Selection":
+    ) -> Selection:
         """Return a :class:`Selection` of lines matching all given criteria.
 
         ``prefix`` and ``name`` match against a line's feature name; ``predicate``
@@ -122,8 +125,8 @@ class Editor:
     # -- structural insertion --------------------------------------------
 
     def insert_before(
-        self, selection: "Selection", lines: "FasmLine | Iterable[FasmLine]"
-    ) -> "Editor":
+        self, selection: Selection, lines: FasmLine | Iterable[FasmLine]
+    ) -> Editor:
         """Insert ``lines`` immediately before the first line of ``selection``.
 
         Prefer :meth:`Selection.insert_before`, which keeps the fluent chain.
@@ -137,8 +140,8 @@ class Editor:
         return Editor(FasmFile(old[:anchor] + new + old[anchor:]))
 
     def insert_after(
-        self, selection: "Selection", lines: "FasmLine | Iterable[FasmLine]"
-    ) -> "Editor":
+        self, selection: Selection, lines: FasmLine | Iterable[FasmLine]
+    ) -> Editor:
         """Insert ``lines`` immediately after the last line of ``selection``.
 
         Prefer :meth:`Selection.insert_after`, which keeps the fluent chain.
@@ -151,11 +154,11 @@ class Editor:
         old = self._file.lines
         return Editor(FasmFile(old[:anchor] + new + old[anchor:]))
 
-    def append(self, lines: "FasmLine | Iterable[FasmLine]") -> "Editor":
+    def append(self, lines: FasmLine | Iterable[FasmLine]) -> Editor:
         """Append a single line or an iterable of lines to the end of the file."""
         return Editor(FasmFile(self._file.lines + coerce_lines(lines)))
 
-    def _require_own_selection(self, selection: "Selection", op: str) -> None:
+    def _require_own_selection(self, selection: Selection, op: str) -> None:
         """Reject a selection whose indices index a different (or stale) file.
 
         Every transform returns a fresh ``Editor``, so a selection is only valid
@@ -275,11 +278,11 @@ class Selection:
 
     # -- structural insertion (anchored on this selection) ---------------
 
-    def insert_before(self, lines: "FasmLine | Iterable[FasmLine]") -> Editor:
+    def insert_before(self, lines: FasmLine | Iterable[FasmLine]) -> Editor:
         """Insert ``lines`` immediately before this selection's first line."""
         return self._editor.insert_before(self, lines)
 
-    def insert_after(self, lines: "FasmLine | Iterable[FasmLine]") -> Editor:
+    def insert_after(self, lines: FasmLine | Iterable[FasmLine]) -> Editor:
         """Insert ``lines`` immediately after this selection's last line."""
         return self._editor.insert_after(self, lines)
 

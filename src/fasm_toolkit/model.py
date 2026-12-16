@@ -7,8 +7,6 @@ from typing import NamedTuple, Self
 
 from fasm_toolkit.errors import FasmValidationError
 
-__all__ = ["Address", "Annotation", "FasmLine", "SetFasmFeature", "ValueFormat"]
-
 _ESCAPED_CHARACTER = re.compile(r"\\(.)")
 
 

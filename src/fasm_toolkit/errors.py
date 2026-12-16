@@ -4,14 +4,6 @@ Everything the library raises for bad input derives from :class:`FasmError`, so 
 consumer (or the CLI) can catch one type and report it cleanly.
 """
 
-__all__ = [
-    "FasmError",
-    "FasmSyntaxError",
-    "FasmValidationError",
-    "FasmMergeError",
-    "FasmBuildError",
-]
-
 
 class FasmError(Exception):
     """Base class for all errors raised while parsing or transforming FASM."""

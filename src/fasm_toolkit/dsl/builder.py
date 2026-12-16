@@ -15,21 +15,13 @@ the same rules the parser enforces, so anything it builds parses back to equal l
 import re
 from collections.abc import Generator, Iterable
 from contextlib import contextmanager
+from typing import Self
 
 from loguru import logger
 
 from fasm_toolkit.errors import FasmBuildError, FasmValidationError
 from fasm_toolkit.file import FasmFile
 from fasm_toolkit.model import Address, FasmLine, SetFasmFeature, ValueFormat
-
-__all__ = [
-    "FasmBuilder",
-    "bits",
-    "validate_feature_name",
-    "validate_annotation_name",
-    "check_feature",
-    "coerce_lines",
-]
 
 _FEATURE_RE = re.compile(r"[a-zA-Z][0-9a-zA-Z_]*(?:\.[a-zA-Z][0-9a-zA-Z_]*)*")
 _ANNOTATION_NAME_RE = re.compile(r"[.a-zA-Z][0-9a-zA-Z_]*")
@@ -107,7 +99,7 @@ def _resolve_address(at: int | Address | None, width: int | None) -> Address | N
     return _address(low=at, high=None)
 
 
-def coerce_lines(lines: "FasmLine | Iterable[FasmLine]") -> tuple[FasmLine, ...]:
+def coerce_lines(lines: FasmLine | Iterable[FasmLine]) -> tuple[FasmLine, ...]:
     """Normalise a single line or an iterable of lines into a validated tuple.
 
     Accepting a lone :class:`FasmLine` keeps the common single-line insert from
@@ -166,7 +158,7 @@ class FasmBuilder:
     # -- scoping ----------------------------------------------------------
 
     @contextmanager
-    def scope(self, prefix: str) -> Generator["FasmBuilder"]:
+    def scope(self, prefix: str) -> Generator[Self]:
         """Prepend ``prefix.`` to every feature name emitted inside the block.
 
         Scopes nest: an inner ``scope`` composes onto the outer prefix, so the
@@ -197,7 +189,7 @@ class FasmBuilder:
         at: int | Address | None = None,
         width: int | None = None,
         fmt: ValueFormat | None = None,
-    ) -> "FasmBuilder":
+    ) -> Self:
         """Emit a feature assignment ``name[...] = value``.
 
         ``at`` addresses a single bit (``int``) or a range (:class:`Address`,
@@ -219,7 +211,7 @@ class FasmBuilder:
         *,
         at: int | Address | None = None,
         width: int | None = None,
-    ) -> "FasmBuilder":
+    ) -> Self:
         """Emit an implicit-one feature (no written value), e.g. ``MUX.SEL0``.
 
         ``at`` / ``width`` address the feature exactly as in :meth:`set`.
@@ -234,7 +226,7 @@ class FasmBuilder:
         *,
         at: int | Address | None = None,
         width: int | None = None,
-    ) -> "FasmBuilder":
+    ) -> Self:
         """Emit an explicit zero, e.g. ``F[3] = 1'h0``.
 
         Useful where a cleared bit must be stated rather than implied, such as
@@ -245,7 +237,7 @@ class FasmBuilder:
 
     # -- non-feature lines ------------------------------------------------
 
-    def comment(self, text: str) -> "FasmBuilder":
+    def comment(self, text: str) -> Self:
         """Emit a comment-only line rendered as ``#<text>``.
 
         ``text`` is the comment body verbatim, as in :class:`FasmLine`: pass a leading
@@ -257,7 +249,7 @@ class FasmBuilder:
             raise FasmBuildError("comment text must not contain a newline")
         return self._emit(FasmLine(comment=text))
 
-    def line(self, line: FasmLine) -> "FasmBuilder":
+    def line(self, line: FasmLine) -> Self:
         """Append a raw :class:`FasmLine`, an escape hatch for the uncovered."""
         if not isinstance(line, FasmLine):
             raise FasmBuildError(
@@ -265,7 +257,7 @@ class FasmBuilder:
             )
         return self._emit(line)
 
-    def extend(self, lines: "FasmLine | Iterable[FasmLine]") -> "FasmBuilder":
+    def extend(self, lines: FasmLine | Iterable[FasmLine]) -> Self:
         """Append a single line or an iterable of raw :class:`FasmLine` objects."""
         for line in coerce_lines(lines):
             self._emit(line)
@@ -280,6 +272,6 @@ class FasmBuilder:
 
     # -- internals --------------------------------------------------------
 
-    def _emit(self, line: FasmLine) -> "FasmBuilder":
+    def _emit(self, line: FasmLine) -> Self:
         self._lines.append(line)
         return self
