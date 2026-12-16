@@ -61,5 +61,5 @@ jobs:
         run: .github/smoke-test.sh nix run . --
       - name: Run the non-flake build
         run: .github/smoke-test.sh "$(nix-build --no-out-link)/bin/fasm-toolkit"
-      - name: Use the development shell
-        run: nix develop --command sh -c "pytest && ruff --version && ty --version"
+      - name: Test, lint and type-check in the development shell
+        run: nix develop --command sh -c "pytest && ruff check && ruff format --check && ty check"

@@ -39,7 +39,7 @@ fasm = parse_string("CLB.A[3:0] = 4'b1010")
 just_clb = fasm.with_feature_prefix("CLB")
 
 # Emit. Default form preserves value formats, annotations, and comments.
-print(fasm.to_string())            # CLB.A[3:0] = 4'b1010
+print(fasm.to_string())  # CLB.A[3:0] = 4'b1010
 print(fasm.to_string(canonical=True))  # CLB.A[1] / CLB.A[3], one bit per line
 ```
 
@@ -59,12 +59,12 @@ A feature with no value (`feature`) is an implicit set-to-one and is modelled as
 `FasmFile` is immutable; every helper returns a new file.
 
 ```python
-fasm.features()                 # iterate over SetFeature objects
-fasm.with_feature_prefix("CLB") # keep features under a prefix
-fasm.filter(predicate)          # keep lines matching a predicate
-fasm.without_comments()         # drop comments
-fasm.canonical()                # canonical (one set bit per line) form
-fasm.merged()                   # group, merge bit ranges, and sort
+fasm.features()  # iterate over SetFeature objects
+fasm.with_feature_prefix("CLB")  # keep features under a prefix
+fasm.filter(predicate)  # keep lines matching a predicate
+fasm.without_comments()  # drop comments
+fasm.canonical()  # canonical (one set bit per line) form
+fasm.merged()  # group, merge bit ranges, and sort
 ```
 
 ## Command line
@@ -88,7 +88,7 @@ application turns it on with one call.
 ```python
 from loguru import logger
 
-logger.enable("fasm_toolkit")   # opt in
+logger.enable("fasm_toolkit")  # opt in
 ```
 
 The `fasm-toolkit` command enables it automatically and exposes the level
