@@ -3,8 +3,7 @@
 FASM++ is an embedded Python DSL for writing and editing FASM. There is no new
 text grammar to learn. A macro is a Python function, repetition is a `for` loop,
 and modularity is a plain `import`. Everything produces or consumes the same
-immutable IR the parser produces, so the emit and transform layers work
-unchanged.
+`FasmFile` that the parser returns.
 
 The runnable versions of every snippet below live in the `examples/` directory:
 
@@ -50,7 +49,7 @@ b.enable("MUX.SEL0")                           # MUX.SEL0  (implicit one)
 b.clear("CFG", at=2)                           # CFG[2] = 1'h0  (explicit zero)
 ```
 
-Anything the builder produces re-parses to equal IR, so the round trip holds:
+Anything the builder produces parses back to an equal file:
 
 ```python
 from fasm_toolkit import parse_string
@@ -62,8 +61,7 @@ assert parse_string(file.to_string()) == file
 ## Edit
 
 `edit(file)` selects lines and transforms only those. Everything not selected,
-comments, annotations, and ordering included, is preserved, because the IR is
-format preserving. Each transform returns a new `Editor`, so calls chain top to
+comments, annotations, and ordering included, is preserved. Each transform returns a new `Editor`, so calls chain top to
 bottom.
 
 ```python

@@ -1,56 +1,41 @@
-"""Editing facade: select lines of an existing file and transform only those.
+"""Select lines of an existing file and change only those lines."""
 
-Editing is format preserving and functional. :func:`edit` wraps an immutable
-:class:`~fasm_toolkit.ir.FasmFile` in an :class:`Editor`. :meth:`Editor.select`
-returns a :class:`Selection`, a view of the matching line indices. Each
-selection transform produces a brand new :class:`Editor` over a new file, with
-only the selected lines changed and everything else, comments, annotations, and
-ordering included, left exactly as it was.
+from __future__ import annotations
 
-::
-
-    out = (
-        edit(parse_file("design.fasm"))
-        .select(prefix="TILE_X0Y0.LUT")
-        .set_value(0)
-        .commit()
-    )
-"""
-
-from collections.abc import Callable, Iterable, Iterator
-from dataclasses import replace
+from typing import TYPE_CHECKING
 
 from loguru import logger
 
 from fasm_toolkit.dsl.builder import (
-    build_feature_value,
-    check_value_fits,
+    check_feature,
     coerce_lines,
     default_value_format,
     validate_annotation_name,
     validate_feature_name,
 )
-from fasm_toolkit.emit import line_to_string
+from fasm_toolkit.emit import fasm_line_to_string
 from fasm_toolkit.errors import FasmBuildError
-from fasm_toolkit.ir import (
+from fasm_toolkit.file import FasmFile
+from fasm_toolkit.model import (
     Address,
     Annotation,
-    FasmFile,
     FasmLine,
-    SetFeature,
+    SetFasmFeature,
     ValueFormat,
 )
 
-__all__ = ["edit", "Editor", "Selection"]
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterable, Iterator
 
 
-def edit(file: FasmFile) -> "Editor":
+def edit(file: FasmFile) -> Editor:
     """Wrap an immutable :class:`FasmFile` in an :class:`Editor`."""
     return Editor(file)
 
 
 def _matches(
     line: FasmLine,
+    *,
     prefix: str | None,
     name: str | None,
     predicate: Callable[[FasmLine], bool] | None,
@@ -58,34 +43,35 @@ def _matches(
 ) -> bool:
     """Return whether ``line`` satisfies every supplied criterion (logical AND)."""
     if prefix is not None and (
-        line.feature is None or not line.feature.name.startswith(prefix)
+        line.set_feature is None or not line.set_feature.feature.startswith(prefix)
     ):
         return False
-    if name is not None and (line.feature is None or line.feature.name != name):
+    if name is not None and (
+        line.set_feature is None or line.set_feature.feature != name
+    ):
         return False
     if has_annotation is not None and not any(
-        a.name == has_annotation for a in line.annotations
+        a.name == has_annotation for a in line.annotations or ()
     ):
         return False
     return predicate is None or predicate(line)
 
 
-def _require_feature(line: FasmLine, op: str) -> SetFeature:
-    if line.feature is None:
+def _require_feature(line: FasmLine, op: str) -> SetFasmFeature:
+    if line.set_feature is None:
         raise FasmBuildError(
             f"{op} requires a feature line, but selected line "
-            f"{line_to_string(line)!r} has none; narrow the selection "
+            f"{next(fasm_line_to_string(line))!r} has none; narrow the selection "
             f"(e.g. with prefix= or name=)"
         )
-    return line.feature
+    return line.set_feature
 
 
 class Editor:
-    """An immutable cursor over a :class:`FasmFile`.
+    """Edit a :class:`FasmFile` without changing it.
 
-    Every transform returns a new ``Editor``; the original is never mutated.
-    Selections are tied to the editor they were created from, so re-select after
-    a transform rather than reusing an old selection's indices.
+    Every change returns a new ``Editor``. A selection belongs to the editor
+    that made it, so select again after a change.
     """
 
     def __init__(self, file: FasmFile) -> None:
@@ -103,71 +89,59 @@ class Editor:
         name: str | None = None,
         predicate: Callable[[FasmLine], bool] | None = None,
         has_annotation: str | None = None,
-    ) -> "Selection":
-        """Return a :class:`Selection` of lines matching all given criteria.
+    ) -> Selection:
+        """Return the lines that match every given criterion.
 
-        ``prefix`` and ``name`` match against a line's feature name; ``predicate``
-        is an arbitrary ``FasmLine -> bool``; ``has_annotation`` matches lines
-        carrying an annotation of that name. With no criteria, every line
-        matches.
+        ``prefix`` and ``name`` compare the feature name. ``has_annotation`` is an
+        annotation name. Without criteria, every line matches.
         """
         indices = tuple(
             i
             for i, line in enumerate(self._file.lines)
-            if _matches(line, prefix, name, predicate, has_annotation)
+            if _matches(
+                line,
+                prefix=prefix,
+                name=name,
+                predicate=predicate,
+                has_annotation=has_annotation,
+            )
         )
         logger.debug("select: {} of {} line(s) matched", len(indices), len(self._file))
         return Selection(self, indices)
 
-    # -- structural insertion --------------------------------------------
-
     def insert_before(
-        self, selection: "Selection", lines: "FasmLine | Iterable[FasmLine]"
-    ) -> "Editor":
-        """Insert ``lines`` immediately before the first line of ``selection``.
-
-        Prefer :meth:`Selection.insert_before`, which keeps the fluent chain.
-        """
-        self._require_own_selection(selection, "insert_before")
-        new = coerce_lines(lines)
-        if len(selection) == 0:
-            raise FasmBuildError("insert_before: selection is empty, no anchor line")
-        anchor = min(selection.indices)
-        old = self._file.lines
-        return Editor(FasmFile(old[:anchor] + new + old[anchor:]))
+        self, selection: Selection, lines: FasmLine | Iterable[FasmLine]
+    ) -> Editor:
+        """Insert ``lines`` before the first line of ``selection``."""
+        first = self._anchor_indices(selection, "insert_before")[0]
+        return self._insert(lines, at=first)
 
     def insert_after(
-        self, selection: "Selection", lines: "FasmLine | Iterable[FasmLine]"
-    ) -> "Editor":
-        """Insert ``lines`` immediately after the last line of ``selection``.
+        self, selection: Selection, lines: FasmLine | Iterable[FasmLine]
+    ) -> Editor:
+        """Insert ``lines`` after the last line of ``selection``."""
+        last = self._anchor_indices(selection, "insert_after")[-1]
+        return self._insert(lines, at=last + 1)
 
-        Prefer :meth:`Selection.insert_after`, which keeps the fluent chain.
-        """
-        self._require_own_selection(selection, "insert_after")
-        new = coerce_lines(lines)
-        if len(selection) == 0:
-            raise FasmBuildError("insert_after: selection is empty, no anchor line")
-        anchor = max(selection.indices) + 1
-        old = self._file.lines
-        return Editor(FasmFile(old[:anchor] + new + old[anchor:]))
-
-    def append(self, lines: "FasmLine | Iterable[FasmLine]") -> "Editor":
+    def append(self, lines: FasmLine | Iterable[FasmLine]) -> Editor:
         """Append a single line or an iterable of lines to the end of the file."""
         return Editor(FasmFile(self._file.lines + coerce_lines(lines)))
 
-    def _require_own_selection(self, selection: "Selection", op: str) -> None:
-        """Reject a selection whose indices index a different (or stale) file.
+    def _insert(self, lines: FasmLine | Iterable[FasmLine], *, at: int) -> Editor:
+        old = self._file.lines
+        return Editor(FasmFile(old[:at] + coerce_lines(lines) + old[at:]))
 
-        Every transform returns a fresh ``Editor``, so a selection is only valid
-        against the editor it was taken from; anchoring a foreign or stale
-        selection's indices into this file would insert at the wrong place.
-        """
+    def _anchor_indices(self, selection: Selection, op: str) -> tuple[int, ...]:
+        """Return the selected indices if they are valid in this editor's file."""
         if selection.editor is not self:
             raise FasmBuildError(
                 f"{op}: this selection was created from a different editor; "
                 f"re-select on the editor you are inserting into (each transform "
                 f"returns a new editor), or use Selection.{op}"
             )
+        if not selection.indices:
+            raise FasmBuildError(f"{op}: selection is empty, no anchor line")
+        return selection.indices
 
     def commit(self) -> FasmFile:
         """Return the current immutable :class:`FasmFile`."""
@@ -176,11 +150,9 @@ class Editor:
 
 
 class Selection:
-    """A view of the line indices an :meth:`Editor.select` matched.
+    """Lines matched by :meth:`Editor.select`.
 
-    Transforms build a new file with only those lines changed and return a new
-    :class:`Editor`, so calls chain top to bottom. The selection itself is
-    inspectable through ``len`` and iteration over the matched lines.
+    Iterate over it to see the lines. Every change returns a new :class:`Editor`.
     """
 
     def __init__(self, editor: Editor, indices: tuple[int, ...]) -> None:
@@ -207,27 +179,24 @@ class Selection:
         """The editor this selection was taken from (its indices index its file)."""
         return self._editor
 
-    # -- transforms (each returns a new Editor) --------------------------
-
     def set_value(self, value: int, *, fmt: ValueFormat | None = None) -> Editor:
         """Replace the value on every selected feature line.
 
-        The format is preserved from the existing value when the line already
-        has one, otherwise the default (hex when addressed, plain decimal
-        otherwise) applies. Pass ``fmt`` to force a format.
+        The written format is kept. A line without one gets hex with an address,
+        else decimal. ``fmt`` overrides both.
         """
 
         def transform(line: FasmLine) -> FasmLine:
             feature = _require_feature(line, "set_value")
             if fmt is not None:
                 chosen = fmt
-            elif feature.value is not None:
-                chosen = feature.value.format
+            elif feature.value_format is not None:
+                chosen = feature.value_format
             else:
                 chosen = default_value_format(feature.address)
-            new_feature = replace(feature, value=build_feature_value(value, chosen))
-            check_value_fits(new_feature)
-            return replace(line, feature=new_feature)
+            new_feature = feature._replace(value=value, value_format=chosen)
+            check_feature(new_feature)
+            return line._replace(set_feature=new_feature)
 
         return self._apply(transform)
 
@@ -240,9 +209,9 @@ class Selection:
 
         def transform(line: FasmLine) -> FasmLine:
             feature = _require_feature(line, "set_address")
-            new_feature = replace(feature, address=address)
-            check_value_fits(new_feature)
-            return replace(line, feature=new_feature)
+            new_feature = feature.with_address(address)
+            check_feature(new_feature)
+            return line._replace(set_feature=new_feature)
 
         return self._apply(transform)
 
@@ -251,35 +220,32 @@ class Selection:
 
         def transform(line: FasmLine) -> FasmLine:
             feature = _require_feature(line, "rename")
-            new_name = validate_feature_name(fn(feature.name))
-            return replace(line, feature=replace(feature, name=new_name))
+            new_name = validate_feature_name(fn(feature.feature))
+            return line._replace(set_feature=feature._replace(feature=new_name))
 
         return self._apply(transform)
 
     def add_annotation(self, name: str, value: str) -> Editor:
-        """Attach a ``name = "value"`` annotation to every selected line.
+        """Add ``name = "value"`` to every selected line.
 
-        ``name`` is validated against the grammar; ``value`` is the logical
-        string (any quotes or backslashes are escaped on emit), but a newline is
-        rejected since an annotation cannot span lines.
+        Quotes and backslashes in ``value`` are escaped on output. A newline
+        raises :class:`~fasm_toolkit.errors.FasmBuildError`.
         """
         validate_annotation_name(name)
         if "\n" in value or "\r" in value:
             raise FasmBuildError("annotation value must not contain a newline")
-        annotation = Annotation(name, value)
+        annotation = Annotation.from_text(name, value)
 
         def transform(line: FasmLine) -> FasmLine:
-            return replace(line, annotations=line.annotations + (annotation,))
+            return line._replace(annotations=(*(line.annotations or ()), annotation))
 
         return self._apply(transform)
 
-    # -- structural insertion (anchored on this selection) ---------------
-
-    def insert_before(self, lines: "FasmLine | Iterable[FasmLine]") -> Editor:
+    def insert_before(self, lines: FasmLine | Iterable[FasmLine]) -> Editor:
         """Insert ``lines`` immediately before this selection's first line."""
         return self._editor.insert_before(self, lines)
 
-    def insert_after(self, lines: "FasmLine | Iterable[FasmLine]") -> Editor:
+    def insert_after(self, lines: FasmLine | Iterable[FasmLine]) -> Editor:
         """Insert ``lines`` immediately after this selection's last line."""
         return self._editor.insert_after(self, lines)
 
@@ -305,8 +271,6 @@ class Selection:
             return result
 
         return self._apply(transform)
-
-    # -- internals --------------------------------------------------------
 
     def _apply(self, transform: Callable[[FasmLine], FasmLine]) -> Editor:
         new_lines = tuple(

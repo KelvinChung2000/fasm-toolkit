@@ -1,16 +1,4 @@
-"""Exception hierarchy for fasm_toolkit.
-
-Everything the library raises for bad input derives from :class:`FasmError`, so a
-consumer (or the CLI) can catch one type and report it cleanly.
-"""
-
-__all__ = [
-    "FasmError",
-    "FasmSyntaxError",
-    "FasmValidationError",
-    "FasmMergeError",
-    "FasmBuildError",
-]
+"""Errors raised by fasm_toolkit. All derive from :class:`FasmError`."""
 
 
 class FasmError(Exception):
@@ -30,9 +18,4 @@ class FasmMergeError(FasmError):
 
 
 class FasmBuildError(FasmError):
-    """Raised when the eDSL builder or editor is misused.
-
-    Covers invalid feature names, out-of-range addresses, and values that do not
-    fit their declared width. There is no silent fallback: a bad authoring call
-    fails loudly so the mistake is caught at build or commit time.
-    """
+    """Raised when the builder or editor is misused, e.g. for an invalid name."""

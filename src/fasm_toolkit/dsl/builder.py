@@ -1,62 +1,28 @@
-"""Generation facade: build FASM with a fluent, scoped Python builder.
-
-The eDSL philosophy is that Python already supplies macros (functions),
-repetition (``for``), and modularity (``import``). The one thing it lacks for
-FASM authoring is ergonomic nesting of dotted feature names, which is what
-:class:`FasmBuilder` adds through :meth:`FasmBuilder.scope`.
-
-Every builder call appends to an ordered list of :class:`~fasm_toolkit.ir.FasmLine`
-objects; :meth:`FasmBuilder.build` freezes that list into an immutable
-:class:`~fasm_toolkit.ir.FasmFile`, which the existing emit and transform layers
-then serialise. The builder validates names, addresses, and value widths against
-the same rules the parser enforces, so anything it builds re-parses to equal IR.
-"""
+"""Build FASM from Python, with nested scopes for dotted feature names."""
 
 import re
 from collections.abc import Generator, Iterable
 from contextlib import contextmanager
+from typing import Self
 
 from loguru import logger
 
-from fasm_toolkit.errors import FasmBuildError
-from fasm_toolkit.ir import (
-    Address,
-    FasmFile,
-    FasmLine,
-    FeatureValue,
-    SetFeature,
-    ValueFormat,
-)
+from fasm_toolkit.errors import FasmBuildError, FasmValidationError
+from fasm_toolkit.file import FasmFile
+from fasm_toolkit.model import Address, FasmLine, SetFasmFeature, ValueFormat
 
-__all__ = [
-    "FasmBuilder",
-    "bits",
-    "validate_feature_name",
-    "validate_annotation_name",
-    "build_feature_value",
-    "coerce_lines",
-]
-
-# The FEATURE terminal from the FASM grammar (grammar/fasm.lark). A resolved,
-# scope-joined feature name must match this exactly. The grammar is the single
-# source of truth; tests/test_dsl_ergonomics.py asserts these stay in step.
-_FEATURE_RE = re.compile(r"[a-zA-Z][0-9a-zA-Z_.]*")
-# The ANNOTATION_NAME terminal from the same grammar.
+_FEATURE_RE = re.compile(r"[a-zA-Z][0-9a-zA-Z_]*(?:\.[a-zA-Z][0-9a-zA-Z_]*)*")
 _ANNOTATION_NAME_RE = re.compile(r"[.a-zA-Z][0-9a-zA-Z_]*")
 
 
 def validate_feature_name(name: str) -> str:
-    """Return ``name`` if it is a valid FASM feature name, else raise.
-
-    Shared by the builder and the editor so generated and edited names obey the
-    same grammar rule.
-    """
+    """Return ``name`` if it is a valid FASM feature name, else raise."""
     if not name:
         raise FasmBuildError("feature name must be a non-empty string")
     if _FEATURE_RE.fullmatch(name) is None:
         raise FasmBuildError(
             f"invalid feature name {name!r}: must match the FASM feature "
-            f"pattern [a-zA-Z][0-9a-zA-Z_.]*"
+            f"pattern {_FEATURE_RE.pattern}"
         )
     return name
 
@@ -68,16 +34,13 @@ def validate_annotation_name(name: str) -> str:
     if _ANNOTATION_NAME_RE.fullmatch(name) is None:
         raise FasmBuildError(
             f"invalid annotation name {name!r}: must match the FASM annotation "
-            f"pattern [.a-zA-Z][0-9a-zA-Z_]*"
+            f"pattern {_ANNOTATION_NAME_RE.pattern}"
         )
     return name
 
 
 def bits(high: int, low: int) -> Address:
-    """Return an :class:`Address` spanning ``[high:low]``.
-
-    The argument order matches FASM text (high first), keeping call sites
-    unambiguous where a bare ``(high, low)`` tuple would not be.
+    """Return the address ``[high:low]``, with the high bit first as in FASM.
 
     >>> bits(15, 0)
     Address(low=0, high=15)
@@ -91,24 +54,11 @@ def _address(*, low: int, high: int | None) -> Address:
     """Build an :class:`Address`, surfacing its range check as FasmBuildError."""
     try:
         return Address(low=low, high=high)
-    except ValueError as exc:  # negative index, or high < low
+    except ValueError as exc:
         raise FasmBuildError(str(exc)) from exc
 
 
-def build_feature_value(value: int, fmt: ValueFormat) -> FeatureValue:
-    """Build a :class:`FeatureValue`, surfacing a bad value as FasmBuildError.
-
-    Shared by the builder and the editor so a negative value fails as a
-    ``FasmBuildError`` (inside the FasmError hierarchy) rather than leaking the
-    IR's raw ``ValueError``.
-    """
-    try:
-        return FeatureValue(value, fmt)
-    except ValueError as exc:  # negative value
-        raise FasmBuildError(str(exc)) from exc
-
-
-def _resolve_address(at: int | Address | None, width: int | None) -> Address | None:
+def _resolve_address(*, at: int | Address | None, width: int | None) -> Address | None:
     """Turn the ``at`` / ``width`` arguments into a single address (or ``None``)."""
     if at is not None and width is not None:
         raise FasmBuildError(
@@ -130,13 +80,8 @@ def _resolve_address(at: int | Address | None, width: int | None) -> Address | N
     return _address(low=at, high=None)
 
 
-def coerce_lines(lines: "FasmLine | Iterable[FasmLine]") -> tuple[FasmLine, ...]:
-    """Normalise a single line or an iterable of lines into a validated tuple.
-
-    Accepting a lone :class:`FasmLine` keeps the common single-line insert from
-    needing a one-element tuple, and gives a clear FasmBuildError (not a raw
-    ``TypeError``) when the argument is neither.
-    """
+def coerce_lines(lines: FasmLine | Iterable[FasmLine]) -> tuple[FasmLine, ...]:
+    """Return one line or an iterable of lines as a tuple."""
     if isinstance(lines, FasmLine):
         return (lines,)
     if not isinstance(lines, Iterable):
@@ -158,52 +103,33 @@ def default_value_format(address: Address | None) -> ValueFormat:
     return ValueFormat.PLAIN if address is None else ValueFormat.VERILOG_HEX
 
 
-def check_value_fits(feature: SetFeature) -> None:
-    """Reject a feature whose value does not fit its emit width.
-
-    Defers to :meth:`SetFeature.value_fits`, the same check the parser runs, so
-    anything the eDSL produces re-parses to equal IR. An implicit-one feature
-    (``value is None``) always fits.
-    """
-    if feature.value_fits():
-        return
-    assert feature.value is not None  # value_fits is True for None
-    if feature.address is None:
-        raise FasmBuildError(
-            f"value {feature.value.value} does not fit: feature {feature.name} "
-            f"is unaddressed, so it is one bit wide (value must be 0 or 1); "
-            f"pass at= or width= to address a wider field"
+def check_feature(feature: SetFasmFeature) -> None:
+    """Raise FasmBuildError unless the value fits the bits it is written to."""
+    try:
+        feature.checked_width()
+    except FasmValidationError as exc:
+        hint = (
+            "; without an address it is one bit wide, so pass at= or width="
+            if feature.address is None and feature.value > 1
+            else ""
         )
-    raise FasmBuildError(
-        f"value {feature.value.value} does not fit in width {feature.width} "
-        f"for feature {feature.name}"
-    )
+        raise FasmBuildError(f"{exc}{hint}") from exc
 
 
 class FasmBuilder:
-    r"""Accumulate FASM feature lines, then :meth:`build` an immutable file.
+    r"""Collect FASM lines, then :meth:`build` an immutable file.
 
-    >>> b = FasmBuilder()
-    >>> with b.scope("TILE_X0Y0"):
-    ...     _ = b.set("LUT.INIT", 0xABCD, width=16)
-    ...     _ = b.enable("MUX.SEL0")
-    >>> b.build().to_string()
-    "TILE_X0Y0.LUT.INIT[15:0] = 16'hABCD\nTILE_X0Y0.MUX.SEL0\n"
+    >>> FasmBuilder().set("LUT.INIT", 0xABCD, width=16).build().to_string()
+    "LUT.INIT[15:0] = 16'hABCD\n"
     """
 
     def __init__(self) -> None:
         self._lines: list[FasmLine] = []
         self._scopes: list[str] = []
 
-    # -- scoping ----------------------------------------------------------
-
     @contextmanager
-    def scope(self, prefix: str) -> Generator["FasmBuilder"]:
-        """Prepend ``prefix.`` to every feature name emitted inside the block.
-
-        Scopes nest: an inner ``scope`` composes onto the outer prefix, so the
-        dotted name grows left to right exactly as written.
-        """
+    def scope(self, prefix: str) -> Generator[Self]:
+        """Add ``prefix.`` to every feature name in the block. Scopes nest."""
         if not prefix:
             raise FasmBuildError("scope prefix must be a non-empty string")
         self._scopes.append(prefix)
@@ -219,8 +145,6 @@ class FasmBuilder:
             raise FasmBuildError("feature name must be a non-empty string")
         return validate_feature_name(".".join((*self._scopes, name)))
 
-    # -- feature emission -------------------------------------------------
-
     def set(
         self,
         name: str,
@@ -229,22 +153,20 @@ class FasmBuilder:
         at: int | Address | None = None,
         width: int | None = None,
         fmt: ValueFormat | None = None,
-    ) -> "FasmBuilder":
-        """Emit a feature assignment ``name[...] = value``.
+    ) -> Self:
+        """Add ``name[...] = value``.
 
-        ``at`` addresses a single bit (``int``) or a range (:class:`Address`,
-        e.g. via :func:`bits`). ``width=N`` is shorthand for the range
-        ``[N-1:0]``. ``fmt`` overrides the default value format (hex when an
-        address is present, plain decimal otherwise).
+        ``at`` is one bit or a range from :func:`bits`. ``width=N`` means
+        ``[N-1:0]``. ``fmt`` defaults to hex with an address, else decimal.
         """
-        address = _resolve_address(at, width)
+        address = _resolve_address(at=at, width=width)
         chosen_fmt = fmt if fmt is not None else default_value_format(address)
-        feature_value = build_feature_value(value, chosen_fmt)
-        feature = SetFeature(
-            name=self._resolve_name(name), address=address, value=feature_value
-        )
-        check_value_fits(feature)
-        return self._emit(FasmLine(feature=feature))
+        feature = SetFasmFeature(
+            feature=self._resolve_name(name), value=value, value_format=chosen_fmt
+        ).with_address(address)
+        check_feature(feature)
+        self._lines.append(FasmLine(feature))
+        return self
 
     def enable(
         self,
@@ -252,14 +174,12 @@ class FasmBuilder:
         *,
         at: int | Address | None = None,
         width: int | None = None,
-    ) -> "FasmBuilder":
-        """Emit an implicit-one feature (``value=None``), e.g. ``MUX.SEL0``.
-
-        ``at`` / ``width`` address the feature exactly as in :meth:`set`.
-        """
-        address = _resolve_address(at, width)
-        feature = SetFeature(name=self._resolve_name(name), address=address)
-        return self._emit(FasmLine(feature=feature))
+    ) -> Self:
+        """Add a feature without a value, which sets it to one."""
+        address = _resolve_address(at=at, width=width)
+        feature = SetFasmFeature(self._resolve_name(name)).with_address(address)
+        self._lines.append(FasmLine(feature))
+        return self
 
     def clear(
         self,
@@ -267,52 +187,32 @@ class FasmBuilder:
         *,
         at: int | Address | None = None,
         width: int | None = None,
-    ) -> "FasmBuilder":
-        """Emit an explicit zero, e.g. ``F[3] = 1'h0``.
-
-        Useful where a cleared bit must be stated rather than implied, such as
-        merge conflict checks. ``at`` / ``width`` address it as in :meth:`set`;
-        a cleared value is just :meth:`set` with value ``0``.
-        """
+    ) -> Self:
+        """Add an explicit zero, e.g. ``F[3] = 1'h0``."""
         return self.set(name, 0, at=at, width=width)
 
-    # -- non-feature lines ------------------------------------------------
-
-    def comment(self, text: str) -> "FasmBuilder":
-        """Emit a comment-only line rendered as ``#<text>``.
-
-        ``text`` is the comment body verbatim, matching the IR: pass a leading
-        space (``" note"``) if you want ``# note`` rather than ``#note``. A
-        newline is rejected, since a comment runs to the end of its line and an
-        embedded newline would emit a second line that re-parses differently.
-        """
+    def comment(self, text: str) -> Self:
+        """Add a comment line ``#<text>``. Start it with a space for ``# text``."""
         if "\n" in text or "\r" in text:
             raise FasmBuildError("comment text must not contain a newline")
-        return self._emit(FasmLine(comment=text))
+        self._lines.append(FasmLine(comment=text))
+        return self
 
-    def line(self, line: FasmLine) -> "FasmBuilder":
-        """Append a raw :class:`FasmLine`, an escape hatch for the uncovered."""
+    def line(self, line: FasmLine) -> Self:
+        """Add one :class:`FasmLine` as it is."""
         if not isinstance(line, FasmLine):
             raise FasmBuildError(
                 f"line() expects a FasmLine, got {type(line).__name__}"
             )
-        return self._emit(line)
-
-    def extend(self, lines: "FasmLine | Iterable[FasmLine]") -> "FasmBuilder":
-        """Append a single line or an iterable of raw :class:`FasmLine` objects."""
-        for line in coerce_lines(lines):
-            self._emit(line)
-        return self
-
-    # -- materialise ------------------------------------------------------
-
-    def build(self) -> FasmFile:
-        """Freeze the accumulated lines into an immutable :class:`FasmFile`."""
-        logger.debug("build: {} line(s)", len(self._lines))
-        return FasmFile(tuple(self._lines))
-
-    # -- internals --------------------------------------------------------
-
-    def _emit(self, line: FasmLine) -> "FasmBuilder":
         self._lines.append(line)
         return self
+
+    def extend(self, lines: FasmLine | Iterable[FasmLine]) -> Self:
+        """Add one line or an iterable of lines as they are."""
+        self._lines.extend(coerce_lines(lines))
+        return self
+
+    def build(self) -> FasmFile:
+        """Return the collected lines as an immutable :class:`FasmFile`."""
+        logger.debug("build: {} line(s)", len(self._lines))
+        return FasmFile(tuple(self._lines))

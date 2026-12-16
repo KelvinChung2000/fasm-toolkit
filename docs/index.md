@@ -2,14 +2,14 @@
 
 A modern parser and manipulation toolkit for the FPGA Assembly (FASM) format.
 
-The core parser is built on [Lark](https://github.com/lark-parser/lark), and all
-manipulation happens on a small, typed intermediate representation (IR). Output is
-byte-for-byte compatible with the reference
-[`fasm`](https://github.com/chipsalliance/fasm) library.
+The parser is built on [Lark](https://github.com/lark-parser/lark). Every
+operation works on one set of typed, immutable lines. The same functions also
+replace the [`fasm`](https://github.com/openXC7/fasm) package and give the same
+output.
 
 ## Pipeline
 
-The library follows a `parse -> IR -> manipulate -> emit` flow.
+Parse a file, change it and write it back.
 
 ```python
 from fasm_toolkit import parse_string
@@ -24,7 +24,7 @@ print(fasm.to_string(canonical=True))  # CLB.A[1] / CLB.A[3], one bit per line
 fasm-toolkit format FILE         # reformat, preserving intent
 fasm-toolkit canonicalize FILE   # canonical form, sorted and de-duplicated
 fasm-toolkit merge FILE          # merge bit ranges and sort
-fasm-toolkit parse FILE          # dump the IR for inspection
+fasm-toolkit parse FILE          # print the parsed lines for inspection
 ```
 
 Add `-v` (info) or `-vv` (debug) to route logs to stderr; data always goes to

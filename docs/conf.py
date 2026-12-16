@@ -17,9 +17,7 @@ autodoc_member_order = "bysource"
 napoleon_numpy_docstring = True
 myst_enable_extensions = ["colon_fence", "fieldlist"]
 
-# Design specs live under docs/ for convenience but are not part of the rendered
-# reference site; keep them (and stale build output) out of the toctree.
-exclude_patterns = ["_build", "superpowers/**"]
+exclude_patterns = ["_build"]
 
 html_theme = "sphinx_rtd_theme"
 
