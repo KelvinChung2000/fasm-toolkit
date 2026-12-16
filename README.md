@@ -97,33 +97,36 @@ Parsing one file, without import time (median of 7 runs):
 
 | Design | Lines | ANTLR | fasm-toolkit | Speed-up |
 |---|---:|---:|---:|---:|
-| LiteX DDR, Arty S7 | 171,682 | 0.83 s | 0.42 s | 2.0x |
-| LiteX DDR, Kintex-7 | 285,188 | 1.40 s | 0.70 s | 2.0x |
-| LiteX Linux, VC707 | 371,339 | 1.88 s | 0.96 s | 2.0x |
-| Sonata Linux | 859,472 | 4.54 s | 2.46 s | 1.8x |
-| CDC6000, VC707 | 1,708,572 | 9.08 s | 5.22 s | 1.7x |
+| LiteX DDR, Arty S7 | 171,682 | 0.85 s | 0.34 s | 2.5x |
+| LiteX DDR, Kintex-7 | 285,188 | 1.47 s | 0.50 s | 2.9x |
+| LiteX Linux, VC707 | 371,339 | 1.96 s | 0.68 s | 2.9x |
+| Sonata Linux | 859,472 | 4.78 s | 1.58 s | 3.0x |
+| CDC6000, VC707 | 1,708,572 | 9.52 s | 3.37 s | 2.8x |
 
 FASM to bitstream with prjxray's `fasm2frames` and `xc7frames2bit`, with import
 time (median of 5 runs, textX 1 run):
 
 | Design | textX | ANTLR | fasm-toolkit |
 |---|---:|---:|---:|
-| LiteX DDR, Arty S7 | 22.4 s | 3.43 s | 3.00 s |
-| LiteX DDR, Kintex-7 | 32.0 s | 5.66 s | 5.01 s |
-| LiteX Linux, VC707 | 45.8 s | 7.99 s | 7.19 s |
-| Sonata Linux | 103.4 s | 13.29 s | 10.91 s |
-| CDC6000, VC707 | 223.7 s | 39.40 s | 36.02 s |
+| LiteX DDR, Arty S7 | 22.4 s | 3.43 s | 2.90 s |
+| LiteX DDR, Kintex-7 | 32.0 s | 5.63 s | 4.72 s |
+| LiteX Linux, VC707 | 45.8 s | 8.26 s | 6.90 s |
+| Sonata Linux | 103.4 s | 13.58 s | 10.49 s |
+| CDC6000, VC707 | 223.7 s | 41.15 s | 34.86 s |
 
 All three parsers gave identical frames and bitstream data. The times are from
 CPython 3.11 on Linux with a Ryzen 9 7950X.
 
+Garbage collection is paused for the whole process during a parse, because a
+parse creates many objects and frees almost none.
+
 ANTLR is faster in two cases:
 
-- **Many assignments.** In generated files, ANTLR was faster above about 18%
+- **Many assignments.** In generated files, ANTLR was faster above about 23%
   assignment lines, and 1.8x as fast when every line was an assignment. The
   five designs above have 3% to 5%.
 - **Small files.** fasm-toolkit takes about 45 ms longer to import, so the
-  617-line Blinky design took 0.26 s to reach a bitstream, against 0.20 s.
+  617-line Blinky design took 0.25 s to reach a bitstream, against 0.20 s.
 
 ## Command line
 
