@@ -10,6 +10,10 @@ authors = [
 ]
 classifiers = [
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "License :: OSI Approved :: Apache Software License",
     "Operating System :: OS Independent",
     "Topic :: Scientific/Engineering :: Electronic Design Automation (EDA)",
@@ -45,6 +49,9 @@ fallback_version = "0.0.0"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/fasm_toolkit"]
+
+[tool.hatch.build.targets.sdist]
+exclude = ["tests/data/openxc7", "tests/test_openxc7_designs.py"]
 
 [dependency-groups]
 dev = [

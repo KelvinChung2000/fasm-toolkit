@@ -4,8 +4,10 @@ repos:
     hooks:
       - id: trailing-whitespace
       - id: end-of-file-fixer
+        exclude: ^tests/data/openxc7/
       - id: check-yaml
       - id: check-added-large-files
+        exclude: ^tests/data/openxc7/
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: v0.17.4
     hooks:
