@@ -44,7 +44,6 @@ source = "vcs"
 [tool.hatch.version.raw-options]
 version_scheme = "post-release"
 local_scheme = "no-local-version"
-# Allow building before the first git tag exists (e.g. fresh clones, CI).
 fallback_version = "0.0.0"
 
 [tool.hatch.build.targets.wheel]
@@ -69,8 +68,5 @@ addopts = "-ra"
 [tool.ty.environment]
 python-version = "3.11"
 
-# Type-check the shipped library strictly; tests are exercised by pytest and
-# intentionally access narrowed Optionals (e.g. line.feature.name) that ty
-# cannot prove non-None without verbose assertions.
 [tool.ty.src]
 include = ["src/"]
