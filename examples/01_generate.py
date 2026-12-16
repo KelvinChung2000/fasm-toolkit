@@ -1,13 +1,4 @@
-"""Generate FASM with the embedded DSL: macros, repetition, and scopes.
-
-Run it:
-
-    uv run python examples/01_generate.py
-
-The eDSL leans on plain Python. A "macro" is a function, repetition is a ``for``
-loop, and :meth:`FasmBuilder.scope` supplies the one ergonomic feature Python
-lacks: nesting of dotted feature names.
-"""
+"""Generate FASM. Run with ``uv run python examples/01_generate.py``."""
 
 from fasm_toolkit import FasmBuilder, ValueFormat, bits
 
@@ -27,9 +18,7 @@ def build_design() -> str:
     for x in range(2):
         for y in range(2):
             with b.scope(f"TILE_X{x}Y{y}"):
-                # Each tile gets a different init so the output is interesting.
                 configure_lut(b, 0xABCD ^ ((x << 8) | (y << 4)))
-                # A small routing field, addressed with bits(high, low).
                 b.set(
                     "ROUTING.JUMP",
                     x * 2 + y,
