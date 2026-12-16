@@ -1,7 +1,6 @@
 """Parse FASM text with a Lark grammar."""
 
 from collections.abc import Iterable
-from importlib import resources
 from itertools import chain
 from pathlib import Path
 from typing import NamedTuple, cast
@@ -83,8 +82,6 @@ class _ToLines(Transformer):
 
     @v_args(inline=True)
     def address(self, first: Token, second: Token | None) -> Address:
-        # Written [high:low]; for a single index [n] the grammar leaves the
-        # second slot empty.
         if second is None:
             return Address(low=int(first), high=None)
         return Address(low=int(second), high=int(first))
@@ -118,24 +115,16 @@ class _ToLines(Transformer):
         return _ParsedValue(int(_digits(items[0])), ValueFormat.PLAIN, None)
 
 
-def _build_parser() -> Lark:
-    grammar = (
-        resources.files("fasm_toolkit.grammar")
-        .joinpath("fasm.lark")
-        .read_text(encoding="utf-8")
-    )
-    return Lark(
-        grammar,
-        start=["start", "line"],
-        parser="lalr",
-        lexer="contextual",
-        maybe_placeholders=True,
-        propagate_positions=False,
-        transformer=_ToLines(),
-    )
-
-
-_PARSER = _build_parser()
+_PARSER = Lark.open_from_package(
+    "fasm_toolkit",
+    "fasm.lark",
+    search_paths=["grammar"],
+    start=["start", "line"],
+    parser="lalr",
+    lexer="contextual",
+    maybe_placeholders=True,
+    transformer=_ToLines(),
+)
 
 
 def parse_fasm_string(s: str) -> FasmFile:

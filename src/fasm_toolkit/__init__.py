@@ -1,12 +1,7 @@
 """fasm-toolkit: parse, edit and write FPGA Assembly (FASM).
 
-    >>> from fasm_toolkit import parse_string
-    >>> file = parse_string("CLB.A[3:0] = 4'b1010")
-    >>> file.to_string(canonical=True).split()
-    ['CLB.A[1]', 'CLB.A[3]']
-
-The names of openXC7's ``fasm`` package are available here too, so its users
-can write ``import fasm_toolkit as fasm``.
+Start with :func:`parse_string` or :class:`FasmBuilder`. The names of openXC7's
+``fasm`` package work here too, after ``import fasm_toolkit as fasm``.
 """
 
 from loguru import logger
@@ -79,9 +74,6 @@ __all__ = [
     "set_feature_width",
 ]
 
-# Follow loguru's guidance for libraries: stay silent unless the consuming
-# application explicitly opts in with ``logger.enable("fasm_toolkit")``. The CLI
-# enables it (see fasm_toolkit.cli).
 logger.disable("fasm_toolkit")
 
 try:

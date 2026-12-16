@@ -1,8 +1,10 @@
 """An immutable FASM file and the operations on it."""
 
+from __future__ import annotations
+
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
-from typing import Any, Self, overload
+from typing import TYPE_CHECKING, Self, overload
 
 from loguru import logger
 
@@ -13,6 +15,9 @@ from fasm_toolkit.emit import (
 )
 from fasm_toolkit.model import FasmLine, SetFasmFeature
 from fasm_toolkit.output import merge_and_sort
+
+if TYPE_CHECKING:
+    from _typeshed import SupportsRichComparison
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,7 +104,7 @@ class FasmFile(Sequence[FasmLine]):
         self,
         *,
         zero_function: Callable[[str], bool] | None = None,
-        sort_key: Callable[[str], Any] | None = None,
+        sort_key: Callable[[str], SupportsRichComparison] | None = None,
     ) -> Self:
         """Merge bit ranges and sort by tile, writing each comment group once.
 
