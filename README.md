@@ -10,7 +10,8 @@ fasm-toolkit is on [PyPI](https://pypi.org/project/fasm-toolkit/).
 
 ```
 uv tool install fasm-toolkit   # command
-pip install fasm-toolkit       # library
+uv add fasm-toolkit            # library, in a uv project
+pip install fasm-toolkit       # library, with pip
 ```
 
 With [Nix](https://nixos.org/), run the command without installing it or add it
