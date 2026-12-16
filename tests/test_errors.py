@@ -74,7 +74,12 @@ def test_syntax_error_after_feature_run(
 
 
 def test_parse_file_does_not_use_the_locale_encoding() -> None:
-    snippet = "import sys, fasm_toolkit; fasm_toolkit.parse_file(sys.argv[1])"
-    flags = ["-X", "warn_default_encoding", "-W", "error::EncodingWarning"]
+    snippet = (
+        "import sys, warnings, fasm_toolkit\n"
+        "warnings.simplefilter('error', EncodingWarning)\n"
+        "fasm_toolkit.parse_file(sys.argv[1])"
+    )
     path = str(example("many.fasm"))
-    subprocess.run([sys.executable, *flags, "-c", snippet, path], check=True)
+    subprocess.run(
+        [sys.executable, "-X", "warn_default_encoding", "-c", snippet, path], check=True
+    )
