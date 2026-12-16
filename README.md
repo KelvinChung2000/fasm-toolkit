@@ -67,6 +67,64 @@ fasm.canonical()  # canonical (one set bit per line) form
 fasm.merged()  # group, merge bit ranges, and sort
 ```
 
+## Using the `fasm` interface
+
+Replace `import fasm` and `import fasm.output` with the single import below.
+The adapter uses the reference field names and accepts iterators of FASM lines.
+
+```python
+from fasm_toolkit import compat as fasm
+lines = fasm.parse_fasm_filename("top.fasm")
+merged = fasm.output.merge_and_sort(lines)
+print(fasm.fasm_tuple_to_string(merged), end="")
+```
+
+The adapter also provides `parse_fasm_string`, `canonical_features`,
+`fasm_line_to_string` and `output.merge_features`. To emit sorted, unique set
+bits, pass `canonical=True` to `fasm_tuple_to_string`.
+
+As in [openXC7/fasm](https://github.com/openXC7/fasm), `output.merge_and_sort`
+can repeat a comment group and its attached feature when another group starts.
+The native `FasmFile.merged()` keeps each comment group once.
+
+## Speed
+
+These times compare `fasm_toolkit.compat` with [openXC7/fasm](https://github.com/openXC7/fasm)
+at commit `2f57ccb`. That package has a compiled ANTLR parser and a pure-Python
+textX parser. The designs are openXC7 CI outputs, stored in `tests/data/openxc7`.
+
+Parsing one file, without import time (median of 7 runs):
+
+| Design | Lines | ANTLR | fasm-toolkit | Speed-up |
+|---|---:|---:|---:|---:|
+| LiteX DDR, Arty S7 | 171,682 | 0.79 s | 0.39 s | 2.0x |
+| LiteX DDR, Kintex-7 | 285,188 | 1.34 s | 0.61 s | 2.2x |
+| LiteX Linux, VC707 | 371,339 | 1.77 s | 0.84 s | 2.1x |
+| Sonata Linux | 859,472 | 4.33 s | 2.12 s | 2.0x |
+| CDC6000, VC707 | 1,708,572 | 8.66 s | 4.75 s | 1.8x |
+
+FASM to bitstream with prjxray's `fasm2frames` and `xc7frames2bit`, with import
+time (median of 5 runs, textX 1 run):
+
+| Design | textX | ANTLR | fasm-toolkit |
+|---|---:|---:|---:|
+| LiteX DDR, Arty S7 | 21.5 s | 3.22 s | 2.84 s |
+| LiteX DDR, Kintex-7 | 31.9 s | 5.44 s | 4.82 s |
+| LiteX Linux, VC707 | 45.9 s | 7.72 s | 7.12 s |
+| Sonata Linux | 105.1 s | 12.95 s | 10.82 s |
+| CDC6000, VC707 | 225.0 s | 38.78 s | 35.50 s |
+
+All three parsers gave identical frames and bitstream data. The times are from
+CPython 3.11 on Linux with a Ryzen 9 7950X.
+
+ANTLR is faster in two cases:
+
+- **Many assignments.** In generated files, ANTLR was faster above about 17%
+  assignment lines, and twice as fast when every line was an assignment. The
+  five designs above have 3% to 5%.
+- **Small files.** fasm-toolkit takes about 45 ms longer to import, so the
+  617-line Blinky design took 0.24 s to reach a bitstream, against 0.19 s.
+
 ## Command line
 
 ```
@@ -116,6 +174,10 @@ With Nix, `nix develop` opens a shell with the dependencies, `pytest`, `ruff` an
 The parity tests in `tests/test_parity.py` compare output against a reference
 `fasm` checkout in a sibling `../fasm` directory and are skipped when it is not
 present.
+
+`tests/test_openxc7_designs.py` compares output on 13 openXC7 files with digests
+recorded from openXC7/fasm, so it needs no checkout. It takes about 50 s and
+1.5 GB of memory. To skip it, pass `--ignore tests/test_openxc7_designs.py`.
 
 ## Releasing
 
