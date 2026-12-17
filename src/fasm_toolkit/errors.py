@@ -19,3 +19,11 @@ class FasmMergeError(FasmError):
 
 class FasmBuildError(FasmError):
     """Raised when the builder or editor is misused, e.g. for an invalid name."""
+
+
+class FasmAssemblyError(FasmError):
+    """Raised when one feature sets a configuration bit that another clears."""
+
+
+class UnknownFeatureError(FasmError):
+    """Raised for a feature that the resolver's database does not have."""

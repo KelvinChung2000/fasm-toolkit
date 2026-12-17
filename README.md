@@ -72,6 +72,41 @@ keeps `feature` distinct from `feature = 1`.
 
 To write or edit FASM from Python, see the [cookbook](docs/cookbook.md).
 
+## Configuration bits
+
+`assemble` turns features into configuration bits for any FPGA architecture. Pass
+a resolver, a function that looks up one feature bit in your database and returns
+the bit positions it sets and clears.
+
+```python
+from fasm_toolkit import FeatureBits, UnknownFeatureError, assemble, parse_string
+
+DATABASE = {
+    ("X0Y0.MUX.A", 0): FeatureBits(ones=[0], zeros=[1]),
+    ("X0Y0.INIT", 0): FeatureBits(ones=[8]),
+    ("X0Y0.INIT", 1): FeatureBits(ones=[9]),
+}
+
+
+def resolve(name: str, index: int) -> FeatureBits[int]:
+    if (name, index) not in DATABASE:
+        raise UnknownFeatureError("not in the database")
+    return DATABASE[name, index]
+
+
+file = parse_string("X0Y0.MUX.A\nX0Y0.INIT[1:0] = 2'b10")
+bits = assemble(file.features(), resolve)
+
+print(sorted(bits.ones), sorted(bits.zeros))  # [0, 9] [1]
+```
+
+A bit position can be any hashable value, such as `(frame, word, bit)`. The
+resolver handles tile names and aliases, and your code writes the bitstream.
+
+`assemble` raises `UnknownFeatureError` with the features that the resolver
+rejected and its reasons. It raises `FasmAssemblyError` when one feature sets a
+bit that another clears.
+
 ## Replacing the `fasm` package
 
 Replace `import fasm` and `import fasm.output` with one import:

@@ -7,6 +7,7 @@ Start with :func:`parse_string` or :class:`FasmBuilder`. The names of openXC7's
 from loguru import logger
 
 from fasm_toolkit import output
+from fasm_toolkit.assemble import AssembledBits, FeatureBits, Resolver, assemble
 from fasm_toolkit.dsl import (
     Editor,
     FasmBuilder,
@@ -23,11 +24,13 @@ from fasm_toolkit.emit import (
     set_feature_width,
 )
 from fasm_toolkit.errors import (
+    FasmAssemblyError,
     FasmBuildError,
     FasmError,
     FasmMergeError,
     FasmSyntaxError,
     FasmValidationError,
+    UnknownFeatureError,
 )
 from fasm_toolkit.file import FasmFile
 from fasm_toolkit.model import (
@@ -47,7 +50,9 @@ from fasm_toolkit.parser import (
 __all__ = [
     "Address",
     "Annotation",
+    "AssembledBits",
     "Editor",
+    "FasmAssemblyError",
     "FasmBuildError",
     "FasmBuilder",
     "FasmError",
@@ -56,9 +61,13 @@ __all__ = [
     "FasmMergeError",
     "FasmSyntaxError",
     "FasmValidationError",
+    "FeatureBits",
+    "Resolver",
     "Selection",
     "SetFasmFeature",
+    "UnknownFeatureError",
     "ValueFormat",
+    "assemble",
     "bits",
     "canonical_features",
     "edit",

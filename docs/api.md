@@ -37,6 +37,13 @@
    :members:
 ```
 
+## Assembling
+
+```{eval-rst}
+.. automodule:: fasm_toolkit.assemble
+   :members:
+```
+
 ## eDSL: generation
 
 ```{eval-rst}
