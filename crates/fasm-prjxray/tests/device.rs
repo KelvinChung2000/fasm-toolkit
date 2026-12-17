@@ -1,11 +1,10 @@
 use fasm_device::{Constant, DeviceError, PipKind, Routing, SetFeature, Sites, Target};
 use fasm_prjxray::{LoadError, PipId, PrjxrayDevice};
 use rstest::{fixture, rstest};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-fn database() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/two-tile")
-}
+mod common;
+use common::{database, edited_database};
 
 #[fixture]
 fn device() -> PrjxrayDevice {
@@ -92,31 +91,18 @@ fn unknown_feature_is_rejected(device: PrjxrayDevice, #[case] text: &str, #[case
     "has no part 'part-1'"
 )]
 fn malformed_database_is_rejected(#[case] file: &str, #[case] text: &str, #[case] message: &str) {
-    let copy = tempfile::tempdir().unwrap();
-    for entry in walkdir(&database()) {
-        let target = copy.path().join(entry.strip_prefix(database()).unwrap());
-        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
-        std::fs::copy(&entry, target).unwrap();
-    }
-    std::fs::write(copy.path().join(file), text).unwrap();
+    let copy = edited_database(|path, old| {
+        let new = if path == Path::new(file) {
+            text.to_string()
+        } else {
+            old
+        };
+        (path.to_path_buf(), new)
+    });
     let Err(error) = PrjxrayDevice::load(copy.path(), "part-1") else {
         panic!("the database loaded");
     };
     assert!(error.to_string().ends_with(message), "{error}");
-}
-
-fn walkdir(directory: &Path) -> Vec<PathBuf> {
-    std::fs::read_dir(directory)
-        .unwrap()
-        .flat_map(|entry| {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                walkdir(&path)
-            } else {
-                vec![path]
-            }
-        })
-        .collect()
 }
 
 #[rstest]

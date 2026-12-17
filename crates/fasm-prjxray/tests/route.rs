@@ -1,7 +1,9 @@
 use fasm_device::{DesignError, RouteSearch, Routing, Unroutable, occupy};
 use fasm_prjxray::PrjxrayDevice;
 use rstest::{fixture, rstest};
-use std::path::Path;
+
+mod common;
+use common::{database, edited_database};
 
 const INSTANCES: &str =
     "inst \"a\" SLICEL at SLICE_X2Y0 {\n}\ninst \"b\" SLICEL at SLICE_X3Y0 {\n}\n";
@@ -10,8 +12,7 @@ const BUFFER: &str = "inst \"buffer\" BUFHCE at BUFHCE_X1Y13 {\n}\n";
 
 #[fixture]
 fn device() -> PrjxrayDevice {
-    let database = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/two-tile");
-    PrjxrayDevice::load(&database, "part-1").unwrap()
+    PrjxrayDevice::load(&database(), "part-1").unwrap()
 }
 
 fn routes(
@@ -76,6 +77,24 @@ fn unroutable_sink_is_rejected(
             .to_string(),
         fault
     );
+}
+
+#[test]
+fn clock_tiles_are_not_searched() {
+    let copy = edited_database(|path, text| {
+        let name = path
+            .to_str()
+            .unwrap()
+            .replace("INT", "CLK_INT")
+            .replace("int", "clk_int");
+        let text = format!("\n{text}")
+            .replace("\"INT\"", "\"CLK_INT\"")
+            .replace("\nINT.", "\nCLK_INT.");
+        (name.into(), text[1..].to_string())
+    });
+    let device = PrjxrayDevice::load(copy.path(), "part-1").unwrap();
+    let fault = routes(&device, "", ("A", "C"), 10).unwrap_err();
+    assert_eq!(fault, Unroutable::TooLong { max_pips: 10 });
 }
 
 #[rstest]
