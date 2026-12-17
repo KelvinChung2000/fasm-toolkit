@@ -6,7 +6,7 @@ use crate::series7::{CLOCK_TILE_PREFIXES, route_through, site_scope};
 use crate::tile_type::{Alias, Arc, LocalSite, TileKind, TileType};
 use fasm_device::{
     Constant, DeviceError, PipKind, PipName, Routing, SetFeature, SiteFeature, SitePin, Sites,
-    Target,
+    Target, Unsupported,
 };
 use indexmap::IndexMap;
 use std::collections::{BTreeSet, HashMap};
@@ -292,9 +292,9 @@ impl PrjxrayDevice {
         )
     }
 
-    fn scoped(&self, site: &Site, site_type: &str, name: &str) -> Result<String, DeviceError> {
+    fn scoped(&self, site: &Site, site_type: &str, name: &str) -> Result<String, Unsupported> {
         if site_scope(site_type).is_none() {
-            return Err(DeviceError::UnknownSitePrefix {
+            return Err(Unsupported::UnknownSitePrefix {
                 site_type: site_type.to_owned(),
                 site: site.name.clone(),
             });
@@ -404,11 +404,11 @@ impl Routing for PrjxrayDevice {
         self.arc(pip).kind
     }
 
-    fn feature(&self, pip: PipId) -> Result<SetFeature, DeviceError> {
+    fn feature(&self, pip: PipId) -> Result<SetFeature, Unsupported> {
         let arc = self.arc(pip);
         let name = format!("{}.{}", self.tile_names[pip.tile as usize], arc.feature);
         if arc.kind == PipKind::Undocumented {
-            return Err(DeviceError::UndocumentedPip { name });
+            return Err(Unsupported::UndocumentedPip { name });
         }
         Ok(SetFeature::enabled(name, None))
     }
@@ -497,13 +497,13 @@ impl Routing for PrjxrayDevice {
             .any(|prefix| name.starts_with(prefix))
     }
 
-    fn configuration(&self, pip: PipId) -> Result<Vec<SetFeature>, DeviceError> {
+    fn configuration(&self, pip: PipId) -> Result<Vec<SetFeature>, Unsupported> {
         let Some(passage) = &self.arc(pip).passage else {
             return Ok(vec![self.feature(pip)?]);
         };
         let site = &self.sites[self.local_site(pip.tile, passage.site).0 as usize];
         let route = route_through(&passage.site_type, &passage.source, &passage.destination)
-            .ok_or_else(|| DeviceError::UnknownRouteThrough {
+            .ok_or_else(|| Unsupported::UnknownRouteThrough {
                 site_type: passage.site_type.clone(),
                 site: site.name.clone(),
                 entry: passage.source.clone(),
@@ -575,7 +575,7 @@ impl Sites for PrjxrayDevice {
         self.tile_type(wire.tile).tie_offs.get(&wire.index).copied()
     }
 
-    fn site_feature(&self, site: SiteId, name: &str) -> Result<String, DeviceError> {
+    fn site_feature(&self, site: SiteId, name: &str) -> Result<String, Unsupported> {
         let placed = &self.sites[site.0 as usize];
         self.scoped(placed, &placed.site_type, name)
     }

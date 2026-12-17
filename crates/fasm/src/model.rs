@@ -107,6 +107,14 @@ impl SetFeature {
         &self.feature
     }
 
+    /// The same address and value under another feature name.
+    pub fn renamed(&self, feature: impl Into<String>) -> Self {
+        Self {
+            feature: feature.into(),
+            ..self.clone()
+        }
+    }
+
     pub fn address(&self) -> Option<Address> {
         self.address
     }
