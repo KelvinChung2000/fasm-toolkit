@@ -32,6 +32,11 @@ pub enum ValidationError {
         "annotation {name} has an unescaped value {value:?}; build it with Annotation::from_text"
     )]
     UnescapedAnnotation { name: String, value: String },
+    #[error(
+        "FASM++ version {version} is not supported, only {}",
+        crate::design::VERSION
+    )]
+    UnsupportedVersion { version: String },
 }
 
 /// The first fault in a FASM text. Lines and columns count from one, columns in characters.

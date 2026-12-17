@@ -28,15 +28,15 @@ struct LineText<'s> {
     comment: Option<&'s str>,
 }
 
-fn expected(description: &'static str) -> StrContext {
+pub(crate) fn expected(description: &'static str) -> StrContext {
     StrContext::Expected(StrContextValue::Description(description))
 }
 
-fn is_word(character: char) -> bool {
+pub(crate) fn is_word(character: char) -> bool {
     character.is_ascii_alphanumeric() || character == '_'
 }
 
-fn identifier<'s>(input: &mut &'s str) -> ModalResult<&'s str> {
+pub(crate) fn identifier<'s>(input: &mut &'s str) -> ModalResult<&'s str> {
     (
         one_of(|c: char| c.is_ascii_alphabetic()),
         take_while(0.., is_word),
@@ -248,7 +248,12 @@ impl LineText<'_> {
     }
 }
 
-fn syntax_error(start: &str, rest: &str, line: usize, error: ErrMode<ContextError>) -> ParseError {
+pub(crate) fn syntax_error(
+    start: &str,
+    rest: &str,
+    line: usize,
+    error: ErrMode<ContextError>,
+) -> ParseError {
     let read = &start[..start.len() - rest.len()];
     let expected = error
         .into_inner()
@@ -271,6 +276,15 @@ fn syntax_error(start: &str, rest: &str, line: usize, error: ErrMode<ContextErro
     }
 }
 
+pub(crate) fn parse_line(rest: &mut &str, number: usize) -> Result<Line, ParseError> {
+    let start = *rest;
+    let parsed = line(rest).map_err(|error| syntax_error(start, rest, number, error))?;
+    parsed.validate().map_err(|error| ParseError::Invalid {
+        line: number,
+        error,
+    })
+}
+
 /// Parses FASM text and leaves out blank lines. Returns the first fault in the text.
 pub fn parse(text: &str) -> Result<Vec<Line>, ParseError> {
     let mut rest = text;
@@ -278,12 +292,7 @@ pub fn parse(text: &str) -> Result<Vec<Line>, ParseError> {
     let mut number = 0;
     while !rest.is_empty() {
         number += 1;
-        let start = rest;
-        let parsed = line(&mut rest).map_err(|error| syntax_error(start, rest, number, error))?;
-        let line = parsed.validate().map_err(|error| ParseError::Invalid {
-            line: number,
-            error,
-        })?;
+        let line = parse_line(&mut rest, number)?;
         if !line.is_blank() {
             lines.push(line);
         }
