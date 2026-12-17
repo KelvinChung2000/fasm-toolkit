@@ -61,6 +61,7 @@ def database(tmp_path: Path) -> Path:
             "long": _pip("LONG0", "LONG1", directional=False),
             "buffer": _pip("CLK_IN", "CLK_OUT"),
             "lut": _pip("LUT_IN", "LUT_OUT"),
+            "clock": _pip("LUT_OUT", "CLK_IN"),
         },
         "sites": [
             _site("TIEOFF", "TIEOFF", HARD0="GND", HARD1="VCC"),
@@ -117,7 +118,12 @@ def database(tmp_path: Path) -> Path:
             "INT.BUFHCE.BUFHCE_X1Y1.IN_USE 00_11\n"
             "INT.BUFHCE.BUFHCE_X1Y1.ZINV_CE 00_12\n"
         ),
-        "ppips_int.db": "INT.C.B always\nINT.B.VCC default\nINT.C.A hint\n",
+        "ppips_int.db": (
+            "INT.C.B always\n"
+            "INT.B.VCC default\n"
+            "INT.C.A hint\n"
+            "INT.CLK_IN.LUT_OUT always\n"
+        ),
     }
     for name, text in files.items():
         path = tmp_path / name

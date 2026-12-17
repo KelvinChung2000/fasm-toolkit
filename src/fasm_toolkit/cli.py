@@ -9,8 +9,11 @@ from typing import Annotated
 import typer
 from loguru import logger
 
-from fasm_toolkit.errors import FasmError
+from fasm_toolkit.compiler import compile_design
+from fasm_toolkit.design import parse_design_file
+from fasm_toolkit.errors import DesignError, FasmError, FasmValidationError
 from fasm_toolkit.parser import parse_file
+from fasm_toolkit.prjxray import PrjxrayDevice
 
 app = typer.Typer(
     add_completion=False,
@@ -97,6 +100,36 @@ def parse(file: FileArg) -> None:
     with _exit_on_fasm_error():
         fasm_file = parse_file(file)
     typer.echo("\n".join(map(repr, fasm_file)))
+
+
+@app.command(name="compile")
+def compile_command(
+    file: Annotated[
+        Path, typer.Argument(exists=True, dir_okay=False, help="FASM++ file to read.")
+    ],
+    database: Annotated[
+        Path,
+        typer.Option(
+            exists=True,
+            file_okay=False,
+            help="Family directory of a prjxray-db checkout, such as artix7.",
+        ),
+    ],
+) -> None:
+    """Compile a FASM++ design to FASM, or list every fault in it."""
+    with _exit_on_fasm_error():
+        design = parse_design_file(file)
+        if design.header is None:
+            raise FasmValidationError(f"{file} has no design statement to name a part")
+        device = PrjxrayDevice.load(database, part=design.header.part)
+        try:
+            text = compile_design(design, device=device).to_string()
+        except DesignError as exc:
+            for fault in exc.diagnostics:
+                place = file if fault.line is None else f"{file}:{fault.line}"
+                typer.echo(f"{place}: {fault.message}", err=True)
+            raise typer.Exit(code=1) from exc
+    typer.echo(text, nl=False)
 
 
 if __name__ == "__main__":  # pragma: no cover

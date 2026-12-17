@@ -46,6 +46,7 @@ ROUTE_THROUGHS: dict[RouteThrough, tuple[tuple[str, str], ...]] = {
         ("OLOGICE3", "OQUSED"),
         ("OLOGICE3", "OSERDES.DATA_RATE_TQ.BUF"),
     ),
+    RouteThrough("OLOGICE3", source="T1", destination="TQ"): (("OLOGICE3", "ZINV_T1"),),
     RouteThrough("ILOGICE3", source="D", destination="O"): (
         ("IDELAYE2", "IDELAY_TYPE_FIXED"),
         ("ILOGICE3", "ZINV_D"),

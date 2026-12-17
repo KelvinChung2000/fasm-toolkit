@@ -72,6 +72,47 @@ keeps `feature` distinct from `feature = 1`.
 
 To write or edit FASM from Python, see the [cookbook](docs/cookbook.md).
 
+## FASM++
+
+FASM++ is a superset of FASM that also describes placed instances and routed
+nets. It compiles to plain FASM.
+
+```
+fasmpp 1
+design "blinky" part "xc7a35tcsg324-1"
+
+inst "counter" SLICEM at SLICE_X64Y50 {
+  AFF.ZINI
+}
+
+net "r_count[0]" {
+  outpin "counter" AQ
+  inpin "counter" A3
+  pip CLBLM_R_X41Y50 CLBLM_M_AQ -> CLBLM_LOGIC_OUTS4
+  pip INT_R_X41Y50 LOGIC_OUTS4 -> IMUX1
+  pip CLBLM_R_X41Y50 CLBLM_IMUX1 -> CLBLM_M_A3
+}
+```
+
+Names come from a [prjxray-db](https://github.com/openXC7/prjxray-db) checkout:
+
+```
+fasm-toolkit compile design.fasmpp --database prjxray-db/artix7 > design.fasm
+```
+
+`compile` lists every fault with its line and writes nothing if it finds one. It
+rejects an unknown name, a site used twice, a wire with two drivers and a pin or
+PIP that its net does not reach.
+
+- Feature names inside `inst` leave out the tile and site prefix.
+- A `gnd` or `vcc` net, such as `net "zero" gnd {`, starts at tie-off sites and has
+  no `outpin`.
+- A PIP may pass through `OLOGIC`, `ILOGIC` or `BUFHCE`, and `compile` adds the
+  features that the site needs. It rejects other routes through a site.
+- Plain FASM lines are allowed anywhere outside a net.
+
+[tests/data/blinky.fasmpp](tests/data/blinky.fasmpp) is a complete design.
+
 ## Replacing the `fasm` package
 
 Replace `import fasm` and `import fasm.output` with one import:
@@ -183,9 +224,9 @@ The parity tests in `tests/test_parity.py` compare output against a reference
 `fasm` checkout in a sibling `../fasm` directory and are skipped when it is not
 present.
 
-`tests/test_prjxray.py` resolves every feature of two Artix-7 designs when
-`PRJXRAY_ARTIX7_DB` names the `artix7` directory of a
-[prjxray-db](https://github.com/openXC7/prjxray-db) checkout.
+Three tests run only when `PRJXRAY_ARTIX7_DB` names the `artix7` directory of a
+[prjxray-db](https://github.com/openXC7/prjxray-db) checkout. They resolve every
+feature of two Artix-7 designs and compile `tests/data/blinky.fasmpp`.
 
 `tests/test_openxc7_designs.py` compares output on 13 openXC7 files with digests
 recorded from openXC7/fasm, so it needs no checkout. It takes about 50 s and
@@ -214,5 +255,5 @@ General*. The release workflow can also be run manually via
 
 ## Status and roadmap
 
-A future FASM++ superset (macros, grouping, low-level bitstream hooks that
-compile down to plain FASM) is planned on the same line types.
+FASM++ has instances and routed nets. Macros, grouping and low-level bitstream
+hooks are planned.

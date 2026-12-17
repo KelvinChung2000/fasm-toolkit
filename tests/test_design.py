@@ -1,0 +1,194 @@
+"""FASM++ parsing and compilation."""
+
+import lzma
+import os
+from pathlib import Path
+
+import pytest
+from conftest import DATA_DIR, EXAMPLES, example
+from typer.testing import CliRunner
+
+from fasm_toolkit import (
+    Constant,
+    Design,
+    DesignError,
+    Device,
+    FasmSyntaxError,
+    FasmValidationError,
+    Header,
+    Instance,
+    Net,
+    Pin,
+    Pip,
+    PrjxrayDevice,
+    compile_design,
+    parse_design,
+    parse_design_file,
+    parse_string,
+)
+from fasm_toolkit.cli import app
+
+_DATABASE = os.environ.get("PRJXRAY_ARTIX7_DB")
+
+_DESIGN = """\
+fasmpp 1
+design "demo" part "part-1"
+INT_X0Y0.LUT.INIT[0]
+inst "ff" SLICEL at SLICE_X2Y0 {
+  AFF.ZINI
+}
+inst "lut" SLICEL at SLICE_X3Y0 {  # drives the clock
+  ALUT.INIT[1:0] = 2'b10
+}
+net "q" {
+  outpin "ff" AQ
+  inpin "lut" AX
+  pip INT_X0Y0 A -> B
+  pip INT_X0Y0 B -> C  # no bits
+}
+net "clk" {
+  outpin "lut" A
+  pip INT_X0Y0 LUT_OUT -> CLK_IN
+  pip INT_X0Y0 CLK_IN -> CLK_OUT
+}
+"""
+
+_FASM = """\
+INT_X0Y0.LUT.INIT[0]
+INT_X0Y0.SLICEL_X0.AFF.ZINI
+INT_X0Y0.SLICEL_X1.ALUT.INIT[1:0] = 2'b10
+# net q
+INT_X0Y0.B.A
+INT_X0Y0.C.B
+# net clk
+INT_X0Y0.CLK_IN.LUT_OUT
+INT_X0Y0.BUFHCE.BUFHCE_X1Y1.IN_USE
+INT_X0Y0.BUFHCE.BUFHCE_X1Y1.ZINV_CE
+"""
+
+
+@pytest.mark.parametrize("name", EXAMPLES)
+def test_fasm_is_fasmpp(name: str) -> None:
+    text = example(name).read_text(encoding="utf-8")
+    assert parse_design(text) == Design(header=None, items=parse_string(text).lines)
+
+
+@pytest.mark.parametrize("word", ["net", "inst", "design", "fasmpp", "pip", "gnd"])
+@pytest.mark.parametrize("suffix", ["", " = 1", ".A", "[3]"])
+def test_keywords_stay_usable_as_feature_names(word: str, suffix: str) -> None:
+    text = f"{word}{suffix}\n"
+    assert parse_design(text).items == parse_string(text).lines
+
+
+def test_statements_become_typed_items() -> None:
+    design = parse_design(
+        'fasmpp 1\ndesign "top" part "p"\n'
+        'inst "a\\"b" SLICEL at SLICE_X0Y0 {\n  AFF.ZINI\n}\n'
+        'net "zero" gnd {\n  inpin "a\\"b" A1\n  pip T X -> Y\n}\n'
+    )
+    assert design == Design(
+        header=Header(name="top", part="p"),
+        items=(
+            Instance(
+                name='a"b',
+                site_type="SLICEL",
+                site="SLICE_X0Y0",
+                lines=parse_string("AFF.ZINI").lines,
+                line=3,
+            ),
+            Net(
+                name="zero",
+                source=Constant.GND,
+                sinks=(Pin(instance='a"b', name="A1", line=7),),
+                pips=(Pip(tile="T", source="X", destination="Y", line=8),),
+                line=6,
+            ),
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'net "a" {\n}\n',
+        'net "a" gnd {\n  outpin "x" A\n}\n',
+        'inst "a" SLICEL {\n}\n',
+        'fasmpp 1\nnet "a" gnd {\n}\n',
+    ],
+)
+def test_malformed_statements_are_rejected(text: str) -> None:
+    with pytest.raises(FasmSyntaxError):
+        parse_design(text)
+
+
+def test_unknown_version_is_rejected() -> None:
+    with pytest.raises(FasmValidationError, match="version 2"):
+        parse_design('fasmpp 2\ndesign "a" part "b"\n')
+
+
+def test_design_compiles_to_fasm(device: Device) -> None:
+    assert compile_design(parse_design(_DESIGN), device=device).to_string() == _FASM
+
+
+def test_constant_net_starts_at_tie_offs(device: Device) -> None:
+    design = parse_design('net "zero" gnd {\n  pip INT_X0Y0 GND -> B\n}\n')
+    fasm = compile_design(design, device=device)
+    assert [f.feature for f in fasm.features()] == ["INT_X0Y0.B.GND"]
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "fault"),
+    [
+        ('part "part-1"', 'part "other"', "targets other, but the device is part-1"),
+        ("LUT.INIT[0]", "LUT.TYPO", "no feature 'LUT.TYPO'"),
+        ("  AFF.ZINI", "  AFF.TYPO", "line 4: .*no feature"),
+        ("SLICE_X2Y0", "SLICE_X9Y9", "line 4: the device has no site"),
+        ("SLICEL at SLICE_X2Y0", "SLICEM at SLICE_X2Y0", "line 4: .* is a SLICEL"),
+        ("SLICE_X3Y0", "SLICE_X2Y0", "line 7: site SLICE_X2Y0 already holds 'ff'"),
+        ('inst "lut"', 'inst "ff"', "line 7: instance 'ff' is placed twice"),
+        ('inpin "lut"', 'inpin "typo"', "line 12: no instance is called 'typo'"),
+        ("inpin", "pip INT_X0Y0 VCC -> B\n  inpin", "PIP INT_X0Y0 VCC -> B already"),
+        ("  pip INT_X0Y0 A -> B\n", "", "line 13: net 'q' does not reach PIP"),
+        ("  pip INT_X0Y0 B -> C", " ", "line 12: net 'q' does not reach inpin"),
+        ("A -> B", "B -> A", "line 13: the device has no PIP from INT_X0Y0/B"),
+        ("LUT_OUT -> CLK_IN", "LUT_IN -> LUT_OUT", "line 18: .*the site of 'lut'"),
+        ("INT_X0Y0.LUT.INIT[0]", "INT_X0Y0.B.A", "line 13: .*INT_X0Y0.B.A already"),
+    ],
+)
+def test_faulty_design_does_not_compile(
+    device: Device, old: str, new: str, fault: str
+) -> None:
+    assert old in _DESIGN
+    with pytest.raises(DesignError, match=fault):
+        compile_design(parse_design(_DESIGN.replace(old, new, 1)), device=device)
+
+
+def test_every_fault_is_listed(device: Device) -> None:
+    text = _DESIGN.replace("AFF.ZINI", "AFF.TYPO").replace('inpin "lut"', 'inpin "x"')
+    with pytest.raises(DesignError) as caught:
+        compile_design(parse_design(text), device=device)
+    assert [fault.line for fault in caught.value.diagnostics] == [4, 12]
+
+
+def test_cli_compile(database: Path, tmp_path: Path) -> None:
+    path = tmp_path / "demo.fasmpp"
+    command = ["compile", str(path), "--database", str(database)]
+    path.write_text(_DESIGN, encoding="utf-8")
+    assert CliRunner().invoke(app, command).stdout == _FASM
+
+    path.write_text(_DESIGN.replace("AFF.ZINI", "AFF.TYPO"), encoding="utf-8")
+    result = CliRunner().invoke(app, command)
+    assert result.exit_code == 1
+    assert result.stdout == ""
+    assert f"{path}:4: " in result.stderr
+
+
+@pytest.mark.skipif(_DATABASE is None, reason="PRJXRAY_ARTIX7_DB is not set")
+def test_blinky_compiles_to_the_bits_of_nextpnr() -> None:
+    assert _DATABASE is not None
+    design = parse_design_file(DATA_DIR / "blinky.fasmpp")
+    assert design.header is not None
+    device = PrjxrayDevice.load(Path(_DATABASE), part=design.header.part)
+    reference = DATA_DIR / "openxc7" / "blinky-digilent-arty.fasm.xz"
+    expected = parse_string(lzma.decompress(reference.read_bytes()).decode())
+    assert compile_design(design, device=device).canonical() == expected.canonical()

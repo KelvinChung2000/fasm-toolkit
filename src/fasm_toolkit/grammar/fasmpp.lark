@@ -1,0 +1,32 @@
+start: [header] _item*
+
+header: _VERSION INT _end _NL* _DESIGN STRING "part" STRING _end
+
+_item: line | instance | signal_net | constant_net
+
+instance: _INST STRING NAME "at" NAME "{" _end line* "}" _end
+
+signal_net: _NET STRING "{" _end _NL* outpin _net_statement* "}" _end
+constant_net: _NET STRING CONSTANT "{" _end _net_statement* "}" _end
+_net_statement: inpin | pip | _end
+
+outpin: "outpin" STRING NAME _end
+inpin: "inpin" STRING NAME _end
+pip: "pip" NAME NAME "->" NAME _end
+
+_end: _REMARK? _NL
+
+_VERSION.2: /fasmpp(?=[ \t]+[0-9])/
+_DESIGN.2: /design(?=[ \t]+")/
+_INST.2: /inst(?=[ \t]+")/
+_NET.2: /net(?=[ \t]+")/
+CONSTANT: "gnd" | "vcc"
+
+NAME: /[a-zA-Z][0-9a-zA-Z_]*/
+STRING: /"(?:[^"\\\n]|\\["\\])*"/
+_REMARK: /#[^\n\r]*/
+
+%import .fasm (line, _NL)
+%import common.INT
+%import common.WS_INLINE
+%ignore WS_INLINE

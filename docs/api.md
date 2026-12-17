@@ -51,6 +51,15 @@
    :members: edit, Editor, Selection
 ```
 
+## FASM++
+
+```{eval-rst}
+.. automodule:: fasm_toolkit.design
+   :members: Design, Header, Instance, Net, Pin, Pip, parse_design, parse_design_file
+
+.. autofunction:: fasm_toolkit.compile_design
+```
+
 ## Devices
 
 ```{eval-rst}

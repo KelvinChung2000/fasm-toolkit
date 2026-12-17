@@ -116,6 +116,8 @@ class _ToLines(Transformer):
         return _ParsedValue(int(_digits(items[0])), ValueFormat.PLAIN, None)
 
 
+LINE_TRANSFORMER = _ToLines()
+
 _PARSER = Lark.open_from_package(
     "fasm_toolkit",
     "fasm.lark",
@@ -124,7 +126,7 @@ _PARSER = Lark.open_from_package(
     parser="lalr",
     lexer="contextual",
     maybe_placeholders=True,
-    transformer=_ToLines(),
+    transformer=LINE_TRANSFORMER,
 )
 
 

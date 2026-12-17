@@ -7,6 +7,17 @@ Start with :func:`parse_string` or :class:`FasmBuilder`. The names of openXC7's
 from loguru import logger
 
 from fasm_toolkit import output
+from fasm_toolkit.compiler import compile_design
+from fasm_toolkit.design import (
+    Design,
+    Header,
+    Instance,
+    Net,
+    Pin,
+    Pip,
+    parse_design,
+    parse_design_file,
+)
 from fasm_toolkit.device import (
     Constant,
     Device,
@@ -34,7 +45,9 @@ from fasm_toolkit.emit import (
     set_feature_width,
 )
 from fasm_toolkit.errors import (
+    DesignError,
     DeviceDatabaseError,
+    Diagnostic,
     FasmBuildError,
     FasmError,
     FasmMergeError,
@@ -64,8 +77,11 @@ __all__ = [
     "Address",
     "Annotation",
     "Constant",
+    "Design",
+    "DesignError",
     "Device",
     "DeviceDatabaseError",
+    "Diagnostic",
     "Editor",
     "FasmBuildError",
     "FasmBuilder",
@@ -75,7 +91,12 @@ __all__ = [
     "FasmMergeError",
     "FasmSyntaxError",
     "FasmValidationError",
+    "Header",
+    "Instance",
+    "Net",
     "NodeId",
+    "Pin",
+    "Pip",
     "PipId",
     "PipKind",
     "PrjxrayDevice",
@@ -91,11 +112,14 @@ __all__ = [
     "WireId",
     "bits",
     "canonical_features",
+    "compile_design",
     "edit",
     "fasm_line_to_string",
     "fasm_tuple_to_string",
     "fasm_value_to_str",
     "output",
+    "parse_design",
+    "parse_design_file",
     "parse_fasm_filename",
     "parse_fasm_string",
     "parse_file",
