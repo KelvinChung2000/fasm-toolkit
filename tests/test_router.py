@@ -132,7 +132,7 @@ def test_design_with_a_wrong_name_is_not_searched(device: Device) -> None:
             1,
             "not an input",
         ),
-        (["SLICE_X2Y0", "AQ", "SLICE_X3Y0", "AX"], [], 2, "either --part or --design"),
+        (["SLICE_X2Y0", "AQ", "SLICE_X3Y0", "AX"], [], 2, "give either"),
     ],
 )
 def test_cli_route(
