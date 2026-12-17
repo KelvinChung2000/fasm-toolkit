@@ -1,0 +1,253 @@
+use crate::convert::read_line;
+use crate::design::DesignTypes;
+use crate::device::{DeviceTypes, PyPrjxrayDevice, device_error};
+use crate::{FasmValidationError, parse_error};
+use fasm::Design;
+use fasm_device::{
+    DesignError, LiftError, LiftWarning, Occupancy, RouteSearch, compile, lift, occupy,
+};
+use fasm_prjxray::{NodeId, PipId, PrjxrayDevice};
+use pyo3::intern;
+use pyo3::prelude::*;
+use pyo3::types::{PyDict, PyTuple};
+use self_cell::self_cell;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+pyo3::import_exception!(fasm_toolkit.errors, UnroutableError);
+
+type DeviceOccupancy<'a> = Occupancy<'a, PrjxrayDevice>;
+
+self_cell!(
+    struct OccupancyCell {
+        owner: Arc<PrjxrayDevice>,
+        #[covariant]
+        dependent: DeviceOccupancy,
+    }
+);
+
+type Routes<'a> = Mutex<Box<dyn Iterator<Item = Vec<PipId>> + Send + 'a>>;
+
+self_cell!(
+    struct RoutesCell {
+        owner: Arc<OccupancyCell>,
+        #[not_covariant]
+        dependent: Routes,
+    }
+);
+
+fn design_error(py: Python<'_>, error: &DesignError) -> PyResult<PyErr> {
+    let compiler = py.import(intern!(py, "fasm_toolkit.compiler"))?;
+    let diagnostic = compiler.getattr(intern!(py, "Diagnostic"))?;
+    let types = DeviceTypes::load(py)?;
+    let diagnostics: Vec<_> = (error.diagnostics.iter())
+        .map(|found| {
+            let suggestions: Vec<_> = (found.fault.suggestions().iter())
+                .map(|name| types.pip_name(name))
+                .collect::<PyResult<_>>()?;
+            let suggestions = PyTuple::new(py, suggestions)?;
+            diagnostic.call1((found.fault.to_string(), found.line(), suggestions))
+        })
+        .collect::<PyResult<_>>()?;
+    let error = compiler.getattr(intern!(py, "DesignError"))?;
+    Ok(PyErr::from_value(
+        error.call1((PyTuple::new(py, diagnostics)?,))?,
+    ))
+}
+
+fn compiled(py: Python<'_>, design: &Design, device: &PrjxrayDevice) -> PyResult<Vec<fasm::Line>> {
+    let compiled = py.detach(|| compile(design, device));
+    compiled.or_else(|error| Err(design_error(py, &error)?))
+}
+
+/// Compile a design to a tuple of FASM lines.
+#[pyfunction]
+#[pyo3(signature = (design, *, device))]
+pub fn compile_design<'py>(
+    design: &Bound<'py, PyAny>,
+    device: &Bound<'py, PyPrjxrayDevice>,
+) -> PyResult<Bound<'py, PyTuple>> {
+    let py = design.py();
+    let types = DesignTypes::load(py)?;
+    let lines = compiled(py, &types.read_design(design)?, &device.get().device)?;
+    let lines: Vec<_> = (lines.iter())
+        .map(|line| types.lines.line(line))
+        .collect::<PyResult<_>>()?;
+    PyTuple::new(py, lines)
+}
+
+/// Compile FASM++ text to FASM text on the part that its header names.
+#[pyfunction]
+#[pyo3(signature = (text, *, database))]
+pub fn compile_text(py: Python<'_>, text: &str, database: PathBuf) -> PyResult<String> {
+    let design = py
+        .detach(|| fasm::parse_design(text))
+        .map_err(parse_error)?;
+    let Some(header) = &design.header else {
+        return Err(FasmValidationError::new_err(
+            "no design statement names a part",
+        ));
+    };
+    let device = PyPrjxrayDevice::load(py, database, &header.part)?;
+    Ok(fasm::to_text(compiled(py, &design, &device.device)?))
+}
+
+/// What a design uses of a device.
+#[pyclass(frozen, module = "fasm_toolkit._native", name = "Occupancy")]
+pub struct PyOccupancy {
+    device: Py<PyPrjxrayDevice>,
+    cell: Arc<OccupancyCell>,
+}
+
+#[pymethods]
+impl PyOccupancy {
+    /// An empty occupancy of ``device``.
+    #[new]
+    fn new(device: Bound<'_, PyPrjxrayDevice>) -> Self {
+        let owner = device.get().device.clone();
+        Self {
+            cell: Arc::new(OccupancyCell::new(owner, |device| Occupancy::new(device))),
+            device: device.unbind(),
+        }
+    }
+
+    #[getter]
+    fn device(&self, py: Python<'_>) -> Py<PyPrjxrayDevice> {
+        self.device.clone_ref(py)
+    }
+
+    /// The user of each driven node.
+    #[getter]
+    fn drivers<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        let drivers = PyDict::new(py);
+        for (node, driver) in &self.cell.borrow_dependent().drivers {
+            drivers.set_item(u64::from(*node), driver.to_string())?;
+        }
+        Ok(drivers)
+    }
+
+    /// The instance at each used site.
+    #[getter]
+    fn sites<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        let sites = PyDict::new(py);
+        for (site, instance) in &self.cell.borrow_dependent().sites {
+            sites.set_item(u32::from(*site), instance)?;
+        }
+        Ok(sites)
+    }
+
+    /// The nodes of each net, by the node of its outpin.
+    #[getter]
+    fn reached<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        let reached = PyDict::new(py);
+        for (root, nodes) in &self.cell.borrow_dependent().reached {
+            let nodes: Vec<u64> = nodes.iter().copied().map(u64::from).collect();
+            reached.set_item(u64::from(*root), pyo3::types::PySet::new(py, nodes)?)?;
+        }
+        Ok(reached)
+    }
+
+    /// Whether a net could add ``pip`` without a new fault.
+    fn is_free(&self, pip: u64) -> bool {
+        self.cell.borrow_dependent().is_free(PipId::from(pip))
+    }
+}
+
+/// Return what a design uses of ``device``. Its nets may be incomplete.
+#[pyfunction(name = "occupy")]
+#[pyo3(signature = (design, *, device))]
+pub fn occupy_design(
+    design: &Bound<'_, PyAny>,
+    device: &Bound<'_, PyPrjxrayDevice>,
+) -> PyResult<PyOccupancy> {
+    let py = design.py();
+    let design = DesignTypes::load(py)?.read_design(design)?;
+    let owner = device.get().device.clone();
+    let cell = py.detach(|| OccupancyCell::try_new(owner, |device| occupy(&design, device)));
+    Ok(PyOccupancy {
+        device: device.clone().unbind(),
+        cell: Arc::new(cell.or_else(|error| Err(design_error(py, &error)?))?),
+    })
+}
+
+/// The routes with the fewest PIPs, found one at a time.
+#[pyclass(frozen, module = "fasm_toolkit._native", name = "Routes")]
+pub struct PyRoutes {
+    cell: RoutesCell,
+}
+
+#[pymethods]
+impl PyRoutes {
+    fn __iter__(slf: Py<Self>) -> Py<Self> {
+        slf
+    }
+
+    fn __next__<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyTuple>>> {
+        let route = self.cell.with_dependent(|_, routes| {
+            py.detach(|| routes.lock().expect("no route search panicked").next())
+        });
+        route
+            .map(|route| PyTuple::new(py, route.into_iter().map(u64::from)))
+            .transpose()
+    }
+}
+
+/// Search every route with the fewest PIPs from the net that ``source`` drives.
+#[pyfunction]
+#[pyo3(signature = (*, source, sink, occupancy, max_pips))]
+pub fn find_routes(
+    source: u64,
+    sink: u64,
+    occupancy: &Bound<'_, PyOccupancy>,
+    max_pips: usize,
+) -> PyResult<PyRoutes> {
+    let (source, sink) = (NodeId::from(source), NodeId::from(sink));
+    let cell = RoutesCell::try_new(occupancy.get().cell.clone(), |cell| {
+        let search = RouteSearch::new(source, sink, cell.borrow_dependent(), max_pips)?;
+        let routes: Box<dyn Iterator<Item = Vec<PipId>> + Send + '_> = Box::new(search.routes());
+        Ok::<_, fasm_device::Unroutable>(Mutex::new(routes))
+    });
+    let cell = cell.map_err(|unroutable| UnroutableError::new_err(unroutable.to_string()))?;
+    Ok(PyRoutes { cell })
+}
+
+/// A design and the name and PIP count of each net without a driver.
+type LiftedDesign<'py> = (Bound<'py, PyAny>, Vec<(String, usize)>);
+
+/// Lift nextpnr FASM lines to a design and the nets left as plain lines.
+#[pyfunction(name = "lift")]
+#[pyo3(signature = (lines, *, device, name))]
+pub fn lift_lines<'py>(
+    lines: &Bound<'py, PyAny>,
+    device: &Bound<'py, PyPrjxrayDevice>,
+    name: &str,
+) -> PyResult<LiftedDesign<'py>> {
+    let py = lines.py();
+    let types = DesignTypes::load(py)?;
+    let read: Vec<_> = (lines.try_iter()?)
+        .map(|line| read_line(&types.lines, &line?))
+        .collect::<PyResult<_>>()?;
+    let device = &device.get().device;
+    let lifted = py
+        .detach(|| lift(&read, device.as_ref(), name))
+        .map_err(|error| match error {
+            LiftError::NoNets => FasmValidationError::new_err(error.to_string()),
+            LiftError::Device(error) => device_error(error),
+        })?;
+    let warnings = (lifted.warnings.into_iter())
+        .map(|LiftWarning::NoDriver { net, pips }| (net, pips))
+        .collect();
+    Ok((types.design(&lifted.design)?, warnings))
+}
+
+pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_class::<PyPrjxrayDevice>()?;
+    module.add_class::<PyOccupancy>()?;
+    module.add_class::<PyRoutes>()?;
+    module.add_function(wrap_pyfunction!(compile_design, module)?)?;
+    module.add_function(wrap_pyfunction!(compile_text, module)?)?;
+    module.add_function(wrap_pyfunction!(occupy_design, module)?)?;
+    module.add_function(wrap_pyfunction!(find_routes, module)?)?;
+    module.add_function(wrap_pyfunction!(lift_lines, module)?)?;
+    Ok(())
+}

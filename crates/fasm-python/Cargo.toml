@@ -13,5 +13,8 @@ crate-type = ["cdylib"]
 
 [dependencies]
 fasm.workspace = true
+fasm-device.workspace = true
+fasm-prjxray.workspace = true
 num-bigint.workspace = true
 pyo3.workspace = true
+self_cell.workspace = true

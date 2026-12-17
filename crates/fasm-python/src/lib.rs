@@ -2,6 +2,8 @@
 
 mod convert;
 mod design;
+mod device;
+mod tools;
 
 use convert::{LineTypes, read_annotation, read_feature, read_line};
 use design::DesignTypes;
@@ -115,5 +117,6 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(lines_to_str, module)?)?;
     module.add_function(wrap_pyfunction!(parse_design, module)?)?;
     module.add_function(wrap_pyfunction!(design_to_str, module)?)?;
+    tools::register(module)?;
     Ok(())
 }
