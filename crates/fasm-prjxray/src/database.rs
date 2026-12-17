@@ -14,7 +14,7 @@ pub enum LoadError {
     #[error("{}: {source}", path.display())]
     Json {
         path: PathBuf,
-        source: serde_json::Error,
+        source: serde_path_to_error::Error<serde_json::Error>,
     },
     #[error("{}: {source}", path.display())]
     Yaml {
@@ -137,7 +137,9 @@ pub(crate) fn read_text(path: &Path) -> Result<String, LoadError> {
 }
 
 pub(crate) fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T, LoadError> {
-    serde_json::from_str(&read_text(path)?).map_err(|source| LoadError::Json {
+    let text = read_text(path)?;
+    let mut json = serde_json::Deserializer::from_str(&text);
+    serde_path_to_error::deserialize(&mut json).map_err(|source| LoadError::Json {
         path: path.to_owned(),
         source,
     })

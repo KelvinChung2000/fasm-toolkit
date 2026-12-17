@@ -36,6 +36,57 @@ pub struct NodeId(WireId);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SiteId(u32);
 
+macro_rules! packed_in_u64 {
+    ($($id:ident),*) => {$(
+        impl From<$id> for u64 {
+            fn from(id: $id) -> u64 {
+                (u64::from(id.tile) << 32) | u64::from(id.index)
+            }
+        }
+
+        impl From<u64> for $id {
+            fn from(bits: u64) -> Self {
+                Self {
+                    tile: (bits >> 32) as u32,
+                    index: bits as u32,
+                }
+            }
+        }
+    )*};
+}
+
+packed_in_u64!(WireId, PipId);
+
+impl From<NodeId> for u64 {
+    fn from(node: NodeId) -> u64 {
+        node.0.into()
+    }
+}
+
+impl From<u64> for NodeId {
+    fn from(bits: u64) -> Self {
+        Self(bits.into())
+    }
+}
+
+macro_rules! numbered {
+    ($($id:ident),*) => {$(
+        impl From<$id> for u32 {
+            fn from(id: $id) -> u32 {
+                id.0
+            }
+        }
+
+        impl From<u32> for $id {
+            fn from(number: u32) -> Self {
+                Self(number)
+            }
+        }
+    )*};
+}
+
+numbered!(TileId, SiteId);
+
 /// A wire of the tile at an offset that joins the same node.
 struct Link {
     dx: i64,
