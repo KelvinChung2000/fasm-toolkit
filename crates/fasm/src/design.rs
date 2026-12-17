@@ -1,15 +1,16 @@
 use crate::model::Line;
 use std::fmt::{self, Display, Formatter};
+use std::ops::Range;
 
 /// The FASM++ version that this crate reads and writes.
 pub const VERSION: u32 = 1;
 
-/// Where a statement sits in its text. `line` counts from one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+/// Where a statement sits in its text. `line` counts from one. `bytes` is known
+/// when the statement was parsed from that text.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Span {
-    pub start: usize,
-    pub end: usize,
     pub line: usize,
+    pub bytes: Option<Range<usize>>,
 }
 
 /// A net that tie-off sites drive.

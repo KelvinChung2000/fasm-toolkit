@@ -3,6 +3,7 @@ use crate::design::{
 };
 use crate::error::{ParseError, ValidationError};
 use crate::parser::{expected, identifier, is_word, parse_line, syntax_error};
+use std::ops::Range;
 use winnow::ascii::{digit1, line_ending, space0, space1};
 use winnow::combinator::{alt, delimited, eof, not, opt, preceded, repeat, terminated};
 use winnow::error::ContextError;
@@ -79,7 +80,7 @@ impl<'s> SourceLine<'s> {
     fn statement<T>(
         &self,
         mut body: impl FnMut(&mut &'s str) -> ModalResult<T>,
-    ) -> Result<(T, Span), ParseError> {
+    ) -> Result<(T, Place), ParseError> {
         let mut rest = self.text;
         let offset = |rest: &str| self.text.len() - rest.len();
         let fail = |rest: &str, error| syntax_error(self.text, rest, self.number, error);
@@ -90,12 +91,34 @@ impl<'s> SourceLine<'s> {
         end_of_statement
             .parse_next(&mut rest)
             .map_err(|error| fail(rest, error))?;
-        let span = Span {
-            start: self.start + start,
-            end: self.start + end,
+        let place = Place {
             line: self.number,
+            bytes: self.start + start..self.start + end,
         };
-        Ok((value, span))
+        Ok((value, place))
+    }
+}
+
+struct Place {
+    line: usize,
+    bytes: Range<usize>,
+}
+
+impl Place {
+    fn through(self, closing: Place) -> Span {
+        Span {
+            line: self.line,
+            bytes: Some(self.bytes.start..closing.bytes.end),
+        }
+    }
+}
+
+impl From<Place> for Span {
+    fn from(place: Place) -> Self {
+        Span {
+            line: place.line,
+            bytes: Some(place.bytes),
+        }
     }
 }
 
@@ -266,10 +289,7 @@ fn parse_instance(
                 site_type,
                 site,
                 lines,
-                span: Some(Span {
-                    end: closing.end,
-                    ..span
-                }),
+                span: Some(span.through(closing)),
             });
         }
         let parsed = parse_line(&mut { line.text }, line.number)?;
@@ -279,11 +299,11 @@ fn parse_instance(
     }
 }
 
-fn to_pin((instance, name): (String, String), span: Span) -> Pin {
+fn to_pin((instance, name): (String, String), place: Place) -> Pin {
     Pin {
         instance,
         name,
-        span: Some(span),
+        span: Some(place.into()),
     }
 }
 
@@ -316,10 +336,7 @@ fn parse_net(source: &mut Source<'_>, opening: &SourceLine<'_>) -> Result<Net, P
                 driver,
                 sinks,
                 pips,
-                span: Some(Span {
-                    end: closing.end,
-                    ..span
-                }),
+                span: Some(span.through(closing)),
             });
         }
         if line.content().starts_with("inpin") {
@@ -329,7 +346,7 @@ fn parse_net(source: &mut Source<'_>, opening: &SourceLine<'_>) -> Result<Net, P
             let (name, span) = line.statement(pip)?;
             pips.push(Pip {
                 name,
-                span: Some(span),
+                span: Some(span.into()),
             });
         }
     }

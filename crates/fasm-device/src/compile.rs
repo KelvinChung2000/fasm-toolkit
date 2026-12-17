@@ -92,7 +92,7 @@ pub struct Diagnostic {
 
 impl Diagnostic {
     pub fn line(&self) -> Option<usize> {
-        self.span.map(|span| span.line)
+        self.span.as_ref().map(|span| span.line)
     }
 }
 
@@ -207,19 +207,19 @@ fn reachable<D: Routing>(roots: &HashSet<D::Node>, arcs: &[Arc<'_, D>]) -> HashS
 }
 
 impl<'a, 'd, D: Sites> Compiler<'a, 'd, D> {
-    fn report(&mut self, fault: impl Into<Fault>, span: Option<Span>) {
+    fn report(&mut self, fault: impl Into<Fault>, span: Option<&Span>) {
         self.diagnostics.push(Diagnostic {
             fault: fault.into(),
-            span,
+            span: span.cloned(),
         });
     }
 
-    fn reporting<T>(&mut self, span: Option<Span>, result: Result<T, DeviceError>) -> Option<T> {
+    fn reporting<T>(&mut self, span: Option<&Span>, result: Result<T, DeviceError>) -> Option<T> {
         result.map_err(|error| self.report(error, span)).ok()
     }
 
     fn place(&mut self, instance: &'a Instance) {
-        let span = instance.span;
+        let span = instance.span.as_ref();
         let Some(site) = self.reporting(span, self.device.site(&instance.site)) else {
             return;
         };
@@ -249,7 +249,7 @@ impl<'a, 'd, D: Sites> Compiler<'a, 'd, D> {
         self.occupancy.sites.insert(site, instance.name.clone());
     }
 
-    fn drive(&mut self, node: D::Node, driver: WireDriver, span: Option<Span>) {
+    fn drive(&mut self, node: D::Node, driver: WireDriver, span: Option<&Span>) {
         if let Some(other) = self.occupancy.drivers.get(&node) {
             let fault = Fault::SecondDriver {
                 driver: driver.clone(),
@@ -283,7 +283,7 @@ impl<'a, 'd, D: Sites> Compiler<'a, 'd, D> {
             .map_err(DeviceError::from)
             .map(|name| feature.renamed(name))
             .and_then(|placed| self.device.resolve(&placed).map(|_| placed));
-        match self.reporting(instance.span, placed) {
+        match self.reporting(instance.span.as_ref(), placed) {
             Some(placed) => Line {
                 set_feature: Some(placed),
                 ..line.clone()
@@ -297,10 +297,10 @@ impl<'a, 'd, D: Sites> Compiler<'a, 'd, D> {
             let fault = Fault::UnknownInstance {
                 name: pin.instance.clone(),
             };
-            self.report(fault, pin.span);
+            self.report(fault, pin.span.as_ref());
             return None;
         };
-        let wire = self.reporting(pin.span, self.device.pin(site, &pin.name))?;
+        let wire = self.reporting(pin.span.as_ref(), self.device.pin(site, &pin.name))?;
         Some(self.device.node(wire))
     }
 
@@ -326,10 +326,10 @@ impl<'a, 'd, D: Sites> Compiler<'a, 'd, D> {
                 instance: pin.instance.clone(),
                 pin: pin.name.clone(),
             };
-            self.drive(root, driver, pin.span);
+            self.drive(root, driver, pin.span.as_ref());
         }
         for statement in &net.pips {
-            let span = statement.span;
+            let span = statement.span.as_ref();
             let Some(pip) = self.reporting(span, self.pip_id(statement)) else {
                 continue;
             };
@@ -417,7 +417,7 @@ impl<'a, 'd, D: Sites> Compiler<'a, 'd, D> {
                 pip: arc.pip.name.clone(),
                 suggestions: self.joining(arc.source, net, &reached),
             };
-            self.report(fault, arc.pip.span);
+            self.report(fault, arc.pip.span.as_ref());
         }
         for sink in &net.sinks {
             if let Some(node) = self.pin_node(sink)
@@ -430,7 +430,7 @@ impl<'a, 'd, D: Sites> Compiler<'a, 'd, D> {
                     pin: sink.name.clone(),
                     suggestions: self.joining(node, net, &reached),
                 };
-                self.report(fault, sink.span);
+                self.report(fault, sink.span.as_ref());
             }
         }
     }

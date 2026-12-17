@@ -88,13 +88,13 @@ fn statements_become_typed_items() {
     let Item::Net(net) = &design.items[1] else {
         unreachable!()
     };
-    let span = net.span.unwrap();
+    let span = net.span.clone().unwrap();
     let start = text.find("net").unwrap();
     assert_eq!(
-        (span.line, &text[span.start..span.end]),
+        (span.line, &text[span.bytes.unwrap()]),
         (6, text[start..].trim_end())
     );
-    assert_eq!(net.pips[0].span.unwrap().line, 8);
+    assert_eq!(net.pips[0].span.as_ref().unwrap().line, 8);
 }
 
 #[rstest]
