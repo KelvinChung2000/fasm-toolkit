@@ -1,23 +1,17 @@
 """Grouping, merging and sorting under the names of the ``fasm`` package."""
 
-from __future__ import annotations
-
-from typing import TYPE_CHECKING
+from collections.abc import Callable, Iterable, Iterator
 
 from fasm_toolkit import _merge
+from fasm_toolkit._merge import SupportsLessThan
 from fasm_toolkit.old_fasm.model import (
+    FasmLine,
+    SetFasmFeature,
     from_old_feature,
     from_old_line,
     to_old_feature,
     to_old_line,
 )
-
-if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Iterator
-
-    from _typeshed import SupportsRichComparison
-
-    from fasm_toolkit.old_fasm.model import FasmLine, SetFasmFeature
 
 
 def is_only_comment(line: FasmLine) -> bool:
@@ -64,7 +58,7 @@ class MergeModel:
     def output_sorted_lines(
         self,
         zero_function: Callable[[str], bool] | None = None,
-        sort_key: Callable[[str], SupportsRichComparison] | None = None,
+        sort_key: Callable[[str], SupportsLessThan] | None = None,
     ) -> Iterator[FasmLine]:
         """Yield the groups in tile order, with a blank line between tiles.
 
@@ -80,7 +74,7 @@ class MergeModel:
 def merge_and_sort(
     model: Iterable[FasmLine],
     zero_function: Callable[[str], bool] | None = None,
-    sort_key: Callable[[str], SupportsRichComparison] | None = None,
+    sort_key: Callable[[str], SupportsLessThan] | None = None,
 ) -> Iterator[FasmLine]:
     """Merge bit ranges and sort by tile. See :class:`MergeModel`."""
     groups = MergeModel()

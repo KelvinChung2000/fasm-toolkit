@@ -1,17 +1,17 @@
 """Group, merge and sort FASM lines."""
 
-from __future__ import annotations
-
+from collections.abc import Callable, Iterable, Iterator
 from enum import Enum, auto
-from typing import TYPE_CHECKING
+from typing import Any, Protocol
 
 from fasm_toolkit.errors import FasmMergeError
 from fasm_toolkit.model import FasmFeature, FasmLine, ValueFormat
 
-if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Iterator
 
-    from _typeshed import SupportsRichComparison
+class SupportsLessThan(Protocol):
+    """A value that ``sorted`` can order."""
+
+    def __lt__(self, other: Any, /) -> bool: ...  # noqa: ANN401
 
 
 def is_only_comment(line: FasmLine) -> bool:
@@ -156,7 +156,7 @@ class LineMerger:
         self,
         *,
         is_zero_feature: Callable[[str], bool] | None = None,
-        sort_key: Callable[[str], SupportsRichComparison] | None = None,
+        sort_key: Callable[[str], SupportsLessThan] | None = None,
     ) -> Iterator[FasmLine]:
         """Yield the groups in tile order, with a blank line between tiles.
 

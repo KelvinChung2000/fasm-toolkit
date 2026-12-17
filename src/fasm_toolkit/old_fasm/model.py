@@ -9,8 +9,6 @@ from typing import NamedTuple
 from fasm_toolkit import model
 from fasm_toolkit.model import Annotation, ValueFormat
 
-__all__ = ["Annotation", "FasmLine", "SetFasmFeature", "ValueFormat"]
-
 
 class SetFasmFeature(NamedTuple):
     """A feature assignment such as ``feature[end:start] = value``."""
