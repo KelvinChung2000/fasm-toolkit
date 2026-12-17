@@ -74,9 +74,9 @@ To write or edit FASM from Python, see the [cookbook](docs/cookbook.md).
 
 ## Configuration bits
 
-`assemble` turns features into configuration bits for any FPGA architecture. Pass
-a resolver, a function that looks up one feature bit in your database and returns
-the bit positions it sets and clears.
+`assemble` turns FASM features into the configuration bits they set and clear,
+checked for conflicts, for any FPGA architecture. Pass a resolver, a function
+that looks up one feature bit in your database and returns its bit positions.
 
 ```python
 from fasm_toolkit import FeatureBits, UnknownFeatureError, assemble, parse_string
