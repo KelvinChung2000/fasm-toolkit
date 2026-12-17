@@ -20,6 +20,8 @@ myst_enable_extensions = ["colon_fence", "fieldlist"]
 exclude_patterns = ["_build"]
 
 html_theme = "sphinx_rtd_theme"
+html_logo = "_static/logo.svg"
+html_favicon = "_static/logo.svg"
 
 intersphinx_mapping = {
     "python": ("https://docs.python.org/3", None),
