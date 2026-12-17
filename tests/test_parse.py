@@ -1,11 +1,15 @@
 """Parsing FASM text."""
 
+import contextlib
+import gc
+
 import pytest
 from conftest import example
 
 from fasm_toolkit import (
     Address,
     Annotation,
+    FasmError,
     FasmLine,
     SetFasmFeature,
     ValueFormat,
@@ -141,3 +145,30 @@ def test_zero_value_is_kept() -> None:
 def test_many_example_parses_without_error() -> None:
     file = parse_file(example("many.fasm"))
     assert len(file.lines) > 0
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+@pytest.mark.parametrize("text", ["A.B\n", "A..B\n", "A[0] = 2\n"])
+def test_parse_restores_the_garbage_collector(text: str, enabled: bool) -> None:
+    was_enabled = gc.isenabled()
+    (gc.enable if enabled else gc.disable)()
+    try:
+        with contextlib.suppress(FasmError):
+            parse_string(text)
+        assert gc.isenabled() is enabled
+    finally:
+        (gc.enable if was_enabled else gc.disable)()
+
+
+def test_parse_defers_garbage_collection() -> None:
+    phases: list[str] = []
+
+    def record(phase: str, _info: dict[str, int]) -> None:
+        phases.append(phase)
+
+    gc.callbacks.append(record)
+    try:
+        parse_string("A.B[1:0] = 2'b11\n" * 5000)
+    finally:
+        gc.callbacks.remove(record)
+    assert phases.count("start") <= 1
