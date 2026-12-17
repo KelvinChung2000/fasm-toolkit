@@ -12,7 +12,6 @@ select = [
   "E",
   "ERA",
   "F",
-  "FA",
   "FURB",
   "G",
   "I",
@@ -37,7 +36,11 @@ select = [
   "UP",
   "W",
 ]
-ignore = ["TRY003"]
+ignore = ["TC001", "TC002", "TC003", "TRY003"]
+
+[lint.flake8-tidy-imports.banned-api]
+"typing.TYPE_CHECKING".msg = "Import the type at runtime."
+"__future__.annotations".msg = "Quote a forward reference instead."
 
 [lint.per-file-ignores]
 "tests/*" = ["D"]

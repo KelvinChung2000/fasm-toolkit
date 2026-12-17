@@ -10,8 +10,8 @@ from loguru import logger
 from fasm_toolkit import (
     Address,
     FasmBuilder,
+    FasmFeature,
     FasmLine,
-    SetFasmFeature,
     ValueFormat,
     bits,
     parse_string,
@@ -26,24 +26,24 @@ def test_bits_orders_high_then_low() -> None:
 
 
 def test_set_with_width_defaults_to_hex() -> None:
-    feature = FasmBuilder().set("LUT.INIT", 0xABCD, width=16).build()[0].set_feature
-    assert feature == SetFasmFeature(
-        feature="LUT.INIT",
-        start=0,
-        end=15,
+    feature = FasmBuilder().set("LUT.INIT", 0xABCD, width=16).build()[0].feature
+    assert feature == FasmFeature(
+        name="LUT.INIT",
+        low=0,
+        high=15,
         value=0xABCD,
         value_format=ValueFormat.VERILOG_HEX,
     )
 
 
 def test_set_single_bit_with_at() -> None:
-    feature = FasmBuilder().set("F", 1, at=3).build()[0].set_feature
+    feature = FasmBuilder().set("F", 1, at=3).build()[0].feature
     assert feature.address == Address(low=3, high=None)
     assert (feature.value, feature.value_format) == (1, ValueFormat.VERILOG_HEX)
 
 
 def test_set_no_address_defaults_to_plain() -> None:
-    feature = FasmBuilder().set("F", 1).build()[0].set_feature
+    feature = FasmBuilder().set("F", 1).build()[0].feature
     assert feature.address is None
     assert (feature.value, feature.value_format) == (1, ValueFormat.PLAIN)
 
@@ -51,26 +51,26 @@ def test_set_no_address_defaults_to_plain() -> None:
 def test_set_with_explicit_format_override() -> None:
     feature = (
         FasmBuilder()
-        .set("F", 10, width=4, fmt=ValueFormat.VERILOG_BINARY)
+        .set("F", 10, width=4, value_format=ValueFormat.VERILOG_BINARY)
         .build()[0]
-        .set_feature
+        .feature
     )
     assert (feature.value, feature.value_format) == (10, ValueFormat.VERILOG_BINARY)
 
 
 def test_set_with_bits_range() -> None:
-    feature = FasmBuilder().set("F", 0xF, at=bits(7, 4)).build()[0].set_feature
+    feature = FasmBuilder().set("F", 0xF, at=bits(7, 4)).build()[0].feature
     assert feature.address == Address(low=4, high=7)
 
 
 def test_enable_is_implicit_one() -> None:
-    feature = FasmBuilder().enable("MUX.SEL0").build()[0].set_feature
-    assert feature == SetFasmFeature(feature="MUX.SEL0")
+    feature = FasmBuilder().enable("MUX.SEL0").build()[0].feature
+    assert feature == FasmFeature(name="MUX.SEL0")
     assert (feature.value, feature.value_format) == (1, None)
 
 
 def test_clear_emits_explicit_zero() -> None:
-    feature = FasmBuilder().clear("F", at=3).build()[0].set_feature
+    feature = FasmBuilder().clear("F", at=3).build()[0].feature
     assert (feature.value, feature.value_format) == (0, ValueFormat.VERILOG_HEX)
 
 
@@ -78,14 +78,14 @@ def test_scope_prefixes_names() -> None:
     b = FasmBuilder()
     with b.scope("TILE_X0Y0"):
         b.enable("MUX.SEL0")
-    assert b.build()[0].set_feature.feature == "TILE_X0Y0.MUX.SEL0"
+    assert b.build()[0].feature.name == "TILE_X0Y0.MUX.SEL0"
 
 
 def test_nested_scopes_compose_left_to_right() -> None:
     b = FasmBuilder()
     with b.scope("TILE_X0Y0"), b.scope("MUX"):
         b.enable("SEL0")
-    assert b.build()[0].set_feature.feature == "TILE_X0Y0.MUX.SEL0"
+    assert b.build()[0].feature.name == "TILE_X0Y0.MUX.SEL0"
 
 
 def test_scope_pops_after_block() -> None:
@@ -93,7 +93,7 @@ def test_scope_pops_after_block() -> None:
     with b.scope("A"):
         b.enable("X")
     b.enable("Y")
-    names = [line.set_feature.feature for line in b.build()]
+    names = [line.feature.name for line in b.build()]
     assert names == ["A.X", "Y"]
 
 
@@ -104,7 +104,7 @@ def test_comment_renders_body_verbatim() -> None:
 
 
 def test_line_and_extend_drop_in_raw_ir() -> None:
-    raw = FasmLine(set_feature=SetFasmFeature("RAW"))
+    raw = FasmLine(feature=FasmFeature("RAW"))
     b = FasmBuilder()
     b.line(raw)
     b.extend((FasmLine(comment=" two"),))
@@ -119,7 +119,7 @@ def test_macro_is_a_plain_function() -> None:
     for x in range(3):
         with b.scope(f"TILE_X{x}Y0"):
             lut_init(b, 0x1)
-    names = [line.set_feature.feature for line in b.build()]
+    names = [line.feature.name for line in b.build()]
     assert names == [
         "TILE_X0Y0.LUT.INIT",
         "TILE_X1Y0.LUT.INIT",
@@ -184,13 +184,13 @@ def test_invalid_builder_call_raises(call: Callable[[], object], message: str) -
 
 
 def test_enable_with_width() -> None:
-    feature = FasmBuilder().enable("F", width=8).build()[0].set_feature
+    feature = FasmBuilder().enable("F", width=8).build()[0].feature
     assert feature.address == Address(low=0, high=7)
     assert (feature.value, feature.value_format) == (1, None)
 
 
 def test_clear_with_width() -> None:
-    feature = FasmBuilder().clear("F", width=8).build()[0].set_feature
+    feature = FasmBuilder().clear("F", width=8).build()[0].feature
     assert feature.address == Address(low=0, high=7)
     assert (feature.value, feature.value_format) == (0, ValueFormat.VERILOG_HEX)
 

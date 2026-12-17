@@ -3,9 +3,9 @@
 A modern parser and manipulation toolkit for the FPGA Assembly (FASM) format.
 
 The parser is built on [Lark](https://github.com/lark-parser/lark). Every
-operation works on one set of typed, immutable lines. The same functions also
-replace the [`fasm`](https://github.com/openXC7/fasm) package and give the same
-output.
+operation works on one set of typed, immutable lines. It replaces the original
+[`fasm`](https://github.com/chipsalliance/fasm) package. Code written for that
+package can import [`fasm_toolkit.old_fasm`](api.md#moving-from-fasm) instead.
 
 ## Pipeline
 

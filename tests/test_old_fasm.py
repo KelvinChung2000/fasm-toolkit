@@ -1,11 +1,12 @@
-"""The interface shared with openXC7's ``fasm`` package."""
+"""The ``fasm`` package interface in ``fasm_toolkit.old_fasm``."""
 
 from pathlib import Path
 
 import pytest
 from conftest import EXAMPLES, example
 
-import fasm_toolkit as fasm
+import fasm_toolkit.old_fasm as fasm
+from fasm_toolkit import FasmError, FasmValidationError, parse_file
 
 BINARY = fasm.ValueFormat.VERILOG_BINARY
 DECIMAL = fasm.ValueFormat.VERILOG_DECIMAL
@@ -95,7 +96,7 @@ def test_feature_output_helpers(
 def test_canonical_format_check_rejects_noncanonical_features(text: str) -> None:
     feature = fasm.parse_fasm_string(text)[0].set_feature
     assert feature is not None
-    with pytest.raises(fasm.FasmValidationError):
+    with pytest.raises(FasmValidationError):
         fasm.set_feature_to_str(feature, check_if_canonical=True)
 
 
@@ -133,11 +134,11 @@ def test_line_to_string_yields_strings(canonical: bool, expected: list[str]) -> 
 
 @pytest.mark.parametrize("canonical", [False, True])
 @pytest.mark.parametrize("name", EXAMPLES)
-def test_tuple_to_string_accepts_files_and_iterators(
+def test_tuple_to_string_accepts_lists_and_iterators(
     name: str, canonical: bool
 ) -> None:
     model = fasm.parse_fasm_filename(str(example(name)))
-    expected = model.to_string(canonical=canonical)
+    expected = parse_file(example(name)).to_string(canonical=canonical)
     assert fasm.fasm_tuple_to_string(model, canonical=canonical) == expected
     assert fasm.fasm_tuple_to_string(iter(model), canonical=canonical) == expected
 
@@ -146,15 +147,15 @@ def test_tuple_to_string_accepts_files_and_iterators(
 def test_rejected_input_reports_a_parse_error(tmp_path: Path, text: str) -> None:
     path = tmp_path / "bad.fasm"
     path.write_text(text, encoding="utf-8")
-    with pytest.raises(fasm.FasmError, match=r"^Parse error"):
+    with pytest.raises(FasmError, match=r"^Parse error"):
         fasm.parse_fasm_string(text)
-    with pytest.raises(fasm.FasmError, match=r"^Parse error"):
+    with pytest.raises(FasmError, match=r"^Parse error"):
         fasm.parse_fasm_filename(str(path))
 
 
 def test_overflowing_tuple_is_rejected() -> None:
     feature = fasm.SetFasmFeature("a", 0, 1, 4, BINARY)
-    with pytest.raises(fasm.FasmValidationError):
+    with pytest.raises(FasmValidationError):
         list(fasm.canonical_features(feature))
-    with pytest.raises(fasm.FasmValidationError):
+    with pytest.raises(FasmValidationError):
         list(fasm.fasm_line_to_string(fasm.FasmLine(feature, None, None)))

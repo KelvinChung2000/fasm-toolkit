@@ -1,6 +1,5 @@
 """Parse FASM text with a Lark grammar."""
 
-import gc
 from collections.abc import Iterable
 from itertools import chain
 from pathlib import Path
@@ -10,13 +9,14 @@ from lark import Lark, Token, Transformer, v_args
 from lark.exceptions import LarkError
 from loguru import logger
 
+from fasm_toolkit._collector import paused_collector
 from fasm_toolkit.errors import FasmSyntaxError, FasmValidationError
 from fasm_toolkit.file import FasmFile
 from fasm_toolkit.model import (
     Address,
     Annotation,
+    FasmFeature,
     FasmLine,
-    SetFasmFeature,
     ValueFormat,
 )
 
@@ -34,7 +34,7 @@ def _digits(token: object) -> str:
 def _simple_line(text: str) -> FasmLine:
     if text[0] == "#":
         return FasmLine(comment=text[1:])
-    return FasmLine(SetFasmFeature(text))
+    return FasmLine(FasmFeature(text))
 
 
 class _ToLines(Transformer):
@@ -44,26 +44,26 @@ class _ToLines(Transformer):
     def simple_lines(self, items: list[Token]) -> list[FasmLine]:
         block = items[0]
         if "#" not in block:
-            return [FasmLine(SetFasmFeature(name)) for name in block.split()]
+            return [FasmLine(FasmFeature(name)) for name in block.split()]
         lines = (raw.removesuffix("\r") for raw in block.split("\n"))
         return [_simple_line(text) for text in lines if text]
 
     @v_args(inline=True)
     def fasm_line(
         self,
-        set_feature: SetFasmFeature | None,
+        feature: FasmFeature | None,
         annotations: tuple[Annotation, ...] | None,
         comment: Token | None,
     ) -> list[FasmLine]:
         text = None if comment is None else str(comment)[1:]
-        line = FasmLine(set_feature, annotations, text)
+        line = FasmLine(feature, annotations, text)
         return [] if line.is_blank else [line]
 
     @v_args(inline=True)
-    def set_feature(
+    def feature(
         self, name: Token, address: Address | None, parsed: _ParsedValue | None
-    ) -> SetFasmFeature:
-        feature = SetFasmFeature(str(name)).with_address(address)
+    ) -> FasmFeature:
+        feature = FasmFeature(str(name)).with_address(address)
         if parsed is None:
             return feature
         value, value_format, declared = parsed
@@ -128,38 +128,30 @@ _PARSER = Lark.open_from_package(
 )
 
 
-def parse_fasm_string(s: str) -> FasmFile:
+def parse_string(text: str) -> FasmFile:
     """Parse FASM text. Raises FasmSyntaxError or FasmValidationError.
 
     Garbage collection is paused for the whole process while it parses.
 
-    >>> parse_fasm_string("a.b.c = 1")[0].set_feature.feature
+    >>> parse_string("a.b.c = 1")[0].feature.name
     'a.b.c'
     """
-    rule = "start" if "\n" in s else "line"
-    text = s if s.endswith("\n") else s + "\n"
-    collector_was_enabled = gc.isenabled()
-    gc.disable()
+    rule = "start" if "\n" in text else "line"
+    text = text if text.endswith("\n") else text + "\n"
     try:
-        lines = cast("list[FasmLine]", _PARSER.parse(text, start=rule))
+        with paused_collector():
+            lines = cast("list[FasmLine]", _PARSER.parse(text, start=rule))
     except LarkError as exc:
         logger.debug("FASM syntax error: {}", exc)
         raise FasmSyntaxError(f"Parse error - {exc}") from exc
     except (FasmValidationError, ValueError) as exc:
         logger.debug("FASM validation error: {}", exc)
         raise FasmValidationError(f"Parse error - {exc}") from exc
-    finally:
-        if collector_was_enabled:
-            gc.enable()
     logger.debug("Parsed {} FASM line(s) from {} characters", len(lines), len(text))
     return FasmFile(tuple(lines))
 
 
-def parse_fasm_filename(filename: str | Path) -> FasmFile:
-    """Parse a UTF-8 FASM file. Raises as :func:`parse_fasm_string` does."""
-    logger.debug("Reading FASM file: {}", filename)
-    return parse_fasm_string(Path(filename).read_text(encoding="utf-8"))
-
-
-parse_string = parse_fasm_string
-parse_file = parse_fasm_filename
+def parse_file(path: str | Path) -> FasmFile:
+    """Parse a UTF-8 FASM file. Raises as :func:`parse_string` does."""
+    logger.debug("Reading FASM file: {}", path)
+    return parse_string(Path(path).read_text(encoding="utf-8"))

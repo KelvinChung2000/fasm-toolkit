@@ -3,9 +3,9 @@
 from conftest import example
 
 from fasm_toolkit import (
+    FasmFeature,
     FasmFile,
     FasmLine,
-    SetFasmFeature,
     parse_file,
     parse_string,
 )
@@ -32,7 +32,7 @@ def test_comment_file() -> None:
 def test_one_line_feature() -> None:
     result = parse_file(example("feature_only.fasm"))
     assert result.lines == (
-        FasmLine(set_feature=SetFasmFeature(feature="EXAMPLE_FEATURE.X0.Y0.BLAH")),
+        FasmLine(feature=FasmFeature(name="EXAMPLE_FEATURE.X0.Y0.BLAH")),
     )
     assert result.to_string() == "EXAMPLE_FEATURE.X0.Y0.BLAH\n"
     check_round_trip(result)

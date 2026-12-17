@@ -1,8 +1,7 @@
 """Select lines of an existing file and change only those lines."""
 
-from __future__ import annotations
-
-from typing import TYPE_CHECKING
+from collections.abc import Callable, Iterable, Iterator
+from typing import Self
 
 from loguru import logger
 
@@ -13,24 +12,15 @@ from fasm_toolkit.dsl.builder import (
     validate_annotation_name,
     validate_feature_name,
 )
-from fasm_toolkit.emit import fasm_line_to_string
 from fasm_toolkit.errors import FasmBuildError
 from fasm_toolkit.file import FasmFile
 from fasm_toolkit.model import (
     Address,
     Annotation,
+    FasmFeature,
     FasmLine,
-    SetFasmFeature,
     ValueFormat,
 )
-
-if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Iterator
-
-
-def edit(file: FasmFile) -> Editor:
-    """Wrap an immutable :class:`FasmFile` in an :class:`Editor`."""
-    return Editor(file)
 
 
 def _matches(
@@ -43,12 +33,10 @@ def _matches(
 ) -> bool:
     """Return whether ``line`` satisfies every supplied criterion (logical AND)."""
     if prefix is not None and (
-        line.set_feature is None or not line.set_feature.feature.startswith(prefix)
+        line.feature is None or not line.feature.name.startswith(prefix)
     ):
         return False
-    if name is not None and (
-        line.set_feature is None or line.set_feature.feature != name
-    ):
+    if name is not None and (line.feature is None or line.feature.name != name):
         return False
     if has_annotation is not None and not any(
         a.name == has_annotation for a in line.annotations or ()
@@ -57,14 +45,14 @@ def _matches(
     return predicate is None or predicate(line)
 
 
-def _require_feature(line: FasmLine, op: str) -> SetFasmFeature:
-    if line.set_feature is None:
+def _require_feature(line: FasmLine, op: str) -> FasmFeature:
+    if line.feature is None:
         raise FasmBuildError(
             f"{op} requires a feature line, but selected line "
-            f"{next(fasm_line_to_string(line))!r} has none; narrow the selection "
+            f"{line.to_string()!r} has none; narrow the selection "
             f"(e.g. with prefix= or name=)"
         )
-    return line.set_feature
+    return line.feature
 
 
 class Editor:
@@ -89,7 +77,7 @@ class Editor:
         name: str | None = None,
         predicate: Callable[[FasmLine], bool] | None = None,
         has_annotation: str | None = None,
-    ) -> Selection:
+    ) -> "Selection":
         """Return the lines that match every given criterion.
 
         ``prefix`` and ``name`` compare the feature name. ``has_annotation`` is an
@@ -110,28 +98,28 @@ class Editor:
         return Selection(self, indices)
 
     def insert_before(
-        self, selection: Selection, lines: FasmLine | Iterable[FasmLine]
-    ) -> Editor:
+        self, selection: "Selection", lines: FasmLine | Iterable[FasmLine]
+    ) -> Self:
         """Insert ``lines`` before the first line of ``selection``."""
         first = self._anchor_indices(selection, "insert_before")[0]
         return self._insert(lines, at=first)
 
     def insert_after(
-        self, selection: Selection, lines: FasmLine | Iterable[FasmLine]
-    ) -> Editor:
+        self, selection: "Selection", lines: FasmLine | Iterable[FasmLine]
+    ) -> Self:
         """Insert ``lines`` after the last line of ``selection``."""
         last = self._anchor_indices(selection, "insert_after")[-1]
         return self._insert(lines, at=last + 1)
 
-    def append(self, lines: FasmLine | Iterable[FasmLine]) -> Editor:
+    def append(self, lines: FasmLine | Iterable[FasmLine]) -> Self:
         """Append a single line or an iterable of lines to the end of the file."""
-        return Editor(FasmFile(self._file.lines + coerce_lines(lines)))
+        return type(self)(FasmFile(self._file.lines + coerce_lines(lines)))
 
-    def _insert(self, lines: FasmLine | Iterable[FasmLine], *, at: int) -> Editor:
+    def _insert(self, lines: FasmLine | Iterable[FasmLine], *, at: int) -> Self:
         old = self._file.lines
-        return Editor(FasmFile(old[:at] + coerce_lines(lines) + old[at:]))
+        return type(self)(FasmFile(old[:at] + coerce_lines(lines) + old[at:]))
 
-    def _anchor_indices(self, selection: Selection, op: str) -> tuple[int, ...]:
+    def _anchor_indices(self, selection: "Selection", op: str) -> tuple[int, ...]:
         """Return the selected indices if they are valid in this editor's file."""
         if selection.editor is not self:
             raise FasmBuildError(
@@ -179,24 +167,26 @@ class Selection:
         """The editor this selection was taken from (its indices index its file)."""
         return self._editor
 
-    def set_value(self, value: int, *, fmt: ValueFormat | None = None) -> Editor:
+    def set_value(
+        self, value: int, *, value_format: ValueFormat | None = None
+    ) -> Editor:
         """Replace the value on every selected feature line.
 
         The written format is kept. A line without one gets hex with an address,
-        else decimal. ``fmt`` overrides both.
+        else decimal. ``value_format`` overrides both.
         """
 
         def transform(line: FasmLine) -> FasmLine:
             feature = _require_feature(line, "set_value")
-            if fmt is not None:
-                chosen = fmt
+            if value_format is not None:
+                chosen = value_format
             elif feature.value_format is not None:
                 chosen = feature.value_format
             else:
                 chosen = default_value_format(feature.address)
             new_feature = feature._replace(value=value, value_format=chosen)
             check_feature(new_feature)
-            return line._replace(set_feature=new_feature)
+            return line._replace(feature=new_feature)
 
         return self._apply(transform)
 
@@ -211,7 +201,7 @@ class Selection:
             feature = _require_feature(line, "set_address")
             new_feature = feature.with_address(address)
             check_feature(new_feature)
-            return line._replace(set_feature=new_feature)
+            return line._replace(feature=new_feature)
 
         return self._apply(transform)
 
@@ -220,8 +210,8 @@ class Selection:
 
         def transform(line: FasmLine) -> FasmLine:
             feature = _require_feature(line, "rename")
-            new_name = validate_feature_name(fn(feature.feature))
-            return line._replace(set_feature=feature._replace(feature=new_name))
+            new_name = validate_feature_name(fn(feature.name))
+            return line._replace(feature=feature._replace(name=new_name))
 
         return self._apply(transform)
 
@@ -278,3 +268,8 @@ class Selection:
             for i, line in enumerate(self._editor.file.lines)
         )
         return Editor(FasmFile(new_lines))
+
+
+def edit(file: FasmFile) -> Editor:
+    """Wrap an immutable :class:`FasmFile` in an :class:`Editor`."""
+    return Editor(file)

@@ -18,23 +18,13 @@
 
 ```{eval-rst}
 .. automodule:: fasm_toolkit.parser
-   :members: parse_fasm_string, parse_fasm_filename
-```
-
-`parse_string` and `parse_file` are shorter names for the same two functions.
-
-## Writing
-
-```{eval-rst}
-.. automodule:: fasm_toolkit.emit
-   :members:
+   :members: parse_string, parse_file
 ```
 
 ## Merging
 
 ```{eval-rst}
-.. automodule:: fasm_toolkit.output
-   :members:
+.. autofunction:: fasm_toolkit.merge_features
 ```
 
 ## eDSL: generation
@@ -57,4 +47,25 @@
 .. automodule:: fasm_toolkit.errors
    :members:
    :show-inheritance:
+```
+
+(moving-from-fasm)=
+## The old `fasm` interface
+
+```{eval-rst}
+.. automodule:: fasm_toolkit.old_fasm
+   :members: fasm_tuple_to_string, fasm_line_to_string, set_feature_to_str, set_feature_width, canonical_features, fasm_value_to_str
+   :no-index:
+
+.. automodule:: fasm_toolkit.old_fasm.model
+   :members: SetFasmFeature, FasmLine
+   :no-index:
+
+.. automodule:: fasm_toolkit.old_fasm.parser
+   :members:
+   :no-index:
+
+.. automodule:: fasm_toolkit.old_fasm.output
+   :members:
+   :no-index:
 ```
