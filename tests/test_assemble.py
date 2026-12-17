@@ -14,12 +14,12 @@ from fasm_toolkit import (
 )
 
 DATABASE: dict[tuple[str, int], FeatureBits[int]] = {
-    ("T.INIT", 0): FeatureBits(ones=[10]),
-    ("T.INIT", 1): FeatureBits(ones=[11]),
-    ("T.INIT", 2): FeatureBits(ones=[12]),
-    ("T.MUX.A", 0): FeatureBits(ones=[0], zeros=[1]),
-    ("T.MUX.B", 0): FeatureBits(ones=[1], zeros=[0]),
-    ("T.SHARED", 0): FeatureBits(ones=[0, 2]),
+    ("T.INIT", 0): FeatureBits(set_bits=[10]),
+    ("T.INIT", 1): FeatureBits(set_bits=[11]),
+    ("T.INIT", 2): FeatureBits(set_bits=[12]),
+    ("T.MUX.A", 0): FeatureBits(set_bits=[0], cleared_bits=[1]),
+    ("T.MUX.B", 0): FeatureBits(set_bits=[1], cleared_bits=[0]),
+    ("T.SHARED", 0): FeatureBits(set_bits=[0, 2]),
     ("T.WIRE", 0): FeatureBits(),
 }
 
@@ -32,7 +32,7 @@ def resolve(name: str, index: int) -> FeatureBits[int]:
 
 
 @pytest.mark.parametrize(
-    ("text", "ones", "zeros"),
+    ("text", "set_bits", "cleared_bits"),
     [
         pytest.param("", set(), set(), id="empty"),
         pytest.param("T.MUX.A", {0}, {1}, id="sets-and-clears"),
@@ -45,18 +45,22 @@ def resolve(name: str, index: int) -> FeatureBits[int]:
         pytest.param("T.MUX.A\nT.MUX.A", {0}, {1}, id="repeated"),
     ],
 )
-def test_assemble_collects_bits(text: str, ones: set[int], zeros: set[int]) -> None:
+def test_assemble_collects_bits(
+    text: str, set_bits: set[int], cleared_bits: set[int]
+) -> None:
     assembled = assemble(parse_string(text).features(), resolve)
-    assert assembled == AssembledBits(ones=frozenset(ones), zeros=frozenset(zeros))
+    assert assembled == AssembledBits(
+        set_bits=frozenset(set_bits), cleared_bits=frozenset(cleared_bits)
+    )
 
 
 def test_bit_position_can_be_any_hashable() -> None:
     def resolve_by_tile(name: str, index: int) -> FeatureBits[tuple[str, int]]:
         tile, _, _ = name.partition(".")
-        return FeatureBits(ones=[(tile, index)])
+        return FeatureBits(set_bits=[(tile, index)])
 
     features = parse_string("X0Y0.A[3]\nX1Y0.A").features()
-    assert assemble(features, resolve_by_tile).ones == {("X0Y0", 3), ("X1Y0", 0)}
+    assert assemble(features, resolve_by_tile).set_bits == {("X0Y0", 3), ("X1Y0", 0)}
 
 
 @pytest.mark.parametrize("text", ["T.MUX.A\nT.MUX.B", "T.MUX.A\nT.WIRE\nT.MUX.B"])

@@ -82,9 +82,9 @@ the bit positions it sets and clears.
 from fasm_toolkit import FeatureBits, UnknownFeatureError, assemble, parse_string
 
 DATABASE = {
-    ("X0Y0.MUX.A", 0): FeatureBits(ones=[0], zeros=[1]),
-    ("X0Y0.INIT", 0): FeatureBits(ones=[8]),
-    ("X0Y0.INIT", 1): FeatureBits(ones=[9]),
+    ("X0Y0.MUX.A", 0): FeatureBits(set_bits=[0], cleared_bits=[1]),
+    ("X0Y0.INIT", 0): FeatureBits(set_bits=[8]),
+    ("X0Y0.INIT", 1): FeatureBits(set_bits=[9]),
 }
 
 
@@ -97,13 +97,29 @@ def resolve(name: str, index: int) -> FeatureBits[int]:
 file = parse_string("X0Y0.MUX.A\nX0Y0.INIT[1:0] = 2'b10")
 bits = assemble(file.features(), resolve)
 
-print(sorted(bits.ones), sorted(bits.zeros))  # [0, 9] [1]
+print(sorted(bits.set_bits), sorted(bits.cleared_bits))  # [0, 9] [1]
 ```
 
 `assemble` calls `resolve(name, index)` once for each feature bit that is 1.
 Here it calls `resolve("X0Y0.MUX.A", 0)` and `resolve("X0Y0.INIT", 1)`, and
 skips `X0Y0.INIT[0]` because its value is 0. A feature without an address has
 index 0.
+
+`set_bits` holds the configuration bits a feature needs at 1, and `cleared_bits`
+the bits it needs at 0. Selecting input A of the mux sets bit 0 and needs bit 1
+at 0, because a 1 there selects another input. `assemble` uses `cleared_bits` to
+find conflicts. A bitstream that starts with every bit at 0 only needs `set_bits`
+written:
+
+```python
+bitstream = bytearray(2)
+for position in bits.set_bits:
+    byte, offset = divmod(position, 8)
+    bitstream[byte] |= 1 << offset
+print(bitstream.hex())  # 0102
+```
+
+To patch a bitstream that is not all 0, also clear each bit in `cleared_bits`.
 
 A bit position can be any hashable value, such as `(frame, word, bit)`. The
 resolver handles tile names and aliases, and your code writes the bitstream.

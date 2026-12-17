@@ -27,15 +27,19 @@ _MAX_LISTED = 10
 class FeatureBits(NamedTuple, Generic[BitT]):
     """The bit positions one feature bit sets and clears. Both may be empty."""
 
-    ones: Collection[BitT] = ()
-    zeros: Collection[BitT] = ()
+    set_bits: Collection[BitT] = ()
+    """Positions the feature needs at one."""
+    cleared_bits: Collection[BitT] = ()
+    """Positions the feature needs at zero, e.g. the other select bits of a mux."""
 
 
 class AssembledBits(NamedTuple, Generic[BitT]):
     """The bit positions a whole design sets and clears. They never overlap."""
 
-    ones: frozenset[BitT]
-    zeros: frozenset[BitT]
+    set_bits: frozenset[BitT]
+    """Positions to write as one."""
+    cleared_bits: frozenset[BitT]
+    """Positions to write as zero. Only needed on an image that is not all zero."""
 
 
 Resolver: TypeAlias = Callable[[str, int], FeatureBits[BitT]]
@@ -72,9 +76,9 @@ def _conflict_message(
         (f"{name}[{index}]", resolve(name, index))
         for name, index in _indexed_names(features)
     ]
-    bit = next(bit for _, bits in users for bit in bits.ones if bit in conflicts)
-    setter = next(name for name, bits in users if bit in bits.ones)
-    clearer = next(name for name, bits in users if bit in bits.zeros)
+    bit = next(bit for _, bits in users for bit in bits.set_bits if bit in conflicts)
+    setter = next(name for name, bits in users if bit in bits.set_bits)
+    clearer = next(name for name, bits in users if bit in bits.cleared_bits)
     return f"bit {bit!r} is set by {setter} and cleared by {clearer}"
 
 
@@ -88,8 +92,8 @@ def assemble(
     FasmAssemblyError for a bit that is both set and cleared.
     """
     features = tuple(features)
-    ones: set[BitT] = set()
-    zeros: set[BitT] = set()
+    set_bits: set[BitT] = set()
+    cleared_bits: set[BitT] = set()
     unknown: dict[str, str] = {}
     for name, index in _indexed_names(features):
         try:
@@ -97,10 +101,12 @@ def assemble(
         except UnknownFeatureError as error:
             unknown[f"{name}[{index}]"] = str(error)
             continue
-        ones.update(bits.ones)
-        zeros.update(bits.zeros)
+        set_bits.update(bits.set_bits)
+        cleared_bits.update(bits.cleared_bits)
     if unknown:
         raise UnknownFeatureError(_unknown_message(unknown))
-    if conflicts := ones & zeros:
+    if conflicts := set_bits & cleared_bits:
         raise FasmAssemblyError(_conflict_message(features, resolve, conflicts))
-    return AssembledBits(ones=frozenset(ones), zeros=frozenset(zeros))
+    return AssembledBits(
+        set_bits=frozenset(set_bits), cleared_bits=frozenset(cleared_bits)
+    )
