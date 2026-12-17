@@ -1,6 +1,7 @@
 """Select lines of an existing file and change only those lines."""
 
 from collections.abc import Callable, Iterable, Iterator
+from typing import Self
 
 from loguru import logger
 
@@ -20,11 +21,6 @@ from fasm_toolkit.model import (
     FasmLine,
     ValueFormat,
 )
-
-
-def edit(file: FasmFile) -> "Editor":
-    """Wrap an immutable :class:`FasmFile` in an :class:`Editor`."""
-    return Editor(file)
 
 
 def _matches(
@@ -103,25 +99,25 @@ class Editor:
 
     def insert_before(
         self, selection: "Selection", lines: FasmLine | Iterable[FasmLine]
-    ) -> "Editor":
+    ) -> Self:
         """Insert ``lines`` before the first line of ``selection``."""
         first = self._anchor_indices(selection, "insert_before")[0]
         return self._insert(lines, at=first)
 
     def insert_after(
         self, selection: "Selection", lines: FasmLine | Iterable[FasmLine]
-    ) -> "Editor":
+    ) -> Self:
         """Insert ``lines`` after the last line of ``selection``."""
         last = self._anchor_indices(selection, "insert_after")[-1]
         return self._insert(lines, at=last + 1)
 
-    def append(self, lines: FasmLine | Iterable[FasmLine]) -> "Editor":
+    def append(self, lines: FasmLine | Iterable[FasmLine]) -> Self:
         """Append a single line or an iterable of lines to the end of the file."""
-        return Editor(FasmFile(self._file.lines + coerce_lines(lines)))
+        return type(self)(FasmFile(self._file.lines + coerce_lines(lines)))
 
-    def _insert(self, lines: FasmLine | Iterable[FasmLine], *, at: int) -> "Editor":
+    def _insert(self, lines: FasmLine | Iterable[FasmLine], *, at: int) -> Self:
         old = self._file.lines
-        return Editor(FasmFile(old[:at] + coerce_lines(lines) + old[at:]))
+        return type(self)(FasmFile(old[:at] + coerce_lines(lines) + old[at:]))
 
     def _anchor_indices(self, selection: "Selection", op: str) -> tuple[int, ...]:
         """Return the selected indices if they are valid in this editor's file."""
@@ -272,3 +268,8 @@ class Selection:
             for i, line in enumerate(self._editor.file.lines)
         )
         return Editor(FasmFile(new_lines))
+
+
+def edit(file: FasmFile) -> Editor:
+    """Wrap an immutable :class:`FasmFile` in an :class:`Editor`."""
+    return Editor(file)
