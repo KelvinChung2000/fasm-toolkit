@@ -1,6 +1,5 @@
 """Devices read from a Project X-Ray database."""
 
-import json
 import lzma
 import os
 from pathlib import Path
@@ -9,6 +8,7 @@ import pytest
 from conftest import DATA_DIR
 
 from fasm_toolkit import (
+    Constant,
     Device,
     DeviceDatabaseError,
     PipKind,
@@ -17,64 +17,11 @@ from fasm_toolkit import (
     TileFeature,
     UndocumentedPipError,
     UnknownNameError,
+    UnsupportedSiteError,
     parse_string,
 )
 
 _DATABASE = os.environ.get("PRJXRAY_ARTIX7_DB")
-
-
-def _pip(source: str, destination: str, *, directional: bool = True) -> dict[str, str]:
-    return {
-        "src_wire": source,
-        "dst_wire": destination,
-        "is_directional": "1" if directional else "0",
-    }
-
-
-@pytest.fixture
-def database(tmp_path: Path) -> Path:
-    tile_type = {
-        "wires": dict.fromkeys(["A", "B", "C", "VCC", "LONG0", "LONG1"]),
-        "pips": {
-            "select": _pip("A", "B"),
-            "fixed": _pip("B", "C"),
-            "pullup": _pip("VCC", "B"),
-            "hint": _pip("A", "C"),
-            "unmapped": _pip("VCC", "C"),
-            "long": _pip("LONG0", "LONG1", directional=False),
-        },
-    }
-    alias = {"type": "INT", "start_offset": 1, "sites": {}}
-    grid = {
-        "INT_X0Y0": {"type": "INT", "bits": {"CLB_IO_CLK": {"words": 2}}},
-        "HALF_X0Y1": {
-            "type": "HALF",
-            "bits": {"CLB_IO_CLK": {"words": 1, "alias": alias}},
-        },
-    }
-    files = {
-        "tile_type_INT.json": json.dumps(tile_type),
-        "tile_type_HALF.json": json.dumps(tile_type),
-        "fabric/tilegrid.json": json.dumps(grid),
-        "segbits_int.db": (
-            "INT.B.A 00_01 !00_02\n"
-            "INT.LONG1.LONG0 00_03\n"
-            "INT.LONG0.LONG1 00_04\n"
-            "INT.LUT.INIT[00] 00_05\n"
-            "INT.LUT.INIT[01] 00_06\n"
-            "INT.FF.ZINI 00_40\n"
-        ),
-        "ppips_int.db": "INT.C.B always\nINT.B.VCC default\nINT.C.A hint\n",
-    }
-    (tmp_path / "fabric").mkdir()
-    for name, text in files.items():
-        (tmp_path / name).write_text(text, encoding="utf-8")
-    return tmp_path
-
-
-@pytest.fixture
-def device(database: Path) -> Device:
-    return PrjxrayDevice.load(database, fabric="fabric")
 
 
 @pytest.mark.parametrize(
@@ -166,7 +113,7 @@ def test_unknown_feature_is_rejected(device: Device, text: str, message: str) ->
 def test_malformed_database_is_rejected(database: Path, file: str, row: str) -> None:
     (database / file).write_text(row, encoding="utf-8")
     with pytest.raises(DeviceDatabaseError, match=file):
-        PrjxrayDevice.load(database, fabric="fabric")
+        PrjxrayDevice.load(database, part="part-1")
 
 
 def test_unknown_pip_direction_is_rejected(database: Path) -> None:
@@ -174,14 +121,103 @@ def test_unknown_pip_direction_is_rejected(database: Path) -> None:
     text = path.read_text(encoding="utf-8")
     path.write_text(text.replace('"is_directional": "0"', '"is_directional": 0'))
     with pytest.raises(DeviceDatabaseError, match="is_directional"):
-        PrjxrayDevice.load(database, fabric="fabric")
+        PrjxrayDevice.load(database, part="part-1")
+
+
+def test_unknown_part_is_rejected(database: Path) -> None:
+    with pytest.raises(UnknownNameError, match="no part 'other'"):
+        PrjxrayDevice.load(database, part="other")
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "joined"),
+    [
+        (("INT_X0Y0", "LONG1"), ("HALF_X0Y1", "LONG0"), True),
+        (("INT_X0Y0", "LONG0"), ("HALF_X0Y1", "LONG0"), False),
+        (("INT_X0Y0", "A"), ("INT_X0Y0", "B"), False),
+    ],
+)
+def test_wires_joined_across_tiles_share_a_node(
+    device: Device, first: tuple[str, str], second: tuple[str, str], joined: bool
+) -> None:
+    nodes = {
+        device.node(device.wire(tile=device.tile(tile), name=wire))
+        for tile, wire in (first, second)
+    }
+    assert (len(nodes) == 1) is joined
+
+
+@pytest.mark.parametrize(
+    ("wire", "constant"), [("GND", Constant.GND), ("VCC", Constant.VCC), ("A", None)]
+)
+def test_tie_off(device: Device, wire: str, constant: Constant | None) -> None:
+    tile = device.tile("INT_X0Y0")
+    assert device.tie_off(device.wire(tile=tile, name=wire)) is constant
+
+
+def test_site_names_its_pins_and_features(device: Device) -> None:
+    site = device.site("BUFHCE_X1Y13")
+    tile = device.tile("INT_X0Y0")
+    assert device.site_type(site) == "BUFHCE"
+    assert device.pin(site=site, name="I") == device.wire(tile=tile, name="CLK_IN")
+    feature = device.site_feature(site=site, name="IN_USE")
+    assert feature == "INT_X0Y0.BUFHCE.BUFHCE_X1Y1.IN_USE"
+
+
+def test_unknown_site_names_are_rejected(device: Device) -> None:
+    with pytest.raises(UnknownNameError, match="no site"):
+        device.site("SLICE_X9Y9")
+    with pytest.raises(UnknownNameError, match="no routable pin 'NC'"):
+        device.pin(site=device.site("SLICE_X2Y0"), name="NC")
+    with pytest.raises(UnsupportedSiteError, match="TIEOFF"):
+        device.site_feature(site=device.site("TIEOFF_X0Y0"), name="ANY")
+
+
+@pytest.mark.parametrize(
+    ("source", "destination", "site", "features"),
+    [
+        ("A", "B", None, ["INT_X0Y0.B.A"]),
+        (
+            "CLK_IN",
+            "CLK_OUT",
+            "BUFHCE_X1Y13",
+            [
+                "INT_X0Y0.BUFHCE.BUFHCE_X1Y1.IN_USE",
+                "INT_X0Y0.BUFHCE.BUFHCE_X1Y1.ZINV_CE",
+            ],
+        ),
+    ],
+)
+def test_pip_configuration(
+    device: Device,
+    source: str,
+    destination: str,
+    site: str | None,
+    features: list[str],
+) -> None:
+    tile = device.tile("INT_X0Y0")
+    ends = tuple(device.wire(tile=tile, name=name) for name in (source, destination))
+    pip = device.pip(source=ends[0], destination=ends[1])
+    assert device.endpoints(pip) == ends
+    assert device.site_through(pip) == (None if site is None else device.site(site))
+    assert [f.feature for f in device.configuration(pip)] == features
+
+
+def test_unknown_route_through_is_rejected(device: Device) -> None:
+    tile = device.tile("INT_X0Y0")
+    pip = device.pip(
+        source=device.wire(tile=tile, name="LUT_IN"),
+        destination=device.wire(tile=tile, name="LUT_OUT"),
+    )
+    with pytest.raises(UnsupportedSiteError, match="SLICE_X3Y0 from A1 to A"):
+        device.configuration(pip)
 
 
 @pytest.mark.skipif(_DATABASE is None, reason="PRJXRAY_ARTIX7_DB is not set")
 @pytest.mark.parametrize("design", ["blinky-digilent-arty", "sonata-linux"])
 def test_every_feature_of_a_design_resolves(design: str) -> None:
     assert _DATABASE is not None
-    device = PrjxrayDevice.load(Path(_DATABASE), fabric="xc7a50t")
+    device = PrjxrayDevice.load(Path(_DATABASE), part="xc7a35tcsg324-1")
     path = DATA_DIR / "openxc7" / f"{design}.fasm.xz"
     features = parse_string(lzma.decompress(path.read_bytes()).decode()).features()
     for feature in features:

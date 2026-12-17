@@ -22,6 +22,7 @@ dependencies = [
     "lark>=1.1.3",
     "typer>=0.16",
     "loguru>=0.7",
+    "pyyaml>=6",
 ]
 
 [project.scripts]

@@ -9,12 +9,16 @@ from itertools import accumulate
 from pathlib import Path
 from typing import Literal, NotRequired, Self, TypedDict
 
+import yaml
 from loguru import logger
 
 from fasm_toolkit.device import (
+    Constant,
     Device,
+    NodeId,
     PipId,
     PipKind,
+    SiteId,
     TileFeature,
     TileId,
     WireId,
@@ -23,8 +27,10 @@ from fasm_toolkit.errors import (
     DeviceDatabaseError,
     UndocumentedPipError,
     UnknownNameError,
+    UnsupportedSiteError,
 )
 from fasm_toolkit.model import SetFasmFeature
+from fasm_toolkit.series7 import ROUTE_THROUGHS, SITE_SCOPES, RouteThrough
 
 _WORD_BITS = 32
 
@@ -34,6 +40,8 @@ _PSEUDO_PIP_KINDS = {
     "hint": PipKind.HINT,
 }
 
+_TIE_OFF_PINS = {"HARD0": Constant.GND, "HARD1": Constant.VCC}
+
 
 class _PipJson(TypedDict):
     src_wire: str
@@ -41,9 +49,28 @@ class _PipJson(TypedDict):
     is_directional: Literal["0", "1"]
 
 
+class _SitePinJson(TypedDict):
+    wire: str
+
+
+class _SiteJson(TypedDict):
+    prefix: str
+    type: str
+    x_coord: int
+    y_coord: int
+    site_pins: dict[str, _SitePinJson | None]
+
+
 class _TileTypeJson(TypedDict):
     wires: dict[str, object]
     pips: dict[str, _PipJson]
+    sites: list[_SiteJson]
+
+
+class _TileConnectionJson(TypedDict):
+    tile_types: tuple[str, str]
+    grid_deltas: tuple[int, int]
+    wire_pairs: list[tuple[str, str]]
 
 
 class _AliasJson(TypedDict):
@@ -59,6 +86,9 @@ class _BitsJson(TypedDict):
 class _TileJson(TypedDict):
     type: str
     bits: dict[str, _BitsJson]
+    grid_x: int
+    grid_y: int
+    sites: dict[str, str]
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,11 +114,29 @@ class _TileKind:
 
 
 @dataclass(frozen=True, slots=True)
+class _LocalSite:
+    """A site's prefix and its position inside the tile."""
+
+    prefix: str
+    x: int
+    y: int
+
+
+@dataclass(frozen=True, slots=True)
+class _Passage:
+    """The site that a PIP passes through."""
+
+    site: _LocalSite
+    route: RouteThrough
+
+
+@dataclass(frozen=True, slots=True)
 class _Arc:
     source: int
     destination: int
     feature: str
     kind: PipKind
+    passage: _Passage | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,6 +147,31 @@ class _TileType:
     arc_by_wires: dict[tuple[int, int], int]
     arc_by_feature: dict[str, int]
     feature_bits: dict[str, frozenset[int]]
+    pins: dict[_LocalSite, dict[str, int]]
+    tie_offs: dict[int, Constant]
+
+
+@dataclass(frozen=True, slots=True)
+class _Site:
+    name: str
+    type: str
+    tile: TileId
+    local: _LocalSite
+    x: int
+    y: int
+
+
+@dataclass(frozen=True, slots=True)
+class _Link:
+    """A wire of the tile at an offset that joins the same node."""
+
+    dx: int
+    dy: int
+    tile_type: str
+    wire: int
+
+
+_Links = dict[tuple[str, int], list[_Link]]
 
 
 def _database_rows(path: Path, *, tile_type: str) -> Iterator[tuple[str, str]]:
@@ -167,10 +240,78 @@ def _directions(pip: _PipJson) -> Iterator[tuple[str, str]]:
             raise DeviceDatabaseError(f"unknown is_directional value {other!r}")
 
 
+def _pins_by_wire(sites: list[_SiteJson]) -> dict[str, list[tuple[_SiteJson, str]]]:
+    pins: defaultdict[str, list[tuple[_SiteJson, str]]] = defaultdict(list)
+    for site in sites:
+        for name, pin in site["site_pins"].items():
+            if pin is not None:
+                pins[pin["wire"]].append((site, name))
+    return pins
+
+
+def _local_site(site: _SiteJson) -> _LocalSite:
+    return _LocalSite(prefix=site["prefix"], x=site["x_coord"], y=site["y_coord"])
+
+
+def _site_position(name: str) -> tuple[str, int, int]:
+    prefix, _, position = name.rpartition("_X")
+    x, _, y = position.partition("Y")
+    return prefix, int(x), int(y)
+
+
+def _tile_sites(tile: TileId, sites: dict[str, str]) -> Iterator[_Site]:
+    """Yield the sites of a tile. Local positions count from the lowest site."""
+    positions = {name: _site_position(name) for name in sites}
+    for name, (prefix, x, y) in positions.items():
+        peers = [(px, py) for p, px, py in positions.values() if p == prefix]
+        yield _Site(
+            name=name,
+            type=sites[name],
+            tile=tile,
+            local=_LocalSite(
+                prefix=prefix,
+                x=x - min(px for px, _ in peers),
+                y=y - min(py for _, py in peers),
+            ),
+            x=x,
+            y=y,
+        )
+
+
+def _read_links(path: Path, wires: dict[str, dict[str, int]]) -> _Links:
+    connections: list[_TileConnectionJson] = json.loads(
+        path.read_text(encoding="utf-8")
+    )
+    links: defaultdict[tuple[str, int], list[_Link]] = defaultdict(list)
+    for connection in connections:
+        first, second = connection["tile_types"]
+        if first not in wires or second not in wires:
+            continue
+        dx, dy = connection["grid_deltas"]
+        for first_name, second_name in connection["wire_pairs"]:
+            a, b = wires[first][first_name], wires[second][second_name]
+            links[first, a].append(_Link(dx=dx, dy=dy, tile_type=second, wire=b))
+            links[second, b].append(_Link(dx=-dx, dy=-dy, tile_type=first, wire=a))
+    return dict(links)
+
+
+def _part_fabric(root: Path, *, part: str) -> str:
+    """Return the fabric of ``part`` from the mapping files of the database."""
+
+    def read(name: str) -> dict[str, dict[str, str]]:
+        return yaml.safe_load((root / "mapping" / name).read_text(encoding="utf-8"))
+
+    parts = read("parts.yaml")
+    if part not in parts:
+        raise UnknownNameError(f"{root} has no part {part!r}")
+    return read("devices.yaml")[parts[part]["device"]]["fabric"]
+
+
 def _read_tile_type(root: Path, kind: _TileKind) -> _TileType:
     name = kind.tile_type
     path = root / f"tile_type_{name}.json"
     data: _TileTypeJson = json.loads(path.read_text(encoding="utf-8"))
+    pins_by_wire = _pins_by_wire(data["sites"])
     wires = {wire: index for index, wire in enumerate(data["wires"])}
     feature_bits = _read_feature_bits(root, kind)
     pseudo_pips = _read_pseudo_pips(root, tile_type=name)
@@ -180,12 +321,21 @@ def _read_tile_type(root: Path, kind: _TileKind) -> _TileType:
             return PipKind.PROGRAMMABLE
         return pseudo_pips.get(feature, PipKind.UNDOCUMENTED)
 
+    def passage(source: str, destination: str) -> _Passage | None:
+        for site, entry in pins_by_wire.get(source, ()):
+            for other, leave in pins_by_wire.get(destination, ()):
+                if site is other:
+                    route = RouteThrough(site["type"], source=entry, destination=leave)
+                    return _Passage(site=_local_site(site), route=route)
+        return None
+
     arcs = tuple(
         _Arc(
             source=wires[source],
             destination=wires[destination],
             feature=f"{destination}.{source}",
             kind=pip_kind(f"{destination}.{source}"),
+            passage=passage(source, destination),
         )
         for pip in data["pips"].values()
         for source, destination in _directions(pip)
@@ -197,6 +347,20 @@ def _read_tile_type(root: Path, kind: _TileKind) -> _TileType:
         arc_by_wires={(a.source, a.destination): i for i, a in enumerate(arcs)},
         arc_by_feature={a.feature: i for i, a in enumerate(arcs)},
         feature_bits=feature_bits,
+        pins={
+            _local_site(site): {
+                name: wires[pin["wire"]]
+                for name, pin in site["site_pins"].items()
+                if pin is not None
+            }
+            for site in data["sites"]
+        },
+        tie_offs={
+            wires[wire]: _TIE_OFF_PINS[name]
+            for wire, pins in pins_by_wire.items()
+            for site, name in pins
+            if site["type"] == "TIEOFF"
+        },
     )
 
 
@@ -204,26 +368,52 @@ class PrjxrayDevice(Device):
     """A 7-series device read from a Project X-Ray database."""
 
     def __init__(
-        self, *, tile_types: dict[_TileKind, _TileType], kinds: dict[str, _TileKind]
+        self,
+        *,
+        part: str,
+        grid: dict[str, _TileJson],
+        tile_types: dict[_TileKind, _TileType],
+        links: _Links,
     ) -> None:
-        self._names = tuple(kinds)
-        self._types = tuple(tile_types[kind] for kind in kinds.values())
+        self._part = part
+        self._names = tuple(grid)
+        self._types = tuple(tile_types[_tile_kind(tile)] for tile in grid.values())
         self._tiles = {name: index for index, name in enumerate(self._names)}
         self._first_wire = (0, *accumulate(len(t.wires) for t in self._types))
         self._first_pip = (0, *accumulate(len(t.arcs) for t in self._types))
+        self._positions = tuple((t["grid_x"], t["grid_y"]) for t in grid.values())
+        self._tile_at = {xy: index for index, xy in enumerate(self._positions)}
+        self._links = links
+        self._nodes: dict[WireId, NodeId] = {}
+        self._sites = tuple(
+            site
+            for index, tile in enumerate(grid.values())
+            for site in _tile_sites(TileId(index), tile["sites"])
+        )
+        self._site_names = {s.name: SiteId(i) for i, s in enumerate(self._sites)}
+        self._local_sites = {
+            (site.tile, site.local): SiteId(index)
+            for index, site in enumerate(self._sites)
+        }
 
     @classmethod
-    def load(cls, root: Path, *, fabric: str) -> Self:
-        """Read ``fabric``, such as ``xc7a50t``, from a family directory.
+    def load(cls, root: Path, *, part: str) -> Self:
+        """Read ``part``, such as ``xc7a35tcsg324-1``, from a family directory."""
+        fabric = root / _part_fabric(root, part=part)
+        grid: dict[str, _TileJson] = json.loads(
+            (fabric / "tilegrid.json").read_text(encoding="utf-8")
+        )
+        kinds = {_tile_kind(tile) for tile in grid.values()}
+        tile_types = {kind: _read_tile_type(root, kind) for kind in kinds}
+        wires = {kind.tile_type: t.wires for kind, t in tile_types.items()}
+        links = _read_links(fabric / "tileconn.json", wires)
+        logger.debug("{}: {} tile(s), {} kind(s)", fabric, len(grid), len(tile_types))
+        return cls(part=part, grid=grid, tile_types=tile_types, links=links)
 
-        Several parts share a fabric. ``mapping/devices.yaml`` lists them.
-        """
-        path = root / fabric / "tilegrid.json"
-        grid: dict[str, _TileJson] = json.loads(path.read_text(encoding="utf-8"))
-        kinds = {name: _tile_kind(tile) for name, tile in grid.items()}
-        tile_types = {kind: _read_tile_type(root, kind) for kind in set(kinds.values())}
-        logger.debug("{}: {} tile(s), {} kind(s)", path, len(grid), len(tile_types))
-        return cls(tile_types=tile_types, kinds=kinds)
+    @property
+    def part(self) -> str:
+        """The part, such as ``xc7a35tcsg324-1``."""
+        return self._part
 
     def tile(self, name: str) -> TileId:
         """Return the tile called ``name``."""
@@ -240,7 +430,7 @@ class PrjxrayDevice(Device):
 
     def pip(self, *, source: WireId, destination: WireId) -> PipId:
         """Return the PIP from ``source`` to ``destination``."""
-        tile = TileId(bisect_right(self._first_wire, source) - 1)
+        tile, _ = self._locate_wire(source)
         first = self._first_wire[tile]
         arc = self._types[tile].arc_by_wires.get((source - first, destination - first))
         if arc is None:
@@ -290,11 +480,103 @@ class PrjxrayDevice(Device):
             return PipId(self._first_pip[tile] + arc)
         return TileFeature(tile=tile, name=name)
 
+    def endpoints(self, pip: PipId) -> tuple[WireId, WireId]:
+        """Return the source and destination of ``pip``."""
+        tile, arc = self._locate_pip(pip)
+        first = self._first_wire[tile]
+        return WireId(first + arc.source), WireId(first + arc.destination)
+
+    def node(self, wire: WireId) -> NodeId:
+        """Return the node of ``wire``. Wires joined across tiles share a node."""
+        if wire not in self._nodes:
+            members = self._node_wires(wire)
+            self._nodes.update(dict.fromkeys(members, NodeId(min(members))))
+        return self._nodes[wire]
+
+    def tie_off(self, wire: WireId) -> Constant | None:
+        """Return the constant that a tie-off site drives onto ``wire``, if any."""
+        tile, local = self._locate_wire(wire)
+        return self._types[tile].tie_offs.get(local)
+
+    def site(self, name: str) -> SiteId:
+        """Return the site called ``name``, such as ``SLICE_X64Y50``."""
+        if name not in self._site_names:
+            raise UnknownNameError(f"the device has no site {name!r}")
+        return self._site_names[name]
+
+    def site_type(self, site: SiteId) -> str:
+        """Return the type of ``site``, such as ``SLICEM``."""
+        return self._sites[site].type
+
+    def pin(self, *, site: SiteId, name: str) -> WireId:
+        """Return the wire at the pin called ``name`` of ``site``."""
+        placed = self._sites[site]
+        pins = self._types[placed.tile].pins[placed.local]
+        if name not in pins:
+            raise UnknownNameError(f"site {placed.name} has no routable pin {name!r}")
+        return WireId(self._first_wire[placed.tile] + pins[name])
+
+    def site_feature(self, *, site: SiteId, name: str) -> str:
+        """Return the full name of the feature that ``site`` calls ``name``."""
+        placed = self._sites[site]
+        return self._scoped(placed, site_type=placed.type, name=name)
+
+    def site_through(self, pip: PipId) -> SiteId | None:
+        """Return the site that ``pip`` passes through, if any."""
+        tile, arc = self._locate_pip(pip)
+        if arc.passage is None:
+            return None
+        return self._local_sites[tile, arc.passage.site]
+
+    def configuration(self, pip: PipId) -> tuple[SetFasmFeature, ...]:
+        """Return the features that switch ``pip`` on."""
+        _, arc = self._locate_pip(pip)
+        through = self.site_through(pip)
+        if arc.passage is None or through is None:
+            return (self.feature(pip),)
+        site, route = self._sites[through], arc.passage.route
+        if route not in ROUTE_THROUGHS:
+            raise UnsupportedSiteError(
+                f"no configuration is known for a route through {route.site_type} "
+                f"{site.name} from {route.source} to {route.destination}"
+            )
+        return tuple(
+            SetFasmFeature(self._scoped(site, site_type=site_type, name=name))
+            for site_type, name in ROUTE_THROUGHS[route]
+        )
+
+    def _scoped(self, site: _Site, *, site_type: str, name: str) -> str:
+        if site_type not in SITE_SCOPES:
+            raise UnsupportedSiteError(
+                f"the feature prefix of {site_type} sites such as {site.name} is not "
+                "known. Write the features with their full names outside the instance"
+            )
+        prefix = SITE_SCOPES[site_type].prefix(x=site.x, y=site.y)
+        return f"{self._names[site.tile]}.{prefix}.{name}"
+
+    def _node_wires(self, wire: WireId) -> set[WireId]:
+        members, pending = {wire}, [wire]
+        while pending:
+            tile, local = self._locate_wire(pending.pop())
+            x, y = self._positions[tile]
+            for link in self._links.get((self._types[tile].name, local), ()):
+                other = self._tile_at.get((x + link.dx, y + link.dy))
+                if other is None or self._types[other].name != link.tile_type:
+                    continue
+                joined = WireId(self._first_wire[other] + link.wire)
+                if joined not in members:
+                    members.add(joined)
+                    pending.append(joined)
+        return members
+
+    def _locate_wire(self, wire: WireId) -> tuple[TileId, int]:
+        tile = TileId(bisect_right(self._first_wire, wire) - 1)
+        return tile, wire - self._first_wire[tile]
+
     def _locate_pip(self, pip: PipId) -> tuple[TileId, _Arc]:
         tile = TileId(bisect_right(self._first_pip, pip) - 1)
         return tile, self._types[tile].arcs[pip - self._first_pip[tile]]
 
     def _wire_name(self, wire: WireId) -> str:
-        tile = bisect_right(self._first_wire, wire) - 1
-        names = tuple(self._types[tile].wires)
-        return f"{self._names[tile]}/{names[wire - self._first_wire[tile]]}"
+        tile, local = self._locate_wire(wire)
+        return f"{self._names[tile]}/{tuple(self._types[tile].wires)[local]}"

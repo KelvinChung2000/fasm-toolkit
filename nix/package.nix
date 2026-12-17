@@ -7,6 +7,7 @@
   loguru,
   pytest-mock,
   pytestCheckHook,
+  pyyaml,
   typer,
 }:
 
@@ -43,6 +44,7 @@ buildPythonPackage {
   dependencies = [
     lark
     loguru
+    pyyaml
     typer
   ];
 

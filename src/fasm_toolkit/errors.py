@@ -31,3 +31,7 @@ class UnknownNameError(FasmError):
 
 class UndocumentedPipError(FasmError):
     """Raised when a PIP exists but its database has no feature for it."""
+
+
+class UnsupportedSiteError(FasmError):
+    """Raised when the features of a site, or of a route through it, are not known."""

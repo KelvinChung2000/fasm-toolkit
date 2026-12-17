@@ -9,6 +9,15 @@ from fasm_toolkit.model import SetFasmFeature
 TileId = NewType("TileId", int)
 WireId = NewType("WireId", int)
 PipId = NewType("PipId", int)
+SiteId = NewType("SiteId", int)
+NodeId = NewType("NodeId", int)
+
+
+class Constant(Enum):
+    """A net that tie-off sites drive."""
+
+    GND = "gnd"
+    VCC = "vcc"
 
 
 class PipKind(Enum):
@@ -36,6 +45,11 @@ class TileFeature:
 
 class Device(Protocol):
     """One device. An unknown name raises :class:`~fasm_toolkit.UnknownNameError`."""
+
+    @property
+    def part(self) -> str:
+        """The part, such as ``xc7a35tcsg324-1``."""
+        ...
 
     def tile(self, name: str) -> TileId:
         """Return the tile called ``name``."""
@@ -65,4 +79,48 @@ class Device(Protocol):
 
     def resolve(self, feature: SetFasmFeature) -> PipId | TileFeature:
         """Return what ``feature`` configures. Every addressed bit must exist."""
+        ...
+
+    def endpoints(self, pip: PipId) -> tuple[WireId, WireId]:
+        """Return the source and destination of ``pip``."""
+        ...
+
+    def node(self, wire: WireId) -> NodeId:
+        """Return the node of ``wire``. Wires joined across tiles share a node."""
+        ...
+
+    def tie_off(self, wire: WireId) -> Constant | None:
+        """Return the constant that a tie-off site drives onto ``wire``, if any."""
+        ...
+
+    def site(self, name: str) -> SiteId:
+        """Return the site called ``name``, such as ``SLICE_X64Y50``."""
+        ...
+
+    def site_type(self, site: SiteId) -> str:
+        """Return the type of ``site``, such as ``SLICEM``."""
+        ...
+
+    def pin(self, *, site: SiteId, name: str) -> WireId:
+        """Return the wire at the pin called ``name`` of ``site``."""
+        ...
+
+    def site_feature(self, *, site: SiteId, name: str) -> str:
+        """Return the full name of the feature that ``site`` calls ``name``.
+
+        Raises :class:`~fasm_toolkit.UnsupportedSiteError` for a site type whose
+        prefix is not known.
+        """
+        ...
+
+    def site_through(self, pip: PipId) -> SiteId | None:
+        """Return the site that ``pip`` passes through, if any."""
+        ...
+
+    def configuration(self, pip: PipId) -> tuple[SetFasmFeature, ...]:
+        """Return the features that switch ``pip`` on.
+
+        Raises :class:`~fasm_toolkit.UnsupportedSiteError` if ``pip`` passes
+        through a site in a way whose features are not known.
+        """
         ...
