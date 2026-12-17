@@ -147,7 +147,11 @@ def test_constant_net_starts_at_tie_offs(device: Device) -> None:
         ("SLICE_X3Y0", "SLICE_X2Y0", "line 7: site SLICE_X2Y0 already holds 'ff'"),
         ('inst "lut"', 'inst "ff"', "line 7: instance 'ff' is placed twice"),
         ('inpin "lut"', 'inpin "typo"', "line 12: no instance is called 'typo'"),
-        ("inpin", "pip INT_X0Y0 VCC -> B\n  inpin", "PIP INT_X0Y0 VCC -> B already"),
+        (
+            "inpin",
+            "pip INT_X0Y0 VCC -> B\n  inpin",
+            "PIP INT_X0Y0 VCC -> B of net 'q' already",
+        ),
         ("  pip INT_X0Y0 A -> B\n", "", "line 13: net 'q' does not reach PIP"),
         ("  pip INT_X0Y0 B -> C", " ", "line 12: net 'q' does not reach inpin"),
         ("A -> B", "B -> A", "line 13: the device has no PIP from INT_X0Y0/B"),
@@ -161,6 +165,19 @@ def test_faulty_design_does_not_compile(
     assert old in _DESIGN
     with pytest.raises(DesignError, match=fault):
         compile_design(parse_design(_DESIGN.replace(old, new, 1)), device=device)
+
+
+def test_one_missing_pip_is_one_fault(device: Device) -> None:
+    text = _DESIGN.replace("  pip INT_X0Y0 A -> B\n", "")
+    with pytest.raises(DesignError) as caught:
+        compile_design(parse_design(text), device=device)
+    assert [fault.line for fault in caught.value.diagnostics] == [13]
+
+
+def test_loop_without_a_driver_is_rejected(device: Device) -> None:
+    loop = "  pip INT_X0Y0 LONG0 -> LONG1\n  pip INT_X0Y0 LONG1 -> LONG0\n"
+    with pytest.raises(DesignError, match="does not reach PIP INT_X0Y0 LONG0"):
+        compile_design(parse_design(f'net "x" gnd {{\n{loop}}}\n'), device=device)
 
 
 def test_every_fault_is_listed(device: Device) -> None:

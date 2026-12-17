@@ -3,6 +3,7 @@
 from collections import defaultdict
 from collections.abc import Generator, Iterable
 from contextlib import contextmanager
+from dataclasses import dataclass
 
 from loguru import logger
 
@@ -11,6 +12,15 @@ from fasm_toolkit.device import Constant, Device, NodeId, PipId, SiteId, TileFea
 from fasm_toolkit.errors import DesignError, Diagnostic, FasmError
 from fasm_toolkit.file import FasmFile
 from fasm_toolkit.model import FasmLine
+
+
+@dataclass(frozen=True, slots=True)
+class _Arc:
+    """A PIP and the nodes it joins."""
+
+    pip: Pip
+    source: NodeId
+    destination: NodeId
 
 
 class _Compiler:
@@ -117,8 +127,7 @@ class _Compiler:
     def net(self, net: Net) -> Iterable[FasmLine]:
         lines = [FasmLine(comment=f" net {net.name}")]
         roots: set[NodeId] = set()
-        downhill: defaultdict[NodeId, list[NodeId]] = defaultdict(list)
-        pip_sources: list[tuple[Pip, NodeId]] = []
+        arcs: list[_Arc] = []
         if isinstance(net.source, Pin):
             root = self.pin_node(net.source)
             if root is not None:
@@ -129,33 +138,39 @@ class _Compiler:
             with self.reporting(statement.line):
                 pip = self.pip_id(statement)
                 source_wire, destination_wire = self.device.endpoints(pip)
-                source = self.device.node(source_wire)
-                destination = self.device.node(destination_wire)
-                downhill[source].append(destination)
-                pip_sources.append((statement, source))
+                arc = _Arc(
+                    pip=statement,
+                    source=self.device.node(source_wire),
+                    destination=self.device.node(destination_wire),
+                )
+                arcs.append(arc)
                 if isinstance(net.source, Constant) and (
                     self.device.tie_off(source_wire) is net.source
                 ):
-                    roots.add(source)
-                self.drive(destination, driver=f"PIP {statement}", line=statement.line)
+                    roots.add(arc.source)
+                self.drive(
+                    arc.destination,
+                    driver=f"PIP {statement} of net {net.name!r}",
+                    line=statement.line,
+                )
                 lines.extend(self.switch_on(statement, pip=pip))
-        self.check_routing(
-            net, reached=_reachable(roots, downhill), pip_sources=pip_sources
-        )
+        self.check_routing(net, reached=_reachable(roots, arcs), arcs=arcs)
         return lines
 
     def check_routing(
-        self, net: Net, *, reached: set[NodeId], pip_sources: list[tuple[Pip, NodeId]]
+        self, net: Net, *, reached: set[NodeId], arcs: list[_Arc]
     ) -> None:
-        for statement, source in pip_sources:
-            if source not in reached:
-                self.report(
-                    f"net {net.name!r} does not reach PIP {statement}",
-                    line=statement.line,
-                )
+        """Report where the net breaks, but not the PIPs beyond each break."""
+        driven = {arc.destination for arc in arcs}
+        unreached = [arc for arc in arcs if arc.source not in reached]
+        breaks = [arc for arc in unreached if arc.source not in driven]
+        for arc in breaks or unreached:
+            self.report(
+                f"net {net.name!r} does not reach PIP {arc.pip}", line=arc.pip.line
+            )
         for sink in net.sinks:
             node = self.pin_node(sink)
-            if node is not None and node not in reached:
+            if node is not None and node not in reached and node not in driven:
                 self.report(
                     f'net {net.name!r} does not reach inpin "{sink.instance}" '
                     f"{sink.name}",
@@ -172,7 +187,10 @@ class _Compiler:
                 return [self.plain_line(item)]
 
 
-def _reachable(roots: set[NodeId], downhill: dict[NodeId, list[NodeId]]) -> set[NodeId]:
+def _reachable(roots: set[NodeId], arcs: list[_Arc]) -> set[NodeId]:
+    downhill: defaultdict[NodeId, list[NodeId]] = defaultdict(list)
+    for arc in arcs:
+        downhill[arc.source].append(arc.destination)
     reached, pending = set(roots), list(roots)
     while pending:
         for node in downhill.get(pending.pop(), ()):
