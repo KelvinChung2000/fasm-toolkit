@@ -153,6 +153,12 @@ def test_rejected_input_reports_a_parse_error(tmp_path: Path, text: str) -> None
         fasm.parse_fasm_filename(str(path))
 
 
+@pytest.mark.parametrize("text", ["a = 2", "a[0:0] = 2", "a[3:0] = 8'hFF"])
+def test_value_that_does_not_fit_is_a_value_error(text: str) -> None:
+    with pytest.raises(ValueError, match=r"^Parse error"):
+        fasm.parse_fasm_string(text)
+
+
 def test_overflowing_tuple_is_rejected() -> None:
     feature = fasm.SetFasmFeature("a", 0, 1, 4, BINARY)
     with pytest.raises(FasmValidationError):
