@@ -108,6 +108,7 @@ name = "fasm-device"
 version = "0.1.3"
 dependencies = [
  "fasm-toolkit",
+ "indexmap",
  "rstest",
  "thiserror",
 ]
