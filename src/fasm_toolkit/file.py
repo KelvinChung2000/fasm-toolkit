@@ -47,12 +47,12 @@ class FasmFile(Sequence[FasmLine]):
         return type(self)(tuple(filter(predicate, self.lines)))
 
     def with_feature_prefix(self, prefix: str) -> Self:
-        """Keep only feature lines whose feature name starts with ``prefix``."""
+        """Keep only feature lines under ``prefix``, as :meth:`FasmFeature.is_under`."""
         return type(self)(
             tuple(
                 line
                 for line in self.lines
-                if line.feature is not None and line.feature.name.startswith(prefix)
+                if line.feature is not None and line.feature.is_under(prefix)
             )
         )
 

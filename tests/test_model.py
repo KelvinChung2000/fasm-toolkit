@@ -94,10 +94,10 @@ def test_filter() -> None:
     assert [f.name for f in filtered.features()] == ["a", "c"]
 
 
-def test_with_feature_prefix() -> None:
-    file = parse_string("CLB.x\nINT.y\nCLB.z")
+def test_with_feature_prefix_matches_whole_name_parts() -> None:
+    file = parse_string("CLB.x\nCLBX.y\nINT.y\nCLB\nCLB.z.w")
     clb = file.with_feature_prefix("CLB")
-    assert [f.name for f in clb.features()] == ["CLB.x", "CLB.z"]
+    assert [f.name for f in clb.features()] == ["CLB.x", "CLB", "CLB.z.w"]
 
 
 def test_without_comments_drops_resulting_blank_lines() -> None:

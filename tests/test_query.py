@@ -39,6 +39,10 @@ def test_select_by_prefix_matches_only_those_lines() -> None:
     assert next(iter(sel)).feature.name == "TILE_X0Y0.LUT.INIT"
 
 
+def test_select_by_prefix_ignores_longer_name_parts() -> None:
+    assert len(edit(_file()).select(prefix="TILE_X0")) == 0
+
+
 def test_select_by_name_is_exact() -> None:
     sel = edit(_file()).select(name="TILE_X0Y0.MUX.SEL0")
     assert len(sel) == 1

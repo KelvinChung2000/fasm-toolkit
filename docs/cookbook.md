@@ -69,7 +69,7 @@ from fasm_toolkit import edit, parse_file
 
 out = (
     edit(parse_file("design.fasm"))
-      .select(prefix="TILE_X0Y0.LUT")   # match by feature-name prefix
+      .select(prefix="TILE_X0Y0.LUT")   # match TILE_X0Y0.LUT and names below it
       .set_value(0)                       # 16'hABCD becomes 16'h0, format kept
       .select(has_annotation="net")      # match by annotation name
       .add_annotation("reviewed", "yes")
