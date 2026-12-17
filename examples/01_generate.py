@@ -23,7 +23,7 @@ def build_design() -> str:
                     "ROUTING.JUMP",
                     x * 2 + y,
                     at=bits(3, 0),
-                    fmt=ValueFormat.VERILOG_BINARY,
+                    value_format=ValueFormat.VERILOG_BINARY,
                 )
 
     return b.build().to_string()

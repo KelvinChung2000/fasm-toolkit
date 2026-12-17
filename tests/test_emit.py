@@ -3,11 +3,10 @@
 import pytest
 
 from fasm_toolkit import (
+    FasmFeature,
     FasmFile,
     FasmLine,
-    SetFasmFeature,
     ValueFormat,
-    canonical_features,
     parse_string,
 )
 
@@ -42,7 +41,7 @@ def test_width_is_derived_from_address_not_literal() -> None:
     ],
 )
 def test_value_format_emission(fmt: ValueFormat, expected: str) -> None:
-    file = FasmFile((FasmLine(SetFasmFeature("a", 0, 7, 255, fmt)),))
+    file = FasmFile((FasmLine(FasmFeature("a", 0, 7, 255, fmt)),))
     assert file.to_string() == expected
 
 
@@ -71,20 +70,20 @@ def test_canonical_drops_zero_values() -> None:
 @pytest.mark.parametrize(
     ("value", "expected"),
     [
-        (0b1010, [SetFasmFeature("A", 1), SetFasmFeature("A", 3)]),
-        (0b0001, [SetFasmFeature("A")]),
+        (0b1010, [FasmFeature("A", 1), FasmFeature("A", 3)]),
+        (0b0001, [FasmFeature("A")]),
         (0, []),
     ],
 )
-def test_canonical_features(value: int, expected: list[SetFasmFeature]) -> None:
-    feature = SetFasmFeature(
-        feature="A",
-        start=0,
-        end=3,
+def test_canonical_bits(value: int, expected: list[FasmFeature]) -> None:
+    feature = FasmFeature(
+        name="A",
+        low=0,
+        high=3,
         value=value,
         value_format=ValueFormat.VERILOG_BINARY,
     )
-    assert list(canonical_features(feature)) == expected
+    assert list(feature.canonical_bits()) == expected
 
 
 def test_canonicalize_file_dedupes_and_sorts() -> None:

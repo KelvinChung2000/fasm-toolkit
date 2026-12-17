@@ -36,7 +36,7 @@ def test_edit_without_changes_preserves_file() -> None:
 def test_select_by_prefix_matches_only_those_lines() -> None:
     sel = edit(_file()).select(prefix="TILE_X0Y0.LUT")
     assert len(sel) == 1
-    assert next(iter(sel)).set_feature.feature == "TILE_X0Y0.LUT.INIT"
+    assert next(iter(sel)).feature.name == "TILE_X0Y0.LUT.INIT"
 
 
 def test_select_by_name_is_exact() -> None:
@@ -53,7 +53,7 @@ def test_select_by_predicate() -> None:
 def test_select_by_annotation() -> None:
     sel = edit(_file()).select(has_annotation="net")
     assert len(sel) == 1
-    assert next(iter(sel)).set_feature.feature == "TILE_X1Y0.MUX.SEL0"
+    assert next(iter(sel)).feature.name == "TILE_X1Y0.MUX.SEL0"
 
 
 def test_set_value_changes_only_selected_and_keeps_format() -> None:
@@ -86,7 +86,7 @@ def test_rename_adds_prefix() -> None:
     out = (
         edit(_file()).select(prefix="TILE_X0Y0").rename(lambda n: "BLOCK." + n).commit()
     )
-    names = [line.set_feature.feature for line in out.feature_lines()]
+    names = [line.feature.name for line in out.feature_lines()]
     assert "BLOCK.TILE_X0Y0.LUT.INIT" in names
     assert "TILE_X1Y0.LUT.INIT" in names
 
@@ -98,7 +98,7 @@ def test_rename_validates_result() -> None:
 
 def test_remove_drops_selected_lines() -> None:
     out = edit(_file()).select(prefix="TILE_X1Y0").remove().commit()
-    names = [line.set_feature.feature for line in out.feature_lines()]
+    names = [line.feature.name for line in out.feature_lines()]
     assert all(not n.startswith("TILE_X1Y0") for n in names)
     assert len(out) == 3
 
@@ -111,9 +111,7 @@ def test_map_applies_arbitrary_transform() -> None:
         .commit()
     )
     line = next(
-        ln
-        for ln in out
-        if ln.set_feature and ln.set_feature.feature == "TILE_X0Y0.MUX.SEL0"
+        ln for ln in out if ln.feature and ln.feature.name == "TILE_X0Y0.MUX.SEL0"
     )
     assert line.comment == " mapped"
 
@@ -122,7 +120,7 @@ def test_insert_after_selection() -> None:
     extra = FasmBuilder().enable("TILE_X0Y0.EXTRA").build()
     editor = edit(_file())
     out = editor.insert_after(editor.select(name="TILE_X0Y0.MUX.SEL0"), extra).commit()
-    names = [line.set_feature.feature for line in out.feature_lines()]
+    names = [line.feature.name for line in out.feature_lines()]
     assert names.index("TILE_X0Y0.EXTRA") == names.index("TILE_X0Y0.MUX.SEL0") + 1
 
 
@@ -200,7 +198,7 @@ def test_invalid_change_raises(
 def test_selection_insert_after_is_chainable() -> None:
     extra = FasmBuilder().enable("TILE_X0Y0.EXTRA").build()
     out = edit(_file()).select(name="TILE_X0Y0.MUX.SEL0").insert_after(extra).commit()
-    names = [line.set_feature.feature for line in out.feature_lines()]
+    names = [line.feature.name for line in out.feature_lines()]
     assert names.index("TILE_X0Y0.EXTRA") == names.index("TILE_X0Y0.MUX.SEL0") + 1
 
 

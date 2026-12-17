@@ -7,7 +7,7 @@
 
 A modern parser and manipulation toolkit for the [FPGA Assembly (FASM)](https://fasm.readthedocs.io/) format.
 
-The parser is built on [Lark](https://github.com/lark-parser/lark). Every operation works on one set of typed, immutable lines. The package can also replace openXC7's [`fasm`](https://github.com/openXC7/fasm) package, with the same output.
+The parser is built on [Lark](https://github.com/lark-parser/lark). Every operation works on one set of typed, immutable lines. It replaces the original [`fasm`](https://github.com/chipsalliance/fasm) package, and code written for that package can [keep its function names](#moving-from-the-fasm-package).
 
 ## Installation
 
@@ -56,49 +56,61 @@ file.filter(predicate)  # keep lines matching a predicate
 file.without_comments()  # drop comments
 file.canonical()  # one line per set bit, sorted
 file.merged()  # merge bit ranges and sort by tile
+file.to_string()  # FASM text
 file[10:20]  # a slice is also a FasmFile
 ```
 
 The lines are typed named tuples, so a type checker knows every field:
 
-- `FasmLine` has `set_feature`, `annotations` and `comment`. Absent parts are `None`.
-- `SetFasmFeature` has `feature`, `start`, `end`, `value` and `value_format`. Its
-  `address` property gives the bit range as one `Address`.
+- `FasmLine` has `feature`, `annotations` and `comment`. Absent parts are `None`.
+- `FasmFeature` has `name`, `low`, `high`, `value` and `value_format`. Its `address`
+  property gives the bit range as one `Address`, and `canonical_bits()` gives one
+  feature per set bit.
 - `Annotation` has `name` and `value`, where `value` keeps its escapes as written.
   Use `text` to read it without escapes, and `Annotation.from_text` to build one.
 
+Each type has `to_string()`, which returns its FASM text.
+
 A feature written without a value has `value=1` and `value_format=None`, which
-keeps `feature` distinct from `feature = 1`.
+keeps `A.B` distinct from `A.B = 1`.
 
 To write or edit FASM from Python, see the [cookbook](docs/cookbook.md).
 
-## Replacing the `fasm` package
+## Moving from the `fasm` package
 
-Replace `import fasm` and `import fasm.output` with one import:
+`fasm_toolkit.old_fasm` has the functions, line types and field names of the `fasm`
+package. To run existing code on fasm-toolkit, change only the import:
 
 ```python
-import fasm_toolkit as fasm
+import fasm_toolkit.old_fasm as fasm
 
 lines = fasm.parse_fasm_filename("top.fasm")
 merged = fasm.output.merge_and_sort(lines)
 print(fasm.fasm_tuple_to_string(merged), end="")
 ```
 
-Functions, line types and field names match, with these differences:
+Invalid input raises a subclass of `fasm_toolkit.FasmError`, where `fasm` raises
+`Exception` or `AssertionError`. Each line is converted to the old types, so parsing
+takes 26% to 29% longer than `parse_file` on three of the designs below.
 
-- Parsing returns a `FasmFile` rather than a list.
-- Invalid input raises a subclass of `FasmError`, where `fasm` raises
-  `Exception` or `AssertionError`.
-- `output.merge_and_sort` can write a comment group twice, as `fasm` does.
-  `FasmFile.merged()` writes it once.
+New code should use the main API:
+
+| `fasm` | `fasm_toolkit` |
+|---|---|
+| `parse_fasm_string(s)`, `parse_fasm_filename(f)` | `parse_string(s)`, `parse_file(f)` |
+| `fasm_tuple_to_string(lines)` | `file.to_string()` |
+| `fasm_line_to_string(line)` | `line.to_string()` |
+| `set_feature_to_str(f)`, `set_feature_width(f)` | `f.to_string()`, `f.width` |
+| `canonical_features(f)` | `f.canonical_bits()` |
+| `output.merge_and_sort(lines)` | `file.merged()`, which writes each comment group once |
+| `line.set_feature.feature` | `line.feature.name` |
+| `f.start`, `f.end` | `f.low`, `f.high` |
 
 ## Speed
 
-These times compare fasm-toolkit with [openXC7/fasm](https://github.com/openXC7/fasm)
-at commit `2f57ccb`. That package has a compiled ANTLR parser and a pure-Python
-textX parser. The designs are openXC7 CI outputs, stored in `tests/data/openxc7`.
-
-Parsing one file, without import time (median of 7 runs):
+The table compares `parse_file` with the ANTLR parser of the `fasm` package
+([commit `2f57ccb`](https://github.com/openXC7/fasm/tree/2f57ccb)), without import time
+(median of 7 runs). The designs are in `tests/data/openxc7`.
 
 | Design | Lines | ANTLR | fasm-toolkit | Speed-up |
 |---|---:|---:|---:|---:|
@@ -108,19 +120,7 @@ Parsing one file, without import time (median of 7 runs):
 | Sonata Linux | 859,472 | 4.78 s | 1.58 s | 3.0x |
 | CDC6000, VC707 | 1,708,572 | 9.52 s | 3.37 s | 2.8x |
 
-FASM to bitstream with prjxray's `fasm2frames` and `xc7frames2bit`, with import
-time (median of 5 runs, textX 1 run):
-
-| Design | textX | ANTLR | fasm-toolkit |
-|---|---:|---:|---:|
-| LiteX DDR, Arty S7 | 22.4 s | 3.43 s | 2.90 s |
-| LiteX DDR, Kintex-7 | 32.0 s | 5.63 s | 4.72 s |
-| LiteX Linux, VC707 | 45.8 s | 8.26 s | 6.90 s |
-| Sonata Linux | 103.4 s | 13.58 s | 10.49 s |
-| CDC6000, VC707 | 223.7 s | 41.15 s | 34.86 s |
-
-All three parsers gave identical frames and bitstream data. The times are from
-CPython 3.11 on Linux with a Ryzen 9 7950X.
+The times are from CPython 3.11 on Linux with a Ryzen 9 7950X.
 
 Garbage collection is paused for the whole process during a parse, because a
 parse creates many objects and frees almost none.
@@ -130,8 +130,7 @@ ANTLR is faster in two cases:
 - **Many assignments.** In generated files, ANTLR was faster above about 23%
   assignment lines, and 1.8x as fast when every line was an assignment. The
   five designs above have 3% to 5%.
-- **Small files.** fasm-toolkit takes about 45 ms longer to import, so the
-  617-line Blinky design took 0.25 s to reach a bitstream, against 0.20 s.
+- **Small files.** fasm-toolkit takes about 45 ms longer to import.
 
 ## Command line
 
@@ -183,8 +182,8 @@ The parity tests in `tests/test_parity.py` compare output against a reference
 `fasm` checkout in a sibling `../fasm` directory and are skipped when it is not
 present.
 
-`tests/test_openxc7_designs.py` compares output on 13 openXC7 files with digests
-recorded from openXC7/fasm, so it needs no checkout. It takes about 50 s and
+`tests/test_openxc7_designs.py` compares output on 13 real designs with digests
+recorded from the `fasm` package, so it needs no checkout. It takes about 70 s and
 1.5 GB of memory. To skip it, pass `--ignore tests/test_openxc7_designs.py`.
 
 ## Releasing

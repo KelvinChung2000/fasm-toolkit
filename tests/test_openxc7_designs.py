@@ -8,7 +8,8 @@ from pathlib import Path
 import pytest
 from conftest import DATA_DIR
 
-import fasm_toolkit as fasm
+import fasm_toolkit.old_fasm as fasm
+from fasm_toolkit import parse_file
 
 _DESIGNS = DATA_DIR / "openxc7"
 
@@ -37,3 +38,6 @@ def test_output_matches_openxc7(expected: dict[str, str], tmp_path: Path) -> Non
         "canonical": _digest(fasm.fasm_tuple_to_string(lines, canonical=True)),
         "merged": _digest(fasm.fasm_tuple_to_string(merged)),
     } == expected
+    file = parse_file(path)
+    assert _digest(file.to_string()) == expected["default"]
+    assert _digest(file.to_string(canonical=True)) == expected["canonical"]

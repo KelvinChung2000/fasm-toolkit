@@ -8,13 +8,8 @@ from typing import TYPE_CHECKING, Self, overload
 
 from loguru import logger
 
-from fasm_toolkit.emit import (
-    canonical_features,
-    fasm_tuple_to_string,
-    set_feature_to_str,
-)
-from fasm_toolkit.model import FasmLine, SetFasmFeature
-from fasm_toolkit.output import merge_and_sort
+from fasm_toolkit._merge import LineMerger
+from fasm_toolkit.model import FasmFeature, FasmLine
 
 if TYPE_CHECKING:
     from _typeshed import SupportsRichComparison
@@ -44,13 +39,13 @@ class FasmFile(Sequence[FasmLine]):
             return type(self)(self.lines[index])
         return self.lines[index]
 
-    def features(self) -> Iterator[SetFasmFeature]:
+    def features(self) -> Iterator[FasmFeature]:
         """Yield every feature in order."""
-        return (line.set_feature for line in self.lines if line.set_feature is not None)
+        return (line.feature for line in self.lines if line.feature is not None)
 
     def feature_lines(self) -> Iterator[FasmLine]:
         """Yield only lines that assign a feature."""
-        return (line for line in self.lines if line.set_feature is not None)
+        return (line for line in self.lines if line.feature is not None)
 
     def filter(self, predicate: Callable[[FasmLine], bool]) -> Self:
         """Keep only lines for which ``predicate`` holds."""
@@ -62,8 +57,7 @@ class FasmFile(Sequence[FasmLine]):
             tuple(
                 line
                 for line in self.lines
-                if line.set_feature is not None
-                and line.set_feature.feature.startswith(prefix)
+                if line.feature is not None and line.feature.name.startswith(prefix)
             )
         )
 
@@ -86,39 +80,43 @@ class FasmFile(Sequence[FasmLine]):
         return type(self)((*self.lines, *lines))
 
     def to_string(self, *, canonical: bool = False) -> str:
-        """Return FASM text. See :func:`~fasm_toolkit.emit.fasm_tuple_to_string`."""
-        return fasm_tuple_to_string(self.lines, canonical=canonical)
+        """Return FASM text, with one sorted line per set bit when ``canonical``."""
+        if canonical:
+            texts = (
+                bit.to_string()
+                for feature in self.features()
+                for bit in feature.canonical_bits()
+            )
+            return "\n".join(sorted(set(texts))) + "\n"
+        return "\n".join(line.to_string() for line in self.lines) + "\n"
 
     def canonical(self) -> Self:
         """Return one line per set bit, sorted and without duplicates."""
-        unique = {
-            set_feature_to_str(bit): bit
+        bits = {
+            bit.to_string(): bit
             for feature in self.features()
-            for bit in canonical_features(feature)
+            for bit in feature.canonical_bits()
         }
-        result = type(self)(tuple(FasmLine(unique[text]) for text in sorted(unique)))
+        result = type(self)(tuple(FasmLine(bits[text]) for text in sorted(bits)))
         logger.debug("canonical: {} line(s) -> {} line(s)", len(self), len(result))
         return result
 
     def merged(
         self,
         *,
-        zero_function: Callable[[str], bool] | None = None,
+        is_zero_feature: Callable[[str], bool] | None = None,
         sort_key: Callable[[str], SupportsRichComparison] | None = None,
     ) -> Self:
-        """Merge bit ranges and sort by tile, writing each comment group once.
+        """Merge bit ranges and sort by tile, with a blank line between tiles.
 
-        See :class:`~fasm_toolkit.output.MergeModel` for the arguments.
+        The tile is the first dotted part of a feature name. ``sort_key`` orders
+        tiles. A tile is left out if ``is_zero_feature`` holds for all its features.
         """
-        result = type(self)(
-            tuple(
-                merge_and_sort(
-                    self.lines,
-                    zero_function=zero_function,
-                    sort_key=sort_key,
-                    repeat_comment_groups=False,
-                )
-            )
-        )
+        merger = LineMerger(repeat_comment_groups=False)
+        for line in self.lines:
+            merger.add(line)
+        merger.merge_addresses()
+        merged = merger.sorted_lines(is_zero_feature=is_zero_feature, sort_key=sort_key)
+        result = type(self)(tuple(merged))
         logger.debug("merged: {} line(s) -> {} line(s)", len(self), len(result))
         return result

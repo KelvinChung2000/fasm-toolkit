@@ -1,11 +1,11 @@
 start: line*
 
 line: SIMPLE_LINES -> simple_lines
-    | [set_feature] [annotations] [COMMENT] _NL -> fasm_line
+    | [feature] [annotations] [COMMENT] _NL -> fasm_line
 
 SIMPLE_LINES.1: /^/m ((FEATURE | COMMENT)? _NL)~1..256
 
-set_feature: FEATURE [address] ["=" value]
+feature: FEATURE [address] ["=" value]
 
 address: "[" DEC [":" DEC] "]"
 

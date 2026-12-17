@@ -2,9 +2,16 @@
 
 import pytest
 
-import fasm_toolkit as fasm
-from fasm_toolkit import parse_string
-from fasm_toolkit.output import merge_and_sort, merge_features
+import fasm_toolkit.old_fasm as fasm
+from fasm_toolkit import (
+    FasmError,
+    FasmFile,
+    FasmLine,
+    FasmMergeError,
+    ValueFormat,
+    merge_features,
+    parse_string,
+)
 
 
 @pytest.mark.parametrize(
@@ -40,8 +47,9 @@ def test_line_classification(
     ],
 )
 def test_merge_and_sort(source: str, expected: str) -> None:
-    merged = merge_and_sort(model=iter(fasm.parse_fasm_string(source)))
+    merged = fasm.output.merge_and_sort(model=iter(fasm.parse_fasm_string(source)))
     assert fasm.fasm_tuple_to_string(merged) == expected
+    assert parse_string(source).merged().to_string() == expected
 
 
 def test_merged_file_keeps_each_comment_group_once() -> None:
@@ -53,15 +61,23 @@ def test_merged_file_keeps_each_comment_group_once() -> None:
 
 
 def test_tile_order_and_zero_feature_filter() -> None:
-    lines = fasm.parse_fasm_string("T10.Z[3]\nT2.Y\nT10.Z[0]\nT3.DROP\nT2.DROP")
+    source = "T10.Z[3]\nT2.Y\nT10.Z[0]\nT3.DROP\nT2.DROP"
+    expected = "T2.DROP\nT2.Y\n\nT10.Z[3:0] = 4'b1001\n"
+
+    def is_zero(name: str) -> bool:
+        return name.endswith(".DROP")
+
+    def tile_number(tile: str) -> int:
+        return int(tile[1:])
+
     merged = fasm.output.merge_and_sort(
-        iter(lines),
-        zero_function=lambda name: name.endswith(".DROP"),
-        sort_key=lambda tile: int(tile[1:]),
+        iter(fasm.parse_fasm_string(source)),
+        zero_function=is_zero,
+        sort_key=tile_number,
     )
-    assert (
-        fasm.fasm_tuple_to_string(merged) == "T2.DROP\nT2.Y\n\nT10.Z[3:0] = 4'b1001\n"
-    )
+    assert fasm.fasm_tuple_to_string(merged) == expected
+    file = parse_string(source).merged(is_zero_feature=is_zero, sort_key=tile_number)
+    assert file.to_string() == expected
 
 
 def test_merge_features_returns_binary_reference_tuple() -> None:
@@ -72,7 +88,7 @@ def test_merge_features_returns_binary_reference_tuple() -> None:
 
 def test_contradictory_writes_raise_during_merge() -> None:
     lines = fasm.parse_fasm_string("A[1]\nA[1] = 0")
-    with pytest.raises(fasm.FasmMergeError):
+    with pytest.raises(FasmMergeError):
         fasm.output.merge_and_sort(lines)
 
 
@@ -85,20 +101,20 @@ def test_contradictory_writes_raise_during_merge() -> None:
 )
 def test_merge_features_packs_bits(features: str, expected: str) -> None:
     merged = merge_features(parse_string(features).features())
-    assert merged.value_format is fasm.ValueFormat.VERILOG_BINARY
-    assert fasm.FasmFile((fasm.FasmLine(merged),)).to_string() == expected
+    assert merged.value_format is ValueFormat.VERILOG_BINARY
+    assert FasmFile((FasmLine(merged),)).to_string() == expected
 
 
 @pytest.mark.parametrize("features", ["A[0]\nB[1]", "A\nB"])
 def test_merge_features_rejects_mixed_names(features: str) -> None:
-    with pytest.raises(fasm.FasmMergeError, match="one feature name"):
+    with pytest.raises(FasmMergeError, match="one feature name"):
         merge_features(parse_string(features).features())
 
 
 def test_merged_rejects_contradictory_bits() -> None:
-    with pytest.raises(fasm.FasmMergeError) as exc_info:
+    with pytest.raises(FasmMergeError) as exc_info:
         parse_string("A[0] = 1\nA[0] = 0").merged()
-    assert isinstance(exc_info.value, fasm.FasmError)
+    assert isinstance(exc_info.value, FasmError)
 
 
 def test_merge_and_sort_merges_and_orders_groups() -> None:
@@ -115,7 +131,7 @@ def test_merge_and_sort_discards_blank_lines() -> None:
 
 def test_merge_and_sort_zero_function_drops_zero_tiles() -> None:
     file = parse_string("TILE_A.x = 0\nTILE_B.y")
-    result = file.merged(zero_function=lambda name: name.startswith("TILE_A"))
+    result = file.merged(is_zero_feature=lambda name: name.startswith("TILE_A"))
     text = result.to_string()
     assert "TILE_A" not in text
     assert "TILE_B.y" in text

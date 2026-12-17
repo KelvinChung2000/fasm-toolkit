@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from conftest import EXAMPLES, example
 
-import fasm_toolkit as fasm
+import fasm_toolkit.old_fasm as fasm
 from fasm_toolkit import parse_file
 
 _ORIGINAL_PYTHON = (

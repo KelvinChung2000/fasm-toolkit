@@ -1,6 +1,7 @@
 """Immutable types for the parts of a FASM line."""
 
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 from enum import Enum
 from typing import NamedTuple, Self
@@ -8,6 +9,7 @@ from typing import NamedTuple, Self
 from fasm_toolkit.errors import FasmValidationError
 
 _ESCAPED_CHARACTER = re.compile(r"\\(.)")
+_ANNOTATION_VALUE = re.compile(r'(?:[^"\\\n]|\\["\\])*')
 
 
 class ValueFormat(Enum):
@@ -23,6 +25,20 @@ class ValueFormat(Enum):
     """A sized binary, e.g. ``8'b101010``."""
     VERILOG_OCTAL = 4
     """A sized octal, e.g. ``8'o52``."""
+
+    def render(self, value: int, *, width: int) -> str:
+        """Return ``value`` as FASM text. ``PLAIN`` text has no width."""
+        match self:
+            case ValueFormat.PLAIN:
+                return str(value)
+            case ValueFormat.VERILOG_HEX:
+                return f"{width}'h{value:X}"
+            case ValueFormat.VERILOG_DECIMAL:
+                return f"{width}'d{value}"
+            case ValueFormat.VERILOG_OCTAL:
+                return f"{width}'o{value:o}"
+            case ValueFormat.VERILOG_BINARY:
+                return f"{width}'b{value:b}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,17 +65,17 @@ class Address:
         return 1 if self.high is None else self.high - self.low + 1
 
 
-class SetFasmFeature(NamedTuple):
+class FasmFeature(NamedTuple):
     """A feature assignment such as ``feature[31:0] = 42``.
 
     ``value_format`` is None for a feature written without a value, which sets
     it to one. Construction does not validate; :meth:`checked_width` does.
     """
 
-    feature: str
-    start: int | None = None
+    name: str
+    low: int | None = None
     """Lowest bit of the address, or None without an address."""
-    end: int | None = None
+    high: int | None = None
     """Highest bit of a range, or None for a single bit."""
     value: int = 1
     value_format: ValueFormat | None = None
@@ -67,28 +83,28 @@ class SetFasmFeature(NamedTuple):
     @property
     def address(self) -> Address | None:
         """The address as one value, or None without an address."""
-        return None if self.start is None else Address(low=self.start, high=self.end)
+        return None if self.low is None else Address(low=self.low, high=self.high)
 
     def with_address(self, address: Address | None) -> Self:
         """Return a copy at ``address``."""
         if address is None:
-            return self._replace(start=None, end=None)
-        return self._replace(start=address.low, end=address.high)
+            return self._replace(low=None, high=None)
+        return self._replace(low=address.low, high=address.high)
 
     @property
     def width(self) -> int:
         """Number of bits addressed. Raises FasmValidationError if malformed."""
-        start, end = self.start, self.end
-        if start is None:
-            if end is None:
+        low, high = self.low, self.high
+        if low is None:
+            if high is None:
                 return 1
-        elif start >= 0:
-            if end is None:
+        elif low >= 0:
+            if high is None:
                 return 1
-            if end >= start:
-                return end - start + 1
+            if high >= low:
+                return high - low + 1
         raise FasmValidationError(
-            f"invalid address start={start}, end={end} for feature {self.feature}"
+            f"invalid address low={low}, high={high} for feature {self.name}"
         )
 
     def checked_width(self) -> int:
@@ -96,14 +112,39 @@ class SetFasmFeature(NamedTuple):
         width = self.width
         if self.value < 0:
             raise FasmValidationError(
-                f"value {self.value} must be non-negative for feature {self.feature}"
+                f"value {self.value} must be non-negative for feature {self.name}"
             )
         if self.value.bit_length() > width:
             raise FasmValidationError(
                 f"value {self.value} does not fit in width {width} "
-                f"for feature {self.feature}"
+                f"for feature {self.name}"
             )
         return width
+
+    def canonical_bits(self) -> Iterator[Self]:
+        """Yield one width-one, value-one feature per set bit."""
+        self.checked_width()
+        base = self.low or 0
+        for offset in range(self.value.bit_length()):
+            if self.value >> offset & 1:
+                yield type(self)(self.name, base + offset or None)
+
+    def to_string(self) -> str:
+        """Return FASM text, e.g. ``a[3:0] = 4'b1010``.
+
+        Raises FasmValidationError if the text could not represent the feature.
+        """
+        text, low, high, value, value_format = self
+        width = self.checked_width()
+        if high is not None:
+            text += f"[{high}:{low}]"
+        elif low is not None:
+            text += f"[{low}]"
+        if value_format is not None:
+            return f"{text} = {value_format.render(value, width=width)}"
+        if value != 1:
+            raise FasmValidationError(f"value {value} needs a value_format: {self}")
+        return text
 
 
 class Annotation(NamedTuple):
@@ -126,6 +167,16 @@ class Annotation(NamedTuple):
         """The value with its escapes resolved."""
         return _ESCAPED_CHARACTER.sub(r"\1", self.value)
 
+    def to_string(self) -> str:
+        """Return FASM text. Raises FasmValidationError for an unescaped value."""
+        name, value = self
+        if _ANNOTATION_VALUE.fullmatch(value) is None:
+            raise FasmValidationError(
+                f"annotation {name} has an unescaped value {value!r}; "
+                f"build it with Annotation.from_text()"
+            )
+        return f'{name} = "{value}"'
+
 
 class FasmLine(NamedTuple):
     """One FASM line. Absent parts are None.
@@ -133,13 +184,24 @@ class FasmLine(NamedTuple):
     The comment excludes the leading ``#`` but keeps any whitespace after it.
     """
 
-    set_feature: SetFasmFeature | None = None
+    feature: FasmFeature | None = None
     annotations: tuple[Annotation, ...] | None = None
     comment: str | None = None
 
     @property
     def is_blank(self) -> bool:
         """True when the line has no feature, annotations or comment."""
-        return (
-            self.set_feature is None and not self.annotations and self.comment is None
-        )
+        return self.feature is None and not self.annotations and self.comment is None
+
+    def to_string(self) -> str:
+        """Return FASM text without a newline. A blank line gives an empty string."""
+        feature, annotations, comment = self
+        parts: list[str] = []
+        if feature is not None:
+            parts.append(feature.to_string())
+        if annotations:
+            texts = (annotation.to_string() for annotation in annotations)
+            parts.append(f"{{ {', '.join(texts)} }}")
+        if comment is not None:
+            parts.append(f"#{comment}")
+        return " ".join(parts)

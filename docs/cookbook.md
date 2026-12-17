@@ -40,7 +40,7 @@ Addressing and value formats:
 - `width=N` is shorthand for the range `[N-1:0]`.
 - `at=` takes a single bit (`int`) or a range (`Address`, via `bits(high, low)`).
 - A value with an address defaults to hex; a bare value defaults to plain
-  decimal. Pass `fmt=` to override.
+  decimal. Pass `value_format=` to override.
 
 ```python
 b.set("LUT.INIT", 0xABCD, width=16)            # LUT.INIT[15:0] = 16'hABCD

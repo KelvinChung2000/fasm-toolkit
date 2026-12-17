@@ -9,7 +9,7 @@ from loguru import logger
 
 from fasm_toolkit.errors import FasmBuildError, FasmValidationError
 from fasm_toolkit.file import FasmFile
-from fasm_toolkit.model import Address, FasmLine, SetFasmFeature, ValueFormat
+from fasm_toolkit.model import Address, FasmFeature, FasmLine, ValueFormat
 
 _FEATURE_RE = re.compile(r"[a-zA-Z][0-9a-zA-Z_]*(?:\.[a-zA-Z][0-9a-zA-Z_]*)*")
 _ANNOTATION_NAME_RE = re.compile(r"[.a-zA-Z][0-9a-zA-Z_]*")
@@ -103,7 +103,7 @@ def default_value_format(address: Address | None) -> ValueFormat:
     return ValueFormat.PLAIN if address is None else ValueFormat.VERILOG_HEX
 
 
-def check_feature(feature: SetFasmFeature) -> None:
+def check_feature(feature: FasmFeature) -> None:
     """Raise FasmBuildError unless the value fits the bits it is written to."""
     try:
         feature.checked_width()
@@ -152,17 +152,18 @@ class FasmBuilder:
         *,
         at: int | Address | None = None,
         width: int | None = None,
-        fmt: ValueFormat | None = None,
+        value_format: ValueFormat | None = None,
     ) -> Self:
         """Add ``name[...] = value``.
 
         ``at`` is one bit or a range from :func:`bits`. ``width=N`` means
-        ``[N-1:0]``. ``fmt`` defaults to hex with an address, else decimal.
+        ``[N-1:0]``. ``value_format`` defaults to hex with an address, else decimal.
         """
         address = _resolve_address(at=at, width=width)
-        chosen_fmt = fmt if fmt is not None else default_value_format(address)
-        feature = SetFasmFeature(
-            feature=self._resolve_name(name), value=value, value_format=chosen_fmt
+        if value_format is None:
+            value_format = default_value_format(address)
+        feature = FasmFeature(
+            name=self._resolve_name(name), value=value, value_format=value_format
         ).with_address(address)
         check_feature(feature)
         self._lines.append(FasmLine(feature))
@@ -177,7 +178,7 @@ class FasmBuilder:
     ) -> Self:
         """Add a feature without a value, which sets it to one."""
         address = _resolve_address(at=at, width=width)
-        feature = SetFasmFeature(self._resolve_name(name)).with_address(address)
+        feature = FasmFeature(self._resolve_name(name)).with_address(address)
         self._lines.append(FasmLine(feature))
         return self
 

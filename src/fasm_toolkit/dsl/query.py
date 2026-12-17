@@ -13,14 +13,13 @@ from fasm_toolkit.dsl.builder import (
     validate_annotation_name,
     validate_feature_name,
 )
-from fasm_toolkit.emit import fasm_line_to_string
 from fasm_toolkit.errors import FasmBuildError
 from fasm_toolkit.file import FasmFile
 from fasm_toolkit.model import (
     Address,
     Annotation,
+    FasmFeature,
     FasmLine,
-    SetFasmFeature,
     ValueFormat,
 )
 
@@ -43,12 +42,10 @@ def _matches(
 ) -> bool:
     """Return whether ``line`` satisfies every supplied criterion (logical AND)."""
     if prefix is not None and (
-        line.set_feature is None or not line.set_feature.feature.startswith(prefix)
+        line.feature is None or not line.feature.name.startswith(prefix)
     ):
         return False
-    if name is not None and (
-        line.set_feature is None or line.set_feature.feature != name
-    ):
+    if name is not None and (line.feature is None or line.feature.name != name):
         return False
     if has_annotation is not None and not any(
         a.name == has_annotation for a in line.annotations or ()
@@ -57,14 +54,14 @@ def _matches(
     return predicate is None or predicate(line)
 
 
-def _require_feature(line: FasmLine, op: str) -> SetFasmFeature:
-    if line.set_feature is None:
+def _require_feature(line: FasmLine, op: str) -> FasmFeature:
+    if line.feature is None:
         raise FasmBuildError(
             f"{op} requires a feature line, but selected line "
-            f"{next(fasm_line_to_string(line))!r} has none; narrow the selection "
+            f"{line.to_string()!r} has none; narrow the selection "
             f"(e.g. with prefix= or name=)"
         )
-    return line.set_feature
+    return line.feature
 
 
 class Editor:
@@ -179,24 +176,26 @@ class Selection:
         """The editor this selection was taken from (its indices index its file)."""
         return self._editor
 
-    def set_value(self, value: int, *, fmt: ValueFormat | None = None) -> Editor:
+    def set_value(
+        self, value: int, *, value_format: ValueFormat | None = None
+    ) -> Editor:
         """Replace the value on every selected feature line.
 
         The written format is kept. A line without one gets hex with an address,
-        else decimal. ``fmt`` overrides both.
+        else decimal. ``value_format`` overrides both.
         """
 
         def transform(line: FasmLine) -> FasmLine:
             feature = _require_feature(line, "set_value")
-            if fmt is not None:
-                chosen = fmt
+            if value_format is not None:
+                chosen = value_format
             elif feature.value_format is not None:
                 chosen = feature.value_format
             else:
                 chosen = default_value_format(feature.address)
             new_feature = feature._replace(value=value, value_format=chosen)
             check_feature(new_feature)
-            return line._replace(set_feature=new_feature)
+            return line._replace(feature=new_feature)
 
         return self._apply(transform)
 
@@ -211,7 +210,7 @@ class Selection:
             feature = _require_feature(line, "set_address")
             new_feature = feature.with_address(address)
             check_feature(new_feature)
-            return line._replace(set_feature=new_feature)
+            return line._replace(feature=new_feature)
 
         return self._apply(transform)
 
@@ -220,8 +219,8 @@ class Selection:
 
         def transform(line: FasmLine) -> FasmLine:
             feature = _require_feature(line, "rename")
-            new_name = validate_feature_name(fn(feature.feature))
-            return line._replace(set_feature=feature._replace(feature=new_name))
+            new_name = validate_feature_name(fn(feature.name))
+            return line._replace(feature=feature._replace(name=new_name))
 
         return self._apply(transform)
 
