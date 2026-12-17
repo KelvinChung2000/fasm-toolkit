@@ -1,8 +1,10 @@
 //! The `fasm_toolkit._native` module: the parser and the writer, on the Python line types.
 
 mod convert;
+mod design;
 
 use convert::{LineTypes, read_annotation, read_feature, read_line};
+use design::DesignTypes;
 use fasm::{Line, ParseError, Value};
 use num_bigint::BigUint;
 use pyo3::prelude::*;
@@ -11,16 +13,18 @@ use pyo3::types::PyTuple;
 pyo3::import_exception!(fasm_toolkit.errors, FasmSyntaxError);
 pyo3::import_exception!(fasm_toolkit.errors, FasmValidationError);
 
+fn parse_error(error: ParseError) -> PyErr {
+    let message = format!("Parse error - {error}");
+    match error {
+        ParseError::Syntax { .. } => FasmSyntaxError::new_err(message),
+        ParseError::Invalid { .. } => FasmValidationError::new_err(message),
+    }
+}
+
 /// Parse FASM text to a tuple of lines.
 #[pyfunction]
 fn parse<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyTuple>> {
-    let lines = py.detach(|| fasm::parse(text)).map_err(|error| {
-        let message = format!("Parse error - {error}");
-        match error {
-            ParseError::Syntax { .. } => FasmSyntaxError::new_err(message),
-            ParseError::Invalid { .. } => FasmValidationError::new_err(message),
-        }
-    })?;
+    let lines = py.detach(|| fasm::parse(text)).map_err(parse_error)?;
     let types = LineTypes::load(py)?;
     let lines: Vec<_> = lines
         .iter()
@@ -85,6 +89,22 @@ fn lines_to_str(lines: &Bound<'_, PyAny>, canonical: bool) -> PyResult<String> {
     }))
 }
 
+/// Parse FASM++ text to a design.
+#[pyfunction]
+fn parse_design<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyAny>> {
+    let design = py
+        .detach(|| fasm::parse_design(text))
+        .map_err(parse_error)?;
+    DesignTypes::load(py)?.design(&design)
+}
+
+/// Write a design as FASM++ text.
+#[pyfunction]
+fn design_to_str(design: &Bound<'_, PyAny>) -> PyResult<String> {
+    let design = DesignTypes::load(design.py())?.read_design(design)?;
+    Ok(design.to_string())
+}
+
 #[pymodule]
 fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(parse, module)?)?;
@@ -93,5 +113,7 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(annotation_to_str, module)?)?;
     module.add_function(wrap_pyfunction!(line_to_str, module)?)?;
     module.add_function(wrap_pyfunction!(lines_to_str, module)?)?;
+    module.add_function(wrap_pyfunction!(parse_design, module)?)?;
+    module.add_function(wrap_pyfunction!(design_to_str, module)?)?;
     Ok(())
 }
