@@ -1,5 +1,6 @@
 """Compare output with the reference ``fasm`` package in a sibling checkout."""
 
+import os
 import subprocess
 from pathlib import Path
 
@@ -9,9 +10,11 @@ from conftest import EXAMPLES, example
 import fasm_toolkit.old_fasm as fasm
 from fasm_toolkit import parse_file
 
-_ORIGINAL_PYTHON = (
+_SIBLING_PYTHON = (
     Path(__file__).resolve().parents[2] / "fasm" / ".venv" / "bin" / "python"
 )
+_REQUIRED_PYTHON = os.environ.get("FASM_REFERENCE_PYTHON")
+_ORIGINAL_PYTHON = Path(_REQUIRED_PYTHON) if _REQUIRED_PYTHON else _SIBLING_PYTHON
 
 _SNIPPET = """
 import sys
@@ -28,6 +31,8 @@ sys.stdout.write(fasm.fasm_tuple_to_string(lines, canonical=canonical))
 
 def _reference_output(path: Path, *, canonical: bool, merged: bool = False) -> str:
     if not _ORIGINAL_PYTHON.exists():
+        if _REQUIRED_PYTHON:
+            pytest.fail(f"FASM_REFERENCE_PYTHON={_REQUIRED_PYTHON} does not exist")
         pytest.skip(f"reference fasm interpreter not found at {_ORIGINAL_PYTHON}")
     flags = [str(int(canonical)), str(int(merged))]
     return subprocess.check_output(
