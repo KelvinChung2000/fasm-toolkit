@@ -121,6 +121,10 @@ class FasmFeature(NamedTuple):
             )
         return width
 
+    def is_under(self, prefix: str) -> bool:
+        """Whether the name is ``prefix`` or starts with ``prefix`` and a dot."""
+        return self.name == prefix or self.name.startswith(f"{prefix}.")
+
     def canonical_bits(self) -> Iterator[Self]:
         """Yield one width-one, value-one feature per set bit."""
         self.checked_width()
