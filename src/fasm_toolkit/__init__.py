@@ -22,10 +22,13 @@ from fasm_toolkit.device import (
     Constant,
     Device,
     NodeId,
+    PinDirection,
     PipId,
     PipKind,
     PipName,
+    SiteFeature,
     SiteId,
+    SitePin,
     TileFeature,
     TileId,
     WireId,
@@ -57,6 +60,7 @@ from fasm_toolkit.errors import (
     UnsupportedSiteError,
 )
 from fasm_toolkit.file import FasmFile
+from fasm_toolkit.lift import lift_design
 from fasm_toolkit.model import (
     Address,
     Annotation,
@@ -95,6 +99,7 @@ __all__ = [
     "Net",
     "NodeId",
     "Pin",
+    "PinDirection",
     "Pip",
     "PipId",
     "PipKind",
@@ -102,7 +107,9 @@ __all__ = [
     "PrjxrayDevice",
     "Selection",
     "SetFasmFeature",
+    "SiteFeature",
     "SiteId",
+    "SitePin",
     "TileFeature",
     "TileId",
     "UndocumentedPipError",
@@ -117,6 +124,7 @@ __all__ = [
     "fasm_line_to_string",
     "fasm_tuple_to_string",
     "fasm_value_to_str",
+    "lift_design",
     "output",
     "parse_design",
     "parse_design_file",

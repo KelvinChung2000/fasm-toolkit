@@ -15,6 +15,7 @@ from fasm_toolkit.compiler import DesignError, Diagnostic, compile_design
 from fasm_toolkit.design import parse_design_file
 from fasm_toolkit.device import Device, NodeId, PipId, PipKind
 from fasm_toolkit.errors import FasmError, FasmValidationError
+from fasm_toolkit.lift import lift_design
 from fasm_toolkit.parser import parse_file
 from fasm_toolkit.prjxray import PrjxrayDevice
 
@@ -153,6 +154,22 @@ def compile_command(
     except FasmError as exc:
         _report(file, (Diagnostic(message=str(exc), line=None),), as_json=as_json)
         raise typer.Exit(code=1) from exc
+    typer.echo(text, nl=False)
+
+
+@app.command()
+def lift(
+    file: FileArg,
+    database: DatabaseOpt,
+    part: PartOpt,
+    name: Annotated[
+        str, typer.Option(help="Name of the design in the FASM++ file.")
+    ] = "top",
+) -> None:
+    """Lift FASM that nextpnr wrote to a FASM++ design."""
+    with _exit_on_fasm_error():
+        device = PrjxrayDevice.load(database, part=part)
+        text = lift_design(parse_file(file), device=device, name=name).to_string()
     typer.echo(text, nl=False)
 
 

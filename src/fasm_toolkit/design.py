@@ -1,7 +1,8 @@
 """Parse FASM++, a superset of FASM that describes placed and routed designs."""
 
 import re
-from dataclasses import dataclass
+from collections.abc import Iterator
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from lark import Lark, Token, Transformer, v_args
@@ -10,6 +11,7 @@ from lark.visitors import merge_transformers
 from loguru import logger
 
 from fasm_toolkit.device import Constant, PipName
+from fasm_toolkit.emit import fasm_line_to_string
 from fasm_toolkit.errors import FasmSyntaxError, FasmValidationError
 from fasm_toolkit.model import FasmLine
 from fasm_toolkit.parser import LINE_TRANSFORMER
@@ -28,13 +30,16 @@ class Header:
 
 @dataclass(frozen=True, slots=True)
 class Instance:
-    """A site in use. ``lines`` name its features without the site's prefix."""
+    """A site in use. ``lines`` name its features without the site's prefix.
+
+    ``line``, here and below, is the place in the file. Equality ignores it.
+    """
 
     name: str
     site_type: str
     site: str
     lines: tuple[FasmLine, ...]
-    line: int
+    line: int | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,14 +48,14 @@ class Pin:
 
     instance: str
     name: str
-    line: int
+    line: int | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True, slots=True)
 class Pip(PipName):
     """A PIP of a net."""
 
-    line: int
+    line: int | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,7 +66,7 @@ class Net:
     source: Pin | Constant
     sinks: tuple[Pin, ...]
     pips: tuple[Pip, ...]
-    line: int
+    line: int | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,6 +75,57 @@ class Design:
 
     header: Header | None
     items: tuple[FasmLine | Instance | Net, ...]
+
+    def to_string(self) -> str:
+        """Return FASM++ text that parses to an equal design."""
+        lines = [] if self.header is None else list(_header_lines(self.header))
+        after_line = False
+        for item in self.items:
+            is_line = isinstance(item, FasmLine)
+            if lines and not (is_line and after_line):
+                lines.append("")
+            lines.extend(_item_lines(item))
+            after_line = is_line
+        return "".join(f"{line}\n" for line in lines)
+
+
+def _quoted(text: str) -> str:
+    return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def _header_lines(header: Header) -> Iterator[str]:
+    yield f"fasmpp {_VERSION}"
+    yield f"design {_quoted(header.name)} part {_quoted(header.part)}"
+
+
+def _instance_lines(instance: Instance) -> Iterator[str]:
+    yield (f"inst {_quoted(instance.name)} {instance.site_type} at {instance.site} {{")
+    for line in instance.lines:
+        yield from (f"  {text}" for text in fasm_line_to_string(line))
+    yield "}"
+
+
+def _item_lines(item: FasmLine | Instance | Net) -> Iterator[str]:
+    match item:
+        case FasmLine():
+            return fasm_line_to_string(item)
+        case Instance():
+            return _instance_lines(item)
+        case Net():
+            return _net_lines(item)
+
+
+def _net_lines(net: Net) -> Iterator[str]:
+    if isinstance(net.source, Constant):
+        yield f"net {_quoted(net.name)} {net.source.value} {{"
+    else:
+        yield f"net {_quoted(net.name)} {{"
+        yield f"  outpin {_quoted(net.source.instance)} {net.source.name}"
+    for sink in net.sinks:
+        yield f"  inpin {_quoted(sink.instance)} {sink.name}"
+    for pip in net.pips:
+        yield f"  pip {pip}"
+    yield "}"
 
 
 def _text(token: Token) -> str:

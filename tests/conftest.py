@@ -20,6 +20,9 @@ def example(name: str) -> Path:
     return DATA_DIR / name
 
 
+_OUTPUT_PINS = {"HARD0", "HARD1", "O", "AQ", "A"}
+
+
 def _pip(source: str, destination: str, *, directional: bool = True) -> dict[str, str]:
     return {
         "src_wire": source,
@@ -37,7 +40,9 @@ def _site(
         "x_coord": x,
         "y_coord": 0,
         "site_pins": {
-            name: None if wire is None else {"wire": wire}
+            name: None
+            if wire is None
+            else {"wire": wire, "res" if name in _OUTPUT_PINS else "cap": "0.0"}
             for name, wire in pins.items()
         },
     }
@@ -49,7 +54,7 @@ def database(tmp_path: Path) -> Path:
     tile_type = {
         "wires": dict.fromkeys(
             ["A", "B", "C", "GND", "VCC", "LONG0", "LONG1"]
-            + ["CLK_IN", "CLK_OUT", "LUT_IN", "LUT_OUT"]
+            + ["CLK_IN", "CLK_OUT", "SPINE", "LUT_IN", "LUT_OUT"]
         ),
         "pips": {
             "select": _pip("A", "B"),
@@ -62,6 +67,7 @@ def database(tmp_path: Path) -> Path:
             "buffer": _pip("CLK_IN", "CLK_OUT"),
             "lut": _pip("LUT_IN", "LUT_OUT"),
             "clock": _pip("LUT_OUT", "CLK_IN"),
+            "spine": _pip("CLK_OUT", "SPINE"),
         },
         "sites": [
             _site("TIEOFF", "TIEOFF", HARD0="GND", HARD1="VCC"),
@@ -109,6 +115,7 @@ def database(tmp_path: Path) -> Path:
             "INT.B.GND 00_07\n"
             "INT.LONG1.LONG0 00_03\n"
             "INT.LONG0.LONG1 00_04\n"
+            "INT.SPINE.CLK_OUT 00_13\n"
             "INT.LUT.INIT[00] 00_05\n"
             "INT.LUT.INIT[01] 00_06\n"
             "INT.FF.ZINI 00_40\n"

@@ -59,6 +59,8 @@
 
 .. autofunction:: fasm_toolkit.compile_design
 
+.. autofunction:: fasm_toolkit.lift_design
+
 .. autoclass:: fasm_toolkit.DesignError
 
 .. autoclass:: fasm_toolkit.Diagnostic

@@ -1,6 +1,7 @@
 """Read a Project X-Ray database as a :class:`~fasm_toolkit.device.Device`."""
 
 import json
+import re
 from bisect import bisect_right
 from collections import defaultdict
 from collections.abc import Iterator
@@ -16,10 +17,13 @@ from fasm_toolkit.device import (
     Constant,
     Device,
     NodeId,
+    PinDirection,
     PipId,
     PipKind,
     PipName,
+    SiteFeature,
     SiteId,
+    SitePin,
     TileFeature,
     TileId,
     WireId,
@@ -52,6 +56,8 @@ class _PipJson(TypedDict):
 
 class _SitePinJson(TypedDict):
     wire: str
+    cap: NotRequired[str]
+    res: NotRequired[str]
 
 
 class _SiteJson(TypedDict):
@@ -124,6 +130,13 @@ class _LocalSite:
 
 
 @dataclass(frozen=True, slots=True)
+class _LocalPin:
+    site: _LocalSite
+    name: str
+    direction: PinDirection
+
+
+@dataclass(frozen=True, slots=True)
 class _Passage:
     """The site that a PIP passes through."""
 
@@ -152,6 +165,7 @@ class _TileType:
     uphill: dict[int, list[int]]
     feature_bits: dict[str, frozenset[int]]
     pins: dict[_LocalSite, dict[str, int]]
+    pins_at: dict[int, list[_LocalPin]]
     tie_offs: dict[int, Constant]
 
 
@@ -257,6 +271,19 @@ def _local_site(site: _SiteJson) -> _LocalSite:
     return _LocalSite(prefix=site["prefix"], x=site["x_coord"], y=site["y_coord"])
 
 
+def _pin_direction(pin: _SitePinJson) -> PinDirection:
+    """Only an input has a load capacitance, and only an output a resistance."""
+    match "cap" in pin, "res" in pin:
+        case True, False:
+            return PinDirection.INPUT
+        case False, True:
+            return PinDirection.OUTPUT
+        case _:
+            raise DeviceDatabaseError(
+                f"the pin at wire {pin['wire']} needs either a cap or a res value"
+            )
+
+
 def _site_position(name: str) -> tuple[str, int, int]:
     prefix, _, position = name.rpartition("_X")
     x, _, y = position.partition("Y")
@@ -344,6 +371,17 @@ def _read_tile_type(root: Path, kind: _TileKind) -> _TileType:
         for pip in data["pips"].values()
         for source, destination in _directions(pip)
     )
+    pins_at: defaultdict[int, list[_LocalPin]] = defaultdict(list)
+    for site in data["sites"]:
+        for pin_name, pin in site["site_pins"].items():
+            if pin is not None:
+                pins_at[wires[pin["wire"]]].append(
+                    _LocalPin(
+                        site=_local_site(site),
+                        name=pin_name,
+                        direction=_pin_direction(pin),
+                    )
+                )
     downhill: defaultdict[int, list[int]] = defaultdict(list)
     uphill: defaultdict[int, list[int]] = defaultdict(list)
     for index, arc in enumerate(arcs):
@@ -367,6 +405,7 @@ def _read_tile_type(root: Path, kind: _TileKind) -> _TileType:
             }
             for site in data["sites"]
         },
+        pins_at=dict(pins_at),
         tie_offs={
             wires[wire]: _TIE_OFF_PINS[name]
             for wire, pins in pins_by_wire.items()
@@ -406,6 +445,11 @@ class PrjxrayDevice(Device):
         self._local_sites = {
             (site.tile, site.local): SiteId(index)
             for index, site in enumerate(self._sites)
+        }
+        self._site_prefixes = {
+            self._site_prefix(site, site_type=site.type): SiteId(index)
+            for index, site in enumerate(self._sites)
+            if site.type in SITE_SCOPES
         }
 
     @classmethod
@@ -531,6 +575,18 @@ class PrjxrayDevice(Device):
             destination=wires[arc.destination],
         )
 
+    def pins(self, node: NodeId) -> tuple[SitePin, ...]:
+        """Return the site pins on ``node``."""
+        return tuple(
+            SitePin(
+                site=self._local_sites[tile, pin.site],
+                name=pin.name,
+                direction=pin.direction,
+            )
+            for tile, local in self._node_places(node)
+            for pin in self._types[tile].pins_at.get(local, ())
+        )
+
     def tie_off(self, wire: WireId) -> Constant | None:
         """Return the constant that a tie-off site drives onto ``wire``, if any."""
         tile, local = self._locate_wire(wire)
@@ -541,6 +597,10 @@ class PrjxrayDevice(Device):
         if name not in self._site_names:
             raise UnknownNameError(f"the device has no site {name!r}")
         return self._site_names[name]
+
+    def site_name(self, site: SiteId) -> str:
+        """Return the name of ``site``, such as ``SLICE_X64Y50``."""
+        return self._sites[site].name
 
     def site_type(self, site: SiteId) -> str:
         """Return the type of ``site``, such as ``SLICEM``."""
@@ -558,6 +618,14 @@ class PrjxrayDevice(Device):
         """Return the full name of the feature that ``site`` calls ``name``."""
         placed = self._sites[site]
         return self._scoped(placed, site_type=placed.type, name=name)
+
+    def find_site_feature(self, name: str) -> SiteFeature | None:
+        """Return the site feature with the full name ``name``, if a site has it."""
+        for match in re.finditer(r"\.", name):
+            site = self._site_prefixes.get(name[: match.start()])
+            if site is not None:
+                return SiteFeature(site=site, name=name[match.end() :])
+        return None
 
     def site_through(self, pip: PipId) -> SiteId | None:
         """Return the site that ``pip`` passes through, if any."""
@@ -589,8 +657,11 @@ class PrjxrayDevice(Device):
                 f"the feature prefix of {site_type} sites such as {site.name} is not "
                 "known. Write the features with their full names outside the instance"
             )
+        return f"{self._site_prefix(site, site_type=site_type)}.{name}"
+
+    def _site_prefix(self, site: _Site, *, site_type: str) -> str:
         prefix = SITE_SCOPES[site_type].prefix(x=site.x, y=site.y)
-        return f"{self._names[site.tile]}.{prefix}.{name}"
+        return f"{self._names[site.tile]}.{prefix}"
 
     def _node_wires(self, wire: WireId) -> set[WireId]:
         members, pending = {wire}, [wire]

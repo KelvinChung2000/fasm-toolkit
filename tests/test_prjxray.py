@@ -11,6 +11,7 @@ from fasm_toolkit import (
     Constant,
     Device,
     DeviceDatabaseError,
+    PinDirection,
     PipKind,
     PrjxrayDevice,
     SetFasmFeature,
@@ -160,7 +161,8 @@ def test_wires_joined_across_tiles_share_a_node(
             ["HALF_X0Y1 LONG0 -> LONG1", "INT_X0Y0 LONG1 -> LONG0"],
             ["HALF_X0Y1 LONG1 -> LONG0", "INT_X0Y0 LONG0 -> LONG1"],
         ),
-        ("CLK_OUT", [], ["INT_X0Y0 CLK_IN -> CLK_OUT"]),
+        ("LUT_OUT", ["INT_X0Y0 LUT_OUT -> CLK_IN"], ["INT_X0Y0 LUT_IN -> LUT_OUT"]),
+        ("SPINE", [], ["INT_X0Y0 CLK_OUT -> SPINE"]),
     ],
 )
 def test_node_lists_its_pips_in_every_tile(
@@ -188,6 +190,44 @@ def test_site_names_its_pins_and_features(device: Device) -> None:
     assert device.pin(site=site, name="I") == device.wire(tile=tile, name="CLK_IN")
     feature = device.site_feature(site=site, name="IN_USE")
     assert feature == "INT_X0Y0.BUFHCE.BUFHCE_X1Y1.IN_USE"
+
+
+@pytest.mark.parametrize(
+    ("wire", "pins"),
+    [
+        ("A", [("SLICE_X2Y0", "AQ", PinDirection.OUTPUT)]),
+        ("C", [("SLICE_X3Y0", "AX", PinDirection.INPUT)]),
+        ("LONG0", []),
+    ],
+)
+def test_node_lists_its_site_pins(
+    device: Device, wire: str, pins: list[tuple[str, str, PinDirection]]
+) -> None:
+    node = device.node(device.wire(tile=device.tile("INT_X0Y0"), name=wire))
+    found = device.pins(node)
+    assert [(device.site_name(p.site), p.name, p.direction) for p in found] == pins
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("INT_X0Y0.SLICEL_X1.ALUT.INIT", ("SLICE_X3Y0", "ALUT.INIT")),
+        ("INT_X0Y0.BUFHCE.BUFHCE_X1Y1.IN_USE", ("BUFHCE_X1Y13", "IN_USE")),
+        ("INT_X0Y0.LUT.INIT", None),
+    ],
+)
+def test_site_feature_is_found_by_its_full_name(
+    device: Device, name: str, expected: tuple[str, str] | None
+) -> None:
+    found = device.find_site_feature(name)
+    assert expected == (found and (device.site_name(found.site), found.name))
+
+
+def test_pin_without_a_direction_is_rejected(database: Path) -> None:
+    path = database / "tile_type_INT.json"
+    path.write_text(path.read_text(encoding="utf-8").replace('"cap"', '"x"'))
+    with pytest.raises(DeviceDatabaseError, match="cap or a res"):
+        PrjxrayDevice.load(database, part="part-1")
 
 
 def test_unknown_site_names_are_rejected(device: Device) -> None:

@@ -44,6 +44,30 @@ class TileFeature:
 
 
 @dataclass(frozen=True, slots=True)
+class SiteFeature:
+    """A feature that ``site`` calls ``name``."""
+
+    site: SiteId
+    name: str
+
+
+class PinDirection(Enum):
+    """Whether a site pin drives its wire."""
+
+    INPUT = auto()
+    OUTPUT = auto()
+
+
+@dataclass(frozen=True, slots=True)
+class SitePin:
+    """A pin of a site."""
+
+    site: SiteId
+    name: str
+    direction: PinDirection
+
+
+@dataclass(frozen=True, slots=True)
 class PipName:
     """The names of a PIP from ``source`` to ``destination`` inside ``tile``."""
 
@@ -114,12 +138,20 @@ class Device(Protocol):
         """Return the tile and wires that name ``pip``."""
         ...
 
+    def pins(self, node: NodeId) -> tuple[SitePin, ...]:
+        """Return the site pins on ``node``."""
+        ...
+
     def tie_off(self, wire: WireId) -> Constant | None:
         """Return the constant that a tie-off site drives onto ``wire``, if any."""
         ...
 
     def site(self, name: str) -> SiteId:
         """Return the site called ``name``, such as ``SLICE_X64Y50``."""
+        ...
+
+    def site_name(self, site: SiteId) -> str:
+        """Return the name of ``site``, such as ``SLICE_X64Y50``."""
         ...
 
     def site_type(self, site: SiteId) -> str:
@@ -136,6 +168,10 @@ class Device(Protocol):
         Raises :class:`~fasm_toolkit.UnsupportedSiteError` for a site type whose
         prefix is not known.
         """
+        ...
+
+    def find_site_feature(self, name: str) -> SiteFeature | None:
+        """Return the site feature with the full name ``name``, if a site has it."""
         ...
 
     def site_through(self, pip: PipId) -> SiteId | None:

@@ -106,6 +106,17 @@ PIP that its net does not reach. Where a net breaks, it suggests each PIP that w
 join it. To repair a misspelt PIP, delete its line and add the suggestion once. `--json`
 writes the faults and suggestions to stderr as JSON.
 
+`lift` makes a FASM++ design from the FASM that nextpnr writes:
+
+```
+fasm-toolkit lift top.fasm --part xc7a35tcsg324-1 --database prjxray-db/artix7 \
+  > top.fasmpp
+```
+
+Compiling it gives the same bits. A net that passes through a LUT becomes one net per
+driver, called `net@site.pin`. `lift` adds the PIPs without bits that nextpnr leaves
+out between a net and its driver. Instances take the names of their sites.
+
 `query` lists the PIPs that a wire can drive, or that can drive it, in every tile its
 node crosses. Each result is a statement that a net can hold:
 
