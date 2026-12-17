@@ -183,6 +183,10 @@ The parity tests in `tests/test_parity.py` compare output against a reference
 `fasm` checkout in a sibling `../fasm` directory and are skipped when it is not
 present.
 
+`tests/test_prjxray.py` resolves every feature of two Artix-7 designs when
+`PRJXRAY_ARTIX7_DB` names the `artix7` directory of a
+[prjxray-db](https://github.com/openXC7/prjxray-db) checkout.
+
 `tests/test_openxc7_designs.py` compares output on 13 openXC7 files with digests
 recorded from openXC7/fasm, so it needs no checkout. It takes about 50 s and
 1.5 GB of memory. To skip it, pass `--ignore tests/test_openxc7_designs.py`.

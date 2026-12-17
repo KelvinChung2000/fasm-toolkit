@@ -19,3 +19,15 @@ class FasmMergeError(FasmError):
 
 class FasmBuildError(FasmError):
     """Raised when the builder or editor is misused, e.g. for an invalid name."""
+
+
+class DeviceDatabaseError(FasmError):
+    """Raised when a device database is malformed."""
+
+
+class UnknownNameError(FasmError):
+    """Raised when a device has no tile, wire, PIP or feature of the given name."""
+
+
+class UndocumentedPipError(FasmError):
+    """Raised when a PIP exists but its database has no feature for it."""

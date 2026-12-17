@@ -7,6 +7,14 @@ Start with :func:`parse_string` or :class:`FasmBuilder`. The names of openXC7's
 from loguru import logger
 
 from fasm_toolkit import output
+from fasm_toolkit.device import (
+    Device,
+    PipId,
+    PipKind,
+    TileFeature,
+    TileId,
+    WireId,
+)
 from fasm_toolkit.dsl import (
     Editor,
     FasmBuilder,
@@ -23,11 +31,14 @@ from fasm_toolkit.emit import (
     set_feature_width,
 )
 from fasm_toolkit.errors import (
+    DeviceDatabaseError,
     FasmBuildError,
     FasmError,
     FasmMergeError,
     FasmSyntaxError,
     FasmValidationError,
+    UndocumentedPipError,
+    UnknownNameError,
 )
 from fasm_toolkit.file import FasmFile
 from fasm_toolkit.model import (
@@ -43,10 +54,13 @@ from fasm_toolkit.parser import (
     parse_file,
     parse_string,
 )
+from fasm_toolkit.prjxray import PrjxrayDevice
 
 __all__ = [
     "Address",
     "Annotation",
+    "Device",
+    "DeviceDatabaseError",
     "Editor",
     "FasmBuildError",
     "FasmBuilder",
@@ -56,9 +70,17 @@ __all__ = [
     "FasmMergeError",
     "FasmSyntaxError",
     "FasmValidationError",
+    "PipId",
+    "PipKind",
+    "PrjxrayDevice",
     "Selection",
     "SetFasmFeature",
+    "TileFeature",
+    "TileId",
+    "UndocumentedPipError",
+    "UnknownNameError",
     "ValueFormat",
+    "WireId",
     "bits",
     "canonical_features",
     "edit",

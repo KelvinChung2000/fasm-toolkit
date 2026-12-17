@@ -51,6 +51,16 @@
    :members: edit, Editor, Selection
 ```
 
+## Devices
+
+```{eval-rst}
+.. automodule:: fasm_toolkit.device
+   :members:
+
+.. autoclass:: fasm_toolkit.prjxray.PrjxrayDevice
+   :members: load
+```
+
 ## Errors
 
 ```{eval-rst}
