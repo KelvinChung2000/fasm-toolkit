@@ -100,6 +100,11 @@ bits = assemble(file.features(), resolve)
 print(sorted(bits.ones), sorted(bits.zeros))  # [0, 9] [1]
 ```
 
+`assemble` calls `resolve(name, index)` once for each feature bit that is 1.
+Here it calls `resolve("X0Y0.MUX.A", 0)` and `resolve("X0Y0.INIT", 1)`, and
+skips `X0Y0.INIT[0]` because its value is 0. A feature without an address has
+index 0.
+
 A bit position can be any hashable value, such as `(frame, word, bit)`. The
 resolver handles tile names and aliases, and your code writes the bitstream.
 
