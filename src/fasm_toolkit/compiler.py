@@ -8,10 +8,53 @@ from dataclasses import dataclass
 from loguru import logger
 
 from fasm_toolkit.design import Design, Instance, Net, Pin, Pip
-from fasm_toolkit.device import Constant, Device, NodeId, PipId, SiteId, TileFeature
-from fasm_toolkit.errors import DesignError, Diagnostic, FasmError
+from fasm_toolkit.device import (
+    Constant,
+    Device,
+    NodeId,
+    PipId,
+    PipName,
+    SiteId,
+    TileFeature,
+)
+from fasm_toolkit.errors import (
+    FasmError,
+    UndocumentedPipError,
+    UnsupportedSiteError,
+)
 from fasm_toolkit.file import FasmFile
 from fasm_toolkit.model import FasmLine
+
+
+@dataclass(frozen=True, slots=True)
+class Diagnostic:
+    """One fault in a design. ``line`` is None if only the feature is known.
+
+    Adding any one of ``suggestions`` to the net joins it at this fault.
+    """
+
+    message: str
+    line: int | None
+    suggestions: tuple[PipName, ...] = ()
+
+    def __str__(self) -> str:
+        """Return the message, then the suggested PIPs."""
+        if not self.suggestions:
+            return self.message
+        pips = " or ".join(f"pip {pip}" for pip in self.suggestions)
+        return f"{self.message}. To connect it, add {pips}"
+
+
+class DesignError(FasmError):
+    """Raised when a FASM++ design does not compile. Lists every fault found."""
+
+    def __init__(self, diagnostics: tuple[Diagnostic, ...]) -> None:
+        self.diagnostics = diagnostics
+        super().__init__(
+            "\n".join(
+                str(d) if d.line is None else f"line {d.line}: {d}" for d in diagnostics
+            )
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -23,6 +66,15 @@ class _Arc:
     destination: NodeId
 
 
+@dataclass(frozen=True, slots=True)
+class _Route:
+    """The parts of a net that name real wires."""
+
+    net: Net
+    roots: set[NodeId]
+    arcs: list[_Arc]
+
+
 class _Compiler:
     def __init__(self, device: Device) -> None:
         self.device = device
@@ -30,9 +82,14 @@ class _Compiler:
         self.sites: dict[str, SiteId] = {}
         self.occupants: dict[SiteId, str] = {}
         self.drivers: dict[NodeId, str] = {}
+        self.routes: list[_Route] = []
 
-    def report(self, message: str, *, line: int | None) -> None:
-        self.diagnostics.append(Diagnostic(message=message, line=line))
+    def report(
+        self, message: str, *, line: int | None, suggestions: tuple[PipName, ...] = ()
+    ) -> None:
+        self.diagnostics.append(
+            Diagnostic(message=message, line=line, suggestions=suggestions)
+        )
 
     @contextmanager
     def reporting(self, line: int | None) -> Generator[None]:
@@ -154,19 +211,48 @@ class _Compiler:
                     line=statement.line,
                 )
                 lines.extend(self.switch_on(statement, pip=pip))
-        self.check_routing(net, reached=_reachable(roots, arcs), arcs=arcs)
+        self.routes.append(_Route(net=net, roots=roots, arcs=arcs))
         return lines
 
-    def check_routing(
-        self, net: Net, *, reached: set[NodeId], arcs: list[_Arc]
-    ) -> None:
+    def is_free(self, pip: PipId) -> bool:
+        """Return whether a net could add ``pip`` without a new fault."""
+        _, destination = self.device.endpoints(pip)
+        if self.device.node(destination) in self.drivers:
+            return False
+        if self.device.site_through(pip) in self.occupants:
+            return False
+        try:
+            self.device.configuration(pip)
+        except (UndocumentedPipError, UnsupportedSiteError):
+            return False
+        return True
+
+    def joining(
+        self, node: NodeId, *, net: Net, reached: set[NodeId]
+    ) -> tuple[PipName, ...]:
+        """Return the PIPs that each bring ``net`` to ``node``."""
+        names = []
+        for pip in self.device.uphill(node):
+            source, _ = self.device.endpoints(pip)
+            starts = isinstance(net.source, Constant) and (
+                self.device.tie_off(source) is net.source
+            )
+            if (starts or self.device.node(source) in reached) and self.is_free(pip):
+                names.append(self.device.pip_name(pip))
+        return tuple(names)
+
+    def check_routing(self, route: _Route) -> None:
         """Report where the net breaks, but not the PIPs beyond each break."""
+        net, arcs = route.net, route.arcs
+        reached = _reachable(route.roots, arcs)
         driven = {arc.destination for arc in arcs}
         unreached = [arc for arc in arcs if arc.source not in reached]
         breaks = [arc for arc in unreached if arc.source not in driven]
         for arc in breaks or unreached:
             self.report(
-                f"net {net.name!r} does not reach PIP {arc.pip}", line=arc.pip.line
+                f"net {net.name!r} does not reach PIP {arc.pip}",
+                line=arc.pip.line,
+                suggestions=self.joining(arc.source, net=net, reached=reached),
             )
         for sink in net.sinks:
             node = self.pin_node(sink)
@@ -175,6 +261,7 @@ class _Compiler:
                     f'net {net.name!r} does not reach inpin "{sink.instance}" '
                     f"{sink.name}",
                     line=sink.line,
+                    suggestions=self.joining(node, net=net, reached=reached),
                 )
 
     def lines(self, item: FasmLine | Instance | Net) -> Iterable[FasmLine]:
@@ -221,7 +308,11 @@ def compile_design(design: Design, *, device: Device) -> FasmFile:
         if isinstance(item, Instance):
             compiler.place(item)
     lines = tuple(line for item in design.items for line in compiler.lines(item))
+    for route in compiler.routes:
+        compiler.check_routing(route)
     if compiler.diagnostics:
-        raise DesignError(tuple(compiler.diagnostics))
+        raise DesignError(
+            tuple(sorted(compiler.diagnostics, key=lambda fault: fault.line or 0))
+        )
     logger.debug("Compiled {} item(s) to {} line(s)", len(design.items), len(lines))
     return FasmFile(lines)

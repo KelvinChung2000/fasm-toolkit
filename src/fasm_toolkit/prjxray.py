@@ -18,6 +18,7 @@ from fasm_toolkit.device import (
     NodeId,
     PipId,
     PipKind,
+    PipName,
     SiteId,
     TileFeature,
     TileId,
@@ -143,9 +144,12 @@ class _Arc:
 class _TileType:
     name: str
     wires: dict[str, int]
+    wire_names: tuple[str, ...]
     arcs: tuple[_Arc, ...]
     arc_by_wires: dict[tuple[int, int], int]
     arc_by_feature: dict[str, int]
+    downhill: dict[int, list[int]]
+    uphill: dict[int, list[int]]
     feature_bits: dict[str, frozenset[int]]
     pins: dict[_LocalSite, dict[str, int]]
     tie_offs: dict[int, Constant]
@@ -340,12 +344,20 @@ def _read_tile_type(root: Path, kind: _TileKind) -> _TileType:
         for pip in data["pips"].values()
         for source, destination in _directions(pip)
     )
+    downhill: defaultdict[int, list[int]] = defaultdict(list)
+    uphill: defaultdict[int, list[int]] = defaultdict(list)
+    for index, arc in enumerate(arcs):
+        downhill[arc.source].append(index)
+        uphill[arc.destination].append(index)
     return _TileType(
         name=name,
         wires=wires,
+        wire_names=tuple(wires),
         arcs=arcs,
         arc_by_wires={(a.source, a.destination): i for i, a in enumerate(arcs)},
         arc_by_feature={a.feature: i for i, a in enumerate(arcs)},
+        downhill=dict(downhill),
+        uphill=dict(uphill),
         feature_bits=feature_bits,
         pins={
             _local_site(site): {
@@ -493,6 +505,32 @@ class PrjxrayDevice(Device):
             self._nodes.update(dict.fromkeys(members, NodeId(min(members))))
         return self._nodes[wire]
 
+    def downhill(self, node: NodeId) -> tuple[PipId, ...]:
+        """Return the PIPs that ``node`` can drive, in every tile it crosses."""
+        return tuple(
+            PipId(self._first_pip[tile] + arc)
+            for tile, local in self._node_places(node)
+            for arc in self._types[tile].downhill.get(local, ())
+        )
+
+    def uphill(self, node: NodeId) -> tuple[PipId, ...]:
+        """Return the PIPs that can drive ``node``, in every tile it crosses."""
+        return tuple(
+            PipId(self._first_pip[tile] + arc)
+            for tile, local in self._node_places(node)
+            for arc in self._types[tile].uphill.get(local, ())
+        )
+
+    def pip_name(self, pip: PipId) -> PipName:
+        """Return the tile and wires that name ``pip``."""
+        tile, arc = self._locate_pip(pip)
+        wires = self._types[tile].wire_names
+        return PipName(
+            tile=self._names[tile],
+            source=wires[arc.source],
+            destination=wires[arc.destination],
+        )
+
     def tie_off(self, wire: WireId) -> Constant | None:
         """Return the constant that a tie-off site drives onto ``wire``, if any."""
         tile, local = self._locate_wire(wire)
@@ -569,6 +607,9 @@ class PrjxrayDevice(Device):
                     pending.append(joined)
         return members
 
+    def _node_places(self, node: NodeId) -> Iterator[tuple[TileId, int]]:
+        return map(self._locate_wire, sorted(self._node_wires(WireId(node))))
+
     def _locate_wire(self, wire: WireId) -> tuple[TileId, int]:
         tile = TileId(bisect_right(self._first_wire, wire) - 1)
         return tile, wire - self._first_wire[tile]
@@ -579,4 +620,4 @@ class PrjxrayDevice(Device):
 
     def _wire_name(self, wire: WireId) -> str:
         tile, local = self._locate_wire(wire)
-        return f"{self._names[tile]}/{tuple(self._types[tile].wires)[local]}"
+        return f"{self._names[tile]}/{self._types[tile].wire_names[local]}"

@@ -1,5 +1,6 @@
 """FASM++ parsing and compilation."""
 
+import json
 import lzma
 import os
 from pathlib import Path
@@ -174,6 +175,69 @@ def test_one_missing_pip_is_one_fault(device: Device) -> None:
     assert [fault.line for fault in caught.value.diagnostics] == [13]
 
 
+@pytest.mark.parametrize(
+    ("old", "new", "line", "suggestions"),
+    [
+        ("  pip INT_X0Y0 A -> B\n", "", 13, ["INT_X0Y0 A -> B"]),
+        ("A -> B", "A -> TYPO", 14, ["INT_X0Y0 A -> B"]),
+        ("INT_X0Y0 A -> B", "HALF_X0Y1 A -> B", 14, ["INT_X0Y0 A -> B"]),
+        (
+            "  pip INT_X0Y0 B -> C  # no bits\n",
+            "",
+            12,
+            ["INT_X0Y0 B -> C", "INT_X0Y0 A -> C"],
+        ),
+        ("  pip INT_X0Y0 LUT_OUT -> CLK_IN\n", "", 18, ["INT_X0Y0 LUT_OUT -> CLK_IN"]),
+        ('  outpin "ff" AQ\n', '  outpin "ff" TYPO\n', 13, []),
+    ],
+)
+def test_break_suggests_the_pips_that_join_it(
+    device: Device, old: str, new: str, line: int, suggestions: list[str]
+) -> None:
+    assert old in _DESIGN
+    with pytest.raises(DesignError) as caught:
+        compile_design(parse_design(_DESIGN.replace(old, new, 1)), device=device)
+    (fault,) = [f for f in caught.value.diagnostics if f.line == line]
+    assert "does not reach" in fault.message
+    assert sorted(map(str, fault.suggestions)) == sorted(suggestions)
+
+
+_SINK = 'inst "x" SLICEL at SLICE_X3Y0 {\n}\n'
+
+
+@pytest.mark.parametrize(
+    ("text", "suggestions"),
+    [
+        ('net "n" gnd {\n  pip INT_X0Y0 B -> C\n}\n', ["INT_X0Y0 GND -> B"]),
+        (
+            'net "n" gnd {\n  pip INT_X0Y0 B -> C\n}\n'
+            'net "v" vcc {\n  pip INT_X0Y0 VCC -> B\n}\n',
+            [],
+        ),
+        (f'{_SINK}net "n" vcc {{\n  inpin "x" AX\n}}\n', []),
+        (
+            f'{_SINK}inst "buffer" BUFHCE at BUFHCE_X1Y13 {{\n}}\n'
+            'net "n" {\n  outpin "x" A\n  inpin "buffer" O\n'
+            "  pip INT_X0Y0 LUT_OUT -> CLK_IN\n}\n",
+            [],
+        ),
+    ],
+    ids=[
+        "tie-off",
+        "driven by a later net",
+        "undocumented",
+        "through an occupied site",
+    ],
+)
+def test_suggestions_would_compile(
+    device: Device, text: str, suggestions: list[str]
+) -> None:
+    with pytest.raises(DesignError) as caught:
+        compile_design(parse_design(text), device=device)
+    found = [str(pip) for f in caught.value.diagnostics for pip in f.suggestions]
+    assert found == suggestions
+
+
 def test_loop_without_a_driver_is_rejected(device: Device) -> None:
     loop = "  pip INT_X0Y0 LONG0 -> LONG1\n  pip INT_X0Y0 LONG1 -> LONG0\n"
     with pytest.raises(DesignError, match="does not reach PIP INT_X0Y0 LONG0"):
@@ -198,6 +262,67 @@ def test_cli_compile(database: Path, tmp_path: Path) -> None:
     assert result.exit_code == 1
     assert result.stdout == ""
     assert f"{path}:4: " in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "faults"),
+    [
+        (
+            "  pip INT_X0Y0 A -> B\n",
+            "",
+            [
+                {
+                    "message": "net 'q' does not reach PIP INT_X0Y0 B -> C",
+                    "line": 13,
+                    "suggestions": [
+                        {"tile": "INT_X0Y0", "source": "A", "destination": "B"}
+                    ],
+                }
+            ],
+        ),
+        (
+            'fasmpp 1\ndesign "demo" part "part-1"\n',
+            "",
+            [
+                {
+                    "message": "no design statement names a part",
+                    "line": None,
+                    "suggestions": [],
+                }
+            ],
+        ),
+    ],
+)
+def test_cli_compile_writes_faults_as_json(
+    database: Path, tmp_path: Path, old: str, new: str, faults: list[dict[str, object]]
+) -> None:
+    path = tmp_path / "demo.fasmpp"
+    path.write_text(_DESIGN.replace(old, new), encoding="utf-8")
+    command = ["compile", str(path), "--database", str(database), "--json"]
+    result = CliRunner().invoke(app, command)
+    assert result.exit_code == 1
+    assert result.stdout == ""
+    assert json.loads(result.stderr) == faults
+
+
+@pytest.mark.parametrize(
+    ("direction", "wire", "expected"),
+    [
+        ("downhill", "A", "pip INT_X0Y0 A -> B\npip INT_X0Y0 A -> C  # hint\n"),
+        ("uphill", "CLK_IN", "pip INT_X0Y0 LUT_OUT -> CLK_IN  # always\n"),
+    ],
+)
+def test_cli_query(database: Path, direction: str, wire: str, expected: str) -> None:
+    options = ["--database", str(database), "--part", "part-1"]
+    command = ["query", direction, "INT_X0Y0", wire, *options]
+    assert CliRunner().invoke(app, command).stdout == expected
+
+
+def test_cli_query_rejects_an_unknown_wire(database: Path) -> None:
+    options = ["--database", str(database), "--part", "part-1"]
+    result = CliRunner().invoke(app, ["query", "uphill", "INT_X0Y0", "TYPO", *options])
+    assert result.exit_code == 1
+    assert "no wire 'TYPO'" in result.stderr
 
 
 @pytest.mark.skipif(_DATABASE is None, reason="PRJXRAY_ARTIX7_DB is not set")

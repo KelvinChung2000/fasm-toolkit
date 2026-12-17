@@ -58,6 +58,11 @@
    :members: Design, Header, Instance, Net, Pin, Pip, parse_design, parse_design_file
 
 .. autofunction:: fasm_toolkit.compile_design
+
+.. autoclass:: fasm_toolkit.DesignError
+
+.. autoclass:: fasm_toolkit.Diagnostic
+   :members:
 ```
 
 ## Devices

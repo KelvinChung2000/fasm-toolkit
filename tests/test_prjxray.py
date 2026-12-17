@@ -148,6 +148,32 @@ def test_wires_joined_across_tiles_share_a_node(
 
 
 @pytest.mark.parametrize(
+    ("wire", "downhill", "uphill"),
+    [
+        (
+            "B",
+            ["INT_X0Y0 B -> C"],
+            ["INT_X0Y0 A -> B", "INT_X0Y0 VCC -> B", "INT_X0Y0 GND -> B"],
+        ),
+        (
+            "LONG1",
+            ["HALF_X0Y1 LONG0 -> LONG1", "INT_X0Y0 LONG1 -> LONG0"],
+            ["HALF_X0Y1 LONG1 -> LONG0", "INT_X0Y0 LONG0 -> LONG1"],
+        ),
+        ("CLK_OUT", [], ["INT_X0Y0 CLK_IN -> CLK_OUT"]),
+    ],
+)
+def test_node_lists_its_pips_in_every_tile(
+    device: Device, wire: str, downhill: list[str], uphill: list[str]
+) -> None:
+    node = device.node(device.wire(tile=device.tile("INT_X0Y0"), name=wire))
+    names = [str(device.pip_name(pip)) for pip in device.downhill(node)]
+    assert sorted(names) == sorted(downhill)
+    names = [str(device.pip_name(pip)) for pip in device.uphill(node)]
+    assert sorted(names) == sorted(uphill)
+
+
+@pytest.mark.parametrize(
     ("wire", "constant"), [("GND", Constant.GND), ("VCC", Constant.VCC), ("A", None)]
 )
 def test_tie_off(device: Device, wire: str, constant: Constant | None) -> None:

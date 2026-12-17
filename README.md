@@ -102,7 +102,19 @@ fasm-toolkit compile design.fasmpp --database prjxray-db/artix7 > design.fasm
 
 `compile` lists every fault with its line and writes nothing if it finds one. It
 rejects an unknown name, a site used twice, a wire with two drivers and a pin or
-PIP that its net does not reach.
+PIP that its net does not reach. Where a net breaks, it suggests each PIP that would
+join it. To repair a misspelt PIP, delete its line and add the suggestion once. `--json`
+writes the faults and suggestions to stderr as JSON.
+
+`query` lists the PIPs that a wire can drive, or that can drive it, in every tile its
+node crosses. Each result is a statement that a net can hold:
+
+```
+fasm-toolkit query downhill INT_R_X41Y50 LOGIC_OUTS4 \
+  --part xc7a35tcsg324-1 --database prjxray-db/artix7
+fasm-toolkit query uphill INT_R_X41Y50 IMUX1 \
+  --part xc7a35tcsg324-1 --database prjxray-db/artix7
+```
 
 - Feature names inside `inst` leave out the tile and site prefix.
 - A `gnd` or `vcc` net, such as `net "zero" gnd {`, starts at tie-off sites and has

@@ -9,7 +9,7 @@ from lark.exceptions import LarkError
 from lark.visitors import merge_transformers
 from loguru import logger
 
-from fasm_toolkit.device import Constant
+from fasm_toolkit.device import Constant, PipName
 from fasm_toolkit.errors import FasmSyntaxError, FasmValidationError
 from fasm_toolkit.model import FasmLine
 from fasm_toolkit.parser import LINE_TRANSFORMER
@@ -47,17 +47,10 @@ class Pin:
 
 
 @dataclass(frozen=True, slots=True)
-class Pip:
-    """A PIP of a net, from ``source`` to ``destination`` inside ``tile``."""
+class Pip(PipName):
+    """A PIP of a net."""
 
-    tile: str
-    source: str
-    destination: str
     line: int
-
-    def __str__(self) -> str:
-        """Return the PIP as a FASM++ file writes it."""
-        return f"{self.tile} {self.source} -> {self.destination}"
 
 
 @dataclass(frozen=True, slots=True)

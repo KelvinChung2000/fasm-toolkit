@@ -43,6 +43,19 @@ class TileFeature:
     name: str
 
 
+@dataclass(frozen=True, slots=True)
+class PipName:
+    """The names of a PIP from ``source`` to ``destination`` inside ``tile``."""
+
+    tile: str
+    source: str
+    destination: str
+
+    def __str__(self) -> str:
+        """Return the PIP as a FASM++ file writes it."""
+        return f"{self.tile} {self.source} -> {self.destination}"
+
+
 class Device(Protocol):
     """One device. An unknown name raises :class:`~fasm_toolkit.UnknownNameError`."""
 
@@ -87,6 +100,18 @@ class Device(Protocol):
 
     def node(self, wire: WireId) -> NodeId:
         """Return the node of ``wire``. Wires joined across tiles share a node."""
+        ...
+
+    def downhill(self, node: NodeId) -> tuple[PipId, ...]:
+        """Return the PIPs that ``node`` can drive, in every tile it crosses."""
+        ...
+
+    def uphill(self, node: NodeId) -> tuple[PipId, ...]:
+        """Return the PIPs that can drive ``node``, in every tile it crosses."""
+        ...
+
+    def pip_name(self, pip: PipId) -> PipName:
+        """Return the tile and wires that name ``pip``."""
         ...
 
     def tie_off(self, wire: WireId) -> Constant | None:
