@@ -178,6 +178,14 @@ class Device(Protocol):
         """Return the site that ``pip`` passes through, if any."""
         ...
 
+    def is_clock_pip(self, pip: PipId) -> bool:
+        """Return whether ``pip`` may need more than its ``configuration``.
+
+        The global clock network has features that switch on whole rows or
+        columns, such as ``HCLK_R_X103Y78.ENABLE_BUFFER.HCLK_CK_BUFHCLK0``.
+        """
+        ...
+
     def configuration(self, pip: PipId) -> tuple[SetFasmFeature, ...]:
         """Return the features that switch ``pip`` on.
 

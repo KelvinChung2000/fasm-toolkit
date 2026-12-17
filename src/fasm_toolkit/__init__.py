@@ -7,7 +7,13 @@ Start with :func:`parse_string` or :class:`FasmBuilder`. The names of openXC7's
 from loguru import logger
 
 from fasm_toolkit import output
-from fasm_toolkit.compiler import DesignError, Diagnostic, compile_design
+from fasm_toolkit.compiler import (
+    DesignError,
+    Diagnostic,
+    Occupancy,
+    compile_design,
+    occupy,
+)
 from fasm_toolkit.design import (
     Design,
     Header,
@@ -57,6 +63,7 @@ from fasm_toolkit.errors import (
     FasmValidationError,
     UndocumentedPipError,
     UnknownNameError,
+    UnroutableError,
     UnsupportedSiteError,
 )
 from fasm_toolkit.file import FasmFile
@@ -75,6 +82,7 @@ from fasm_toolkit.parser import (
     parse_string,
 )
 from fasm_toolkit.prjxray import PrjxrayDevice
+from fasm_toolkit.router import Route, find_routes
 
 __all__ = [
     "Address",
@@ -98,6 +106,7 @@ __all__ = [
     "Instance",
     "Net",
     "NodeId",
+    "Occupancy",
     "Pin",
     "PinDirection",
     "Pip",
@@ -105,6 +114,7 @@ __all__ = [
     "PipKind",
     "PipName",
     "PrjxrayDevice",
+    "Route",
     "Selection",
     "SetFasmFeature",
     "SiteFeature",
@@ -114,6 +124,7 @@ __all__ = [
     "TileId",
     "UndocumentedPipError",
     "UnknownNameError",
+    "UnroutableError",
     "UnsupportedSiteError",
     "ValueFormat",
     "WireId",
@@ -124,7 +135,9 @@ __all__ = [
     "fasm_line_to_string",
     "fasm_tuple_to_string",
     "fasm_value_to_str",
+    "find_routes",
     "lift_design",
+    "occupy",
     "output",
     "parse_design",
     "parse_design_file",

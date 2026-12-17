@@ -5,19 +5,27 @@ import sys
 from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import asdict
+from itertools import islice
 from pathlib import Path
 from typing import Annotated
 
 import typer
 from loguru import logger
 
-from fasm_toolkit.compiler import DesignError, Diagnostic, compile_design
-from fasm_toolkit.design import parse_design_file
-from fasm_toolkit.device import Device, NodeId, PipId, PipKind
+from fasm_toolkit.compiler import (
+    DesignError,
+    Diagnostic,
+    Occupancy,
+    compile_design,
+    occupy,
+)
+from fasm_toolkit.design import Design, parse_design_file
+from fasm_toolkit.device import Device, NodeId, PinDirection, PipId, PipKind
 from fasm_toolkit.errors import FasmError, FasmValidationError
 from fasm_toolkit.lift import lift_design
 from fasm_toolkit.parser import parse_file
 from fasm_toolkit.prjxray import PrjxrayDevice
+from fasm_toolkit.router import find_routes
 
 app = typer.Typer(
     add_completion=False,
@@ -25,7 +33,8 @@ app = typer.Typer(
     no_args_is_help=True,
 )
 query_app = typer.Typer(
-    help="List the PIPs around a wire of a device.", no_args_is_help=True
+    help="List the PIPs around a wire, or the routes between two pins.",
+    no_args_is_help=True,
 )
 app.add_typer(query_app, name="query")
 
@@ -131,6 +140,14 @@ def _report(file: Path, faults: tuple[Diagnostic, ...], *, as_json: bool) -> Non
         typer.echo(f"{place}: {fault}", err=True)
 
 
+def _open_design(file: Path, *, database: Path) -> tuple[Design, Device]:
+    """Return the design and the device that its header names."""
+    design = parse_design_file(file)
+    if design.header is None:
+        raise FasmValidationError("no design statement names a part")
+    return design, PrjxrayDevice.load(database, part=design.header.part)
+
+
 @app.command(name="compile")
 def compile_command(
     file: Annotated[
@@ -143,10 +160,7 @@ def compile_command(
 ) -> None:
     """Compile a FASM++ design to FASM, or list every fault in it."""
     try:
-        design = parse_design_file(file)
-        if design.header is None:
-            raise FasmValidationError("no design statement names a part")
-        device = PrjxrayDevice.load(database, part=design.header.part)
+        design, device = _open_design(file, database=database)
         text = compile_design(design, device=device).to_string()
     except DesignError as exc:
         _report(file, exc.diagnostics, as_json=as_json)
@@ -204,6 +218,70 @@ def uphill(tile: TileArg, wire: WireArg, database: DatabaseOpt, part: PartOpt) -
     with _exit_on_fasm_error():
         device, node = _open_node(database, part=part, tile=tile, wire=wire)
         _print_pips(device, device.uphill(node))
+
+
+def _pin_node(
+    device: Device, *, site: str, pin: str, direction: PinDirection
+) -> NodeId:
+    """Return the node of a pin, which must have ``direction``."""
+    place = device.site(site)
+    node = device.node(device.pin(site=place, name=pin))
+    if not any(
+        found.site == place and found.name == pin and found.direction is direction
+        for found in device.pins(node)
+    ):
+        raise FasmValidationError(f"{site} {pin} is not an {direction.name.lower()}")
+    return node
+
+
+@query_app.command()
+def route(
+    source_site: Annotated[str, typer.Argument(help="Site that drives the net.")],
+    source_pin: Annotated[str, typer.Argument(help="Its output pin, such as AQ.")],
+    sink_site: Annotated[str, typer.Argument(help="Site to reach.")],
+    sink_pin: Annotated[str, typer.Argument(help="Its input pin, such as A3.")],
+    database: DatabaseOpt,
+    part: Annotated[
+        str | None, typer.Option(help="Part to search, as if it were empty.")
+    ] = None,
+    design: Annotated[
+        Path | None,
+        typer.Option(
+            exists=True,
+            dir_okay=False,
+            help="FASM++ file to search. Wires and sites in use are avoided.",
+        ),
+    ] = None,
+    count: Annotated[int, typer.Option(min=1, help="Most routes to list.")] = 1,
+    max_pips: Annotated[int, typer.Option(min=1, help="Longest route.")] = 40,
+) -> None:
+    """List routes with the fewest PIPs from an output pin to an input pin.
+
+    With --design, a route starts anywhere that the net already reaches. Delays are
+    not known. The clock network is not searched.
+    """
+    if (part is None) == (design is None):
+        raise typer.BadParameter("give either --part or --design")
+    with _exit_on_fasm_error():
+        if design is not None:
+            parsed, device = _open_design(design, database=database)
+            occupancy = occupy(parsed, device=device)
+        else:
+            assert part is not None
+            device = PrjxrayDevice.load(database, part=part)
+            occupancy = Occupancy(device)
+        source = _pin_node(
+            device, site=source_site, pin=source_pin, direction=PinDirection.OUTPUT
+        )
+        sink = _pin_node(
+            device, site=sink_site, pin=sink_pin, direction=PinDirection.INPUT
+        )
+        routes = find_routes(
+            source=source, sink=sink, occupancy=occupancy, max_pips=max_pips
+        )
+        for number, pips in enumerate(islice(routes, count), start=1):
+            typer.echo(f"# route {number}, {len(pips)} PIP(s)")
+            _print_pips(device, pips)
 
 
 if __name__ == "__main__":  # pragma: no cover

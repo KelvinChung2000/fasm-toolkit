@@ -3,7 +3,7 @@
 from collections import defaultdict
 from collections.abc import Generator, Iterable
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from loguru import logger
 
@@ -75,13 +75,39 @@ class _Route:
     arcs: list[_Arc]
 
 
+@dataclass(frozen=True, slots=True)
+class Occupancy:
+    """What a design uses of ``device``. A new one is empty.
+
+    ``drivers`` and ``sites`` name the user of each node and site. ``reached``
+    holds the nodes of each net by the node of its ``outpin``.
+    """
+
+    device: Device
+    drivers: dict[NodeId, str] = field(default_factory=dict)
+    sites: dict[SiteId, str] = field(default_factory=dict)
+    reached: dict[NodeId, set[NodeId]] = field(default_factory=dict)
+
+    def is_free(self, pip: PipId) -> bool:
+        """Return whether a net could add ``pip`` without a new fault."""
+        _, destination = self.device.endpoints(pip)
+        if self.device.node(destination) in self.drivers:
+            return False
+        if self.device.site_through(pip) in self.sites:
+            return False
+        try:
+            self.device.configuration(pip)
+        except (UndocumentedPipError, UnsupportedSiteError):
+            return False
+        return True
+
+
 class _Compiler:
     def __init__(self, device: Device) -> None:
         self.device = device
         self.diagnostics: list[Diagnostic] = []
         self.sites: dict[str, SiteId] = {}
-        self.occupants: dict[SiteId, str] = {}
-        self.drivers: dict[NodeId, str] = {}
+        self.occupancy = Occupancy(device)
         self.routes: list[_Route] = []
 
     def report(
@@ -99,6 +125,12 @@ class _Compiler:
         except FasmError as exc:
             self.report(str(exc), line=line)
 
+    def raise_faults(self) -> None:
+        if self.diagnostics:
+            raise DesignError(
+                tuple(sorted(self.diagnostics, key=lambda fault: fault.line or 0))
+            )
+
     def place(self, instance: Instance) -> None:
         with self.reporting(instance.line):
             site = self.device.site(instance.site)
@@ -112,21 +144,23 @@ class _Compiler:
                 self.report(
                     f"instance {instance.name!r} is placed twice", line=instance.line
                 )
-            if site in self.occupants:
+            holder = self.occupancy.sites.get(site)
+            if holder is not None:
                 self.report(
-                    f"site {instance.site} already holds {self.occupants[site]!r}",
+                    f"site {instance.site} already holds {holder!r}",
                     line=instance.line,
                 )
             self.sites[instance.name] = site
-            self.occupants[site] = instance.name
+            self.occupancy.sites[site] = instance.name
 
     def drive(self, node: NodeId, *, driver: str, line: int | None) -> None:
-        if node in self.drivers:
+        other = self.occupancy.drivers.get(node)
+        if other is not None:
             self.report(
-                f"{driver} drives a wire that {self.drivers[node]} already drives",
+                f"{driver} drives a wire that {other} already drives",
                 line=line,
             )
-        self.drivers.setdefault(node, driver)
+        self.occupancy.drivers.setdefault(node, driver)
 
     def plain_line(self, line: FasmLine) -> FasmLine:
         if line.set_feature is None:
@@ -173,10 +207,10 @@ class _Compiler:
 
     def switch_on(self, statement: Pip, *, pip: PipId) -> Iterable[FasmLine]:
         through = self.device.site_through(pip)
-        if through is not None and through in self.occupants:
+        if through is not None and through in self.occupancy.sites:
             self.report(
                 f"PIP {statement} passes through the site of "
-                f"{self.occupants[through]!r}",
+                f"{self.occupancy.sites[through]!r}",
                 line=statement.line,
             )
         return [FasmLine(feature) for feature in self.device.configuration(pip)]
@@ -214,19 +248,6 @@ class _Compiler:
         self.routes.append(_Route(net=net, roots=roots, arcs=arcs))
         return lines
 
-    def is_free(self, pip: PipId) -> bool:
-        """Return whether a net could add ``pip`` without a new fault."""
-        _, destination = self.device.endpoints(pip)
-        if self.device.node(destination) in self.drivers:
-            return False
-        if self.device.site_through(pip) in self.occupants:
-            return False
-        try:
-            self.device.configuration(pip)
-        except (UndocumentedPipError, UnsupportedSiteError):
-            return False
-        return True
-
     def joining(
         self, node: NodeId, *, net: Net, reached: set[NodeId]
     ) -> tuple[PipName, ...]:
@@ -237,7 +258,9 @@ class _Compiler:
             starts = isinstance(net.source, Constant) and (
                 self.device.tie_off(source) is net.source
             )
-            if (starts or self.device.node(source) in reached) and self.is_free(pip):
+            if (
+                starts or self.device.node(source) in reached
+            ) and self.occupancy.is_free(pip):
                 names.append(self.device.pip_name(pip))
         return tuple(names)
 
@@ -287,12 +310,8 @@ def _reachable(roots: set[NodeId], arcs: list[_Arc]) -> set[NodeId]:
     return reached
 
 
-def compile_design(design: Design, *, device: Device) -> FasmFile:
-    """Return the FASM of ``design``.
-
-    Raises :class:`~fasm_toolkit.DesignError` with every fault: an unknown name, a
-    site used twice, a wire with two drivers or a pin that its net does not reach.
-    """
+def _compile(design: Design, *, device: Device) -> tuple[_Compiler, list[FasmLine]]:
+    """Compile ``design``, but leave its routing unchecked."""
     if design.header is not None and design.header.part != device.part:
         raise DesignError(
             (
@@ -307,12 +326,32 @@ def compile_design(design: Design, *, device: Device) -> FasmFile:
     for item in design.items:
         if isinstance(item, Instance):
             compiler.place(item)
-    lines = tuple(line for item in design.items for line in compiler.lines(item))
+    return compiler, [line for item in design.items for line in compiler.lines(item)]
+
+
+def occupy(design: Design, *, device: Device) -> Occupancy:
+    """Return what ``design`` uses of ``device``. Its nets may be incomplete.
+
+    Raises :class:`DesignError` with every other fault.
+    """
+    compiler, _ = _compile(design, device=device)
+    compiler.raise_faults()
+    for route in compiler.routes:
+        if isinstance(route.net.source, Pin):
+            (root,) = route.roots
+            compiler.occupancy.reached[root] = _reachable(route.roots, route.arcs)
+    return compiler.occupancy
+
+
+def compile_design(design: Design, *, device: Device) -> FasmFile:
+    """Return the FASM of ``design``.
+
+    Raises :class:`DesignError` with every fault: an unknown name, a site used
+    twice, a wire with two drivers or a pin that its net does not reach.
+    """
+    compiler, lines = _compile(design, device=device)
     for route in compiler.routes:
         compiler.check_routing(route)
-    if compiler.diagnostics:
-        raise DesignError(
-            tuple(sorted(compiler.diagnostics, key=lambda fault: fault.line or 0))
-        )
+    compiler.raise_faults()
     logger.debug("Compiled {} item(s) to {} line(s)", len(design.items), len(lines))
-    return FasmFile(lines)
+    return FasmFile(tuple(lines))

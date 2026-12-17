@@ -33,5 +33,9 @@ class UndocumentedPipError(FasmError):
     """Raised when a PIP exists but its database has no feature for it."""
 
 
+class UnroutableError(FasmError):
+    """Raised when no route joins two pins within the limit."""
+
+
 class UnsupportedSiteError(FasmError):
     """Raised when the features of a site, or of a route through it, are not known."""

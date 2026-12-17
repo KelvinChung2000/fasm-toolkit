@@ -27,6 +27,9 @@ class RouteThrough:
     destination: str
 
 
+CLOCK_TILES = ("CLK_", "HCLK_")
+"""The prefixes of tile types with routing settings that are not PIPs."""
+
 SITE_SCOPES = {
     "SLICEL": SiteScope("SLICEL_X{x}"),
     "SLICEM": SiteScope("SLICEM_X{x}"),

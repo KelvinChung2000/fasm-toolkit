@@ -35,7 +35,7 @@ from fasm_toolkit.errors import (
     UnsupportedSiteError,
 )
 from fasm_toolkit.model import SetFasmFeature
-from fasm_toolkit.series7 import ROUTE_THROUGHS, SITE_SCOPES, RouteThrough
+from fasm_toolkit.series7 import CLOCK_TILES, ROUTE_THROUGHS, SITE_SCOPES, RouteThrough
 
 _WORD_BITS = 32
 
@@ -633,6 +633,11 @@ class PrjxrayDevice(Device):
         if arc.passage is None:
             return None
         return self._local_sites[tile, arc.passage.site]
+
+    def is_clock_pip(self, pip: PipId) -> bool:
+        """Return whether ``pip`` may need more than its ``configuration``."""
+        tile, _ = self._locate_pip(pip)
+        return self._types[tile].name.startswith(CLOCK_TILES)
 
     def configuration(self, pip: PipId) -> tuple[SetFasmFeature, ...]:
         """Return the features that switch ``pip`` on."""

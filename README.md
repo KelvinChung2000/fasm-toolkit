@@ -127,6 +127,18 @@ fasm-toolkit query uphill INT_R_X41Y50 IMUX1 \
   --part xc7a35tcsg324-1 --database prjxray-db/artix7
 ```
 
+`query route` lists routes with the fewest PIPs from an output pin to an input pin:
+
+```
+fasm-toolkit query route SLICE_X64Y54 AQ SLICE_X65Y51 B2 \
+  --design top.fasmpp --database prjxray-db/artix7
+```
+
+It avoids the wires and sites that the design uses and starts anywhere that the net
+already reaches. To move a route, delete its PIPs first. Use `--part` in place of
+`--design` to search an empty device. Fewest PIPs does not mean lowest delay. The clock
+network and routes through LUTs are not searched.
+
 - Feature names inside `inst` leave out the tile and site prefix.
 - A `gnd` or `vcc` net, such as `net "zero" gnd {`, starts at tie-off sites and has
   no `outpin`.

@@ -61,6 +61,13 @@
 
 .. autofunction:: fasm_toolkit.lift_design
 
+.. autofunction:: fasm_toolkit.occupy
+
+.. autoclass:: fasm_toolkit.Occupancy
+   :members:
+
+.. autofunction:: fasm_toolkit.find_routes
+
 .. autoclass:: fasm_toolkit.DesignError
 
 .. autoclass:: fasm_toolkit.Diagnostic
