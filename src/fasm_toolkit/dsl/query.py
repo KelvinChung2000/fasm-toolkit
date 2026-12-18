@@ -33,7 +33,7 @@ def _matches(
 ) -> bool:
     """Return whether ``line`` satisfies every supplied criterion (logical AND)."""
     if prefix is not None and (
-        line.feature is None or not line.feature.name.startswith(prefix)
+        line.feature is None or not line.feature.is_under(prefix)
     ):
         return False
     if name is not None and (line.feature is None or line.feature.name != name):
@@ -80,8 +80,9 @@ class Editor:
     ) -> "Selection":
         """Return the lines that match every given criterion.
 
-        ``prefix`` and ``name`` compare the feature name. ``has_annotation`` is an
-        annotation name. Without criteria, every line matches.
+        ``prefix`` matches as :meth:`FasmFeature.is_under` and ``name`` matches
+        exactly. ``has_annotation`` is an annotation name. Without criteria, every
+        line matches.
         """
         indices = tuple(
             i

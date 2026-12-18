@@ -9,8 +9,11 @@ class FasmSyntaxError(FasmError):
     """Raised when the input does not conform to the FASM grammar."""
 
 
-class FasmValidationError(FasmError):
-    """Raised when input parses but breaks a semantic rule (e.g. a too-wide value)."""
+class FasmValidationError(FasmError, ValueError):
+    """Raised when input parses but breaks a semantic rule (e.g. a too-wide value).
+
+    It is a ``ValueError``, as the matching errors of the ``fasm`` package are.
+    """
 
 
 class FasmMergeError(FasmError):
