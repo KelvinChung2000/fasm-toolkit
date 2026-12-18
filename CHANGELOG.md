@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.3](https://github.com/KelvinChung2000/fasm-toolkit/compare/v0.1.2...v0.1.3) (2026-12-18)
+
+
+### Performance Improvements
+
+* pass old_fasm lines through the merger without conversion ([#20](https://github.com/KelvinChung2000/fasm-toolkit/issues/20)) ([a80c584](https://github.com/KelvinChung2000/fasm-toolkit/commit/a80c584f3690985df21139b62bc8050174c303d0))
+
 ## [0.1.2](https://github.com/KelvinChung2000/fasm-toolkit/compare/v0.1.1...v0.1.2) (2026-12-18)
 
 
