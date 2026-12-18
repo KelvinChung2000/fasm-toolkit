@@ -2,10 +2,16 @@
 
 from collections.abc import Callable, Iterable, Iterator
 from enum import Enum, auto
-from typing import Any, Protocol
+from typing import Any, Generic, Protocol, TypeAlias, TypeVar
 
 from fasm_toolkit.errors import FasmMergeError
-from fasm_toolkit.model import FasmFeature, FasmLine, ValueFormat
+from fasm_toolkit.model import Annotation, FasmFeature, ValueFormat
+
+FeatureFields: TypeAlias = tuple[str, int | None, int | None, int, ValueFormat | None]
+LineFields: TypeAlias = tuple[
+    FeatureFields | None, tuple[Annotation, ...] | None, str | None
+]
+Line = TypeVar("Line", bound=LineFields)
 
 
 class SupportsLessThan(Protocol):
@@ -14,19 +20,22 @@ class SupportsLessThan(Protocol):
     def __lt__(self, other: Any, /) -> bool: ...  # noqa: ANN401
 
 
-def is_only_comment(line: FasmLine) -> bool:
+def is_only_comment(line: LineFields) -> bool:
     """Whether the line has a non-empty comment and nothing else."""
-    return not line.feature and not line.annotations and bool(line.comment)
+    feature, annotations, comment = line
+    return not feature and not annotations and bool(comment)
 
 
-def is_only_annotation(line: FasmLine) -> bool:
+def is_only_annotation(line: LineFields) -> bool:
     """Whether the line has annotations and nothing else."""
-    return not line.feature and bool(line.annotations) and not line.comment
+    feature, annotations, comment = line
+    return not feature and bool(annotations) and not comment
 
 
-def is_blank_line(line: FasmLine) -> bool:
+def is_blank_line(line: LineFields) -> bool:
     """Whether the line has no content. An empty comment counts as blank."""
-    return not (line.feature or line.annotations or line.comment)
+    feature, annotations, comment = line
+    return not (feature or annotations or comment)
 
 
 def merge_features(features: Iterable[FasmFeature]) -> FasmFeature:
@@ -67,22 +76,39 @@ class _GroupState(Enum):
     IN_ANNOTATION_GROUP = auto()
 
 
-def _group_feature(group: list[FasmLine]) -> FasmFeature | None:
-    return next((line.feature for line in group if line.feature), None)
+def _group_feature(group: list[Line]) -> FeatureFields | None:
+    for feature, _, _ in group:
+        if feature:
+            return feature
+    return None
 
 
-class LineMerger:
+def _group_name(group: list[Line]) -> str:
+    feature = _group_feature(group)
+    assert feature is not None
+    return feature[0]
+
+
+class LineMerger(Generic[Line]):
     """Collect lines into groups, then merge and sort them.
 
-    A comment group attaches to the line after it. ``repeat_comment_groups``
-    writes such a group again when another group follows it.
+    Lines pass through unchanged; ``feature_line`` builds a merged feature's line.
+    A comment group attaches to the next line; ``repeat_comment_groups`` repeats it.
     """
 
-    def __init__(self, *, repeat_comment_groups: bool) -> None:
+    def __init__(
+        self,
+        *,
+        repeat_comment_groups: bool,
+        feature_line: Callable[[FasmFeature], Line],
+        blank_line: Line,
+    ) -> None:
         self._repeat_comment_groups = repeat_comment_groups
+        self._feature_line = feature_line
+        self._blank_line = blank_line
         self._state = _GroupState.NO_GROUP
-        self._groups: list[list[FasmLine]] = []
-        self._current_group: list[FasmLine] | None = None
+        self._groups: list[list[Line]] = []
+        self._current_group: list[Line] | None = None
 
     def _close_group(self) -> None:
         if self._current_group is not None:
@@ -90,15 +116,19 @@ class LineMerger:
         self._current_group = None
         self._state = _GroupState.NO_GROUP
 
-    def _open_group(self, line: FasmLine, state: _GroupState) -> None:
+    def _open_group(self, line: Line, state: _GroupState) -> None:
         self._close_group()
         self._current_group = [line]
         self._state = state
 
-    def add(self, line: FasmLine) -> None:
+    def add(self, line: Line) -> None:
         """Add one line, in input order."""
         if self._state is _GroupState.IN_COMMENT_GROUP:
             self._add_to_comment_group(line)
+        elif line[0]:
+            if self._state is _GroupState.IN_ANNOTATION_GROUP:
+                self._close_group()
+            self._groups.append([line])
         elif self._state is _GroupState.IN_ANNOTATION_GROUP and is_only_annotation(
             line
         ):
@@ -114,7 +144,7 @@ class LineMerger:
             if not is_blank_line(line):
                 self._groups.append([line])
 
-    def _add_to_comment_group(self, line: FasmLine) -> None:
+    def _add_to_comment_group(self, line: Line) -> None:
         group = self._current_group
         assert group is not None
         if not is_blank_line(line):
@@ -136,54 +166,64 @@ class LineMerger:
         """
         if self._state is not _GroupState.NO_GROUP:
             self._close_group()
-        kept: list[list[FasmLine]] = []
+        kept: list[list[Line]] = []
         kept_names: set[str] = set()
-        mergeable: dict[str, list[FasmFeature]] = {}
+        mergeable: dict[str, list[Line]] = {}
         for group in self._groups:
             feature, annotations, comment = group[0]
             if len(group) == 1 and feature and not annotations and not comment:
-                mergeable.setdefault(feature.name, []).append(feature)
+                mergeable.setdefault(feature[0], []).append(group[0])
             else:
                 kept.append(group)
-                kept_names.update(line.feature.name for line in group if line.feature)
-        for name, features in mergeable.items():
-            if len(features) > 1 and name not in kept_names:
-                features = [merge_features(features)]
-            kept.extend([FasmLine(feature)] for feature in features)
+                kept_names.update(line[0][0] for line in group if line[0])
+        for name, lines in mergeable.items():
+            if len(lines) > 1 and name not in kept_names:
+                merged = merge_features(_as_feature(line) for line in lines)
+                kept.append([self._feature_line(merged)])
+            else:
+                kept.extend([self._bare_line(line)] for line in lines)
         self._groups = kept
+
+    def _bare_line(self, line: Line) -> Line:
+        if line[1] is None and line[2] is None:
+            return line
+        return self._feature_line(_as_feature(line))
 
     def sorted_lines(
         self,
         *,
         is_zero_feature: Callable[[str], bool] | None = None,
         sort_key: Callable[[str], SupportsLessThan] | None = None,
-    ) -> Iterator[FasmLine]:
+    ) -> Iterator[Line]:
         """Yield the groups in tile order, with a blank line between tiles.
 
         The tile is the first dotted part of a feature name. ``sort_key`` orders
         tiles. A tile is left out if ``is_zero_feature`` holds for all its features.
         """
-        tiles: dict[str, list[tuple[str, list[FasmLine]]]] = {}
-        output: list[list[FasmLine]] = []
-        featureless: list[list[FasmLine]] = []
+        tiles: dict[str, list[list[Line]]] = {}
+        output: list[list[Line]] = []
+        featureless: list[list[Line]] = []
         for group in self._groups:
             feature = _group_feature(group)
             if feature is None:
                 featureless.append(group)
             else:
-                name = feature.name
-                tiles.setdefault(name.split(".")[0], []).append((name, group))
+                tiles.setdefault(feature[0].split(".")[0], []).append(group)
         for tile in sorted(tiles, key=sort_key):
             lines = [
-                line
-                for _, group in sorted(tiles[tile], key=lambda named: named[0])
-                for line in group
+                line for group in sorted(tiles[tile], key=_group_name) for line in group
             ]
             if is_zero_feature is None or not all(
-                is_zero_feature(line.feature.name) for line in lines if line.feature
+                is_zero_feature(line[0][0]) for line in lines if line[0]
             ):
                 output.append(lines)
         for index, group in enumerate(output + featureless):
             if index:
-                yield FasmLine()
+                yield self._blank_line
             yield from group
+
+
+def _as_feature(line: LineFields) -> FasmFeature:
+    feature = line[0]
+    assert feature is not None
+    return feature if type(feature) is FasmFeature else FasmFeature(*feature)

@@ -4,29 +4,28 @@ from collections.abc import Callable, Iterable, Iterator
 
 from fasm_toolkit import _merge
 from fasm_toolkit._merge import SupportsLessThan
+from fasm_toolkit.model import FasmFeature
 from fasm_toolkit.old_fasm.model import (
     FasmLine,
     SetFasmFeature,
     from_old_feature,
-    from_old_line,
     to_old_feature,
-    to_old_line,
 )
 
 
 def is_only_comment(line: FasmLine) -> bool:
     """Whether the line has a non-empty comment and nothing else."""
-    return _merge.is_only_comment(from_old_line(line))
+    return _merge.is_only_comment(line)
 
 
 def is_only_annotation(line: FasmLine) -> bool:
     """Whether the line has annotations and nothing else."""
-    return _merge.is_only_annotation(from_old_line(line))
+    return _merge.is_only_annotation(line)
 
 
 def is_blank_line(line: FasmLine) -> bool:
     """Whether the line has no content. An empty comment counts as blank."""
-    return _merge.is_blank_line(from_old_line(line))
+    return _merge.is_blank_line(line)
 
 
 def merge_features(features: Iterable[SetFasmFeature]) -> SetFasmFeature:
@@ -45,11 +44,15 @@ class MergeModel:
     """
 
     def __init__(self) -> None:
-        self._merger = _merge.LineMerger(repeat_comment_groups=True)
+        self._merger = _merge.LineMerger(
+            repeat_comment_groups=True,
+            feature_line=_feature_line,
+            blank_line=FasmLine(),
+        )
 
     def add_to_model(self, line: FasmLine) -> None:
         """Add one line, in input order."""
-        self._merger.add(from_old_line(line))
+        self._merger.add(line)
 
     def merge_addresses(self) -> None:
         """Merge writes to the same feature. Call after the last line."""
@@ -65,10 +68,13 @@ class MergeModel:
         ``sort_key`` orders tiles. A tile is left out if ``zero_function`` holds
         for all its features.
         """
-        return map(
-            to_old_line,
-            self._merger.sorted_lines(is_zero_feature=zero_function, sort_key=sort_key),
+        return self._merger.sorted_lines(
+            is_zero_feature=zero_function, sort_key=sort_key
         )
+
+
+def _feature_line(feature: FasmFeature) -> FasmLine:
+    return FasmLine(to_old_feature(feature))
 
 
 def merge_and_sort(
