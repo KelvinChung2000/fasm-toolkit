@@ -113,8 +113,8 @@ pub struct PyPrjxrayDevice {
     pub device: Arc<PrjxrayDevice>,
 }
 
-fn ids<T: Into<u64>>(ids: Vec<T>) -> Vec<u64> {
-    ids.into_iter().map(Into::into).collect()
+fn ids<'py, T: Into<u64>>(py: Python<'py>, ids: Vec<T>) -> PyResult<Bound<'py, PyTuple>> {
+    PyTuple::new(py, ids.into_iter().map(Into::<u64>::into))
 }
 
 #[pymethods]
@@ -184,12 +184,12 @@ impl PyPrjxrayDevice {
         self.device.node(WireId::from(wire)).into()
     }
 
-    fn downhill(&self, node: u64) -> Vec<u64> {
-        ids(self.device.downhill(NodeId::from(node)))
+    fn downhill<'py>(&self, py: Python<'py>, node: u64) -> PyResult<Bound<'py, PyTuple>> {
+        ids(py, self.device.downhill(NodeId::from(node)))
     }
 
-    fn uphill(&self, node: u64) -> Vec<u64> {
-        ids(self.device.uphill(NodeId::from(node)))
+    fn uphill<'py>(&self, py: Python<'py>, node: u64) -> PyResult<Bound<'py, PyTuple>> {
+        ids(py, self.device.uphill(NodeId::from(node)))
     }
 
     fn pip_name<'py>(&self, py: Python<'py>, pip: u64) -> PyResult<Bound<'py, PyAny>> {
