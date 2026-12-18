@@ -5,6 +5,7 @@ import pytest
 import fasm_toolkit.old_fasm as fasm
 from fasm_toolkit import (
     FasmError,
+    FasmFeature,
     FasmFile,
     FasmLine,
     FasmMergeError,
@@ -44,12 +45,24 @@ def test_line_classification(
         ('{ x = "v" } #\nA', 'A\n\n{ x = "v" } #\n'),
         ("# lead\nA #", "# lead\nA #\n"),
         ("# only", "# only\n"),
+        ("B.x[0] #\nC", "B.x[0]\n\nC\n"),
     ],
 )
 def test_merge_and_sort(source: str, expected: str) -> None:
-    merged = fasm.output.merge_and_sort(model=iter(fasm.parse_fasm_string(source)))
+    merged = list(
+        fasm.output.merge_and_sort(model=iter(fasm.parse_fasm_string(source)))
+    )
     assert fasm.fasm_tuple_to_string(merged) == expected
-    assert parse_string(source).merged().to_string() == expected
+    assert all(isinstance(line, fasm.FasmLine) for line in merged)
+    assert all(
+        isinstance(line.set_feature, fasm.SetFasmFeature)
+        for line in merged
+        if line.set_feature
+    )
+    new_merged = parse_string(source).merged()
+    assert new_merged.to_string() == expected
+    assert all(isinstance(line, FasmLine) for line in new_merged)
+    assert all(isinstance(feature, FasmFeature) for feature in new_merged.features())
 
 
 def test_merged_file_keeps_each_comment_group_once() -> None:

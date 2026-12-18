@@ -107,7 +107,9 @@ class FasmFile(Sequence[FasmLine]):
         The tile is the first dotted part of a feature name. ``sort_key`` orders
         tiles. A tile is left out if ``is_zero_feature`` holds for all its features.
         """
-        merger = LineMerger(repeat_comment_groups=False)
+        merger = LineMerger(
+            repeat_comment_groups=False, feature_line=FasmLine, blank_line=FasmLine()
+        )
         for line in self.lines:
             merger.add(line)
         merger.merge_addresses()
