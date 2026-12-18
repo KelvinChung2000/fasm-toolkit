@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.2](https://github.com/KelvinChung2000/fasm-toolkit/compare/v0.1.1...v0.1.2) (2026-12-18)
+
+
+### Bug Fixes
+
+* make FasmValidationError a ValueError and match prefixes on whole name parts ([#18](https://github.com/KelvinChung2000/fasm-toolkit/issues/18)) ([d08bffb](https://github.com/KelvinChung2000/fasm-toolkit/commit/d08bffbf52fd742655937b8fd0651c81fd07be6b))
+
 ## [0.1.1](https://github.com/KelvinChung2000/fasm-toolkit/compare/v0.1.0...v0.1.1) (2026-12-17)
 
 
