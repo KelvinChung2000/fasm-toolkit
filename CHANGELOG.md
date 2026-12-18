@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.1.1](https://github.com/KelvinChung2000/fasm-toolkit/compare/v0.1.0...v0.1.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* support Python 3.15 with the lowest declared lark ([#9](https://github.com/KelvinChung2000/fasm-toolkit/issues/9)) ([485f365](https://github.com/KelvinChung2000/fasm-toolkit/commit/485f365d67b61b1b672a92773834d5c58920a180))
+
+
+### Performance Improvements
+
+* pause garbage collection while parsing ([#13](https://github.com/KelvinChung2000/fasm-toolkit/issues/13)) ([47fe128](https://github.com/KelvinChung2000/fasm-toolkit/commit/47fe128052e7ffc9a9bbfa00380ff8c49e2d5691))
+
+
+### Documentation
+
+* add project logo ([#14](https://github.com/KelvinChung2000/fasm-toolkit/issues/14)) ([0fa905a](https://github.com/KelvinChung2000/fasm-toolkit/commit/0fa905a591cf5ac4d0d65621b7f412231512c168))
+* install from PyPI in the README ([#8](https://github.com/KelvinChung2000/fasm-toolkit/issues/8)) ([749e3f7](https://github.com/KelvinChung2000/fasm-toolkit/commit/749e3f7ed161f503fffeb5e7f6a19dd7efbaaa14))
+
 ## 0.1.0 (2026-12-16)
 
 
