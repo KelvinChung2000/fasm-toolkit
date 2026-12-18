@@ -92,9 +92,8 @@ def _group_name(group: list[Line]) -> str:
 class LineMerger(Generic[Line]):
     """Collect lines into groups, then merge and sort them.
 
-    Lines are read by position and pass through unchanged. ``feature_line``
-    builds the line for a merged feature. A comment group attaches to the line
-    after it, and ``repeat_comment_groups`` writes it again when another follows.
+    Lines pass through unchanged; ``feature_line`` builds a merged feature's line.
+    A comment group attaches to the next line; ``repeat_comment_groups`` repeats it.
     """
 
     def __init__(
