@@ -49,15 +49,60 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: [macos-latest, windows-latest, windows-11-arm]
     steps:
       - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
       - uses: astral-sh/setup-uv@v10.4.2
       - name: Build the wheel
         run: uv build --wheel
       - name: Run the installed CLI
         shell: bash
         run: .github/smoke-test.sh uvx --from dist/*.whl fasm-toolkit
+
+  musllinux:
+    runs-on: ${{ matrix.platform.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        platform:
+          - { runner: ubuntu-latest, target: x86_64 }
+          - { runner: ubuntu-24.04-arm, target: aarch64 }
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build the wheel
+        uses: PyO3/maturin-action@v1
+        with:
+          target: ${{ matrix.platform.target }}
+          manylinux: musllinux_1_2
+          args: --release --locked --out dist
+      - name: Run the installed CLI on Alpine
+        run: |
+          docker run --rm -v "$PWD:/work" -w /work python:3.13-alpine sh -c '
+            apk add --no-cache bash diffutils &&
+            pip install dist/*.whl &&
+            .github/smoke-test.sh fasm-toolkit
+          '
+
+  free-threaded:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.13t", "3.14t"]
+    env:
+      UV_PYTHON: ${{ matrix.python-version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - name: Build the wheel
+        run: uv build --wheel
+      - name: Test the installed wheel with the GIL off
+        run: |
+          wheel=$(ls dist/*.whl)
+          uv run --isolated --no-project --with "$wheel" python -c \
+            "import sys, fasm_toolkit._native; assert not sys._is_gil_enabled()"
+          uv run --isolated --no-project --with "$wheel" --with pytest --with pytest-mock pytest
 
   nix:
     strategy:
