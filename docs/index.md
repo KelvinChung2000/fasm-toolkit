@@ -30,7 +30,7 @@ fasm-toolkit parse FILE          # print the parsed lines for inspection
 Add `-v` (info) or `-vv` (debug) to route logs to stderr; data always goes to
 stdout so commands stay pipeable.
 
-## FASM++ embedded DSL
+## FASM builder
 
 Beyond parsing, the toolkit ships an embedded Python DSL for *writing* and
 *editing* FASM. Macros are functions, repetition is a `for` loop, and an
