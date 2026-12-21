@@ -4,6 +4,8 @@ Start with :func:`parse_string` or :class:`FasmBuilder`. Code written for the
 ``fasm`` package can import :mod:`fasm_toolkit.old_fasm` instead.
 """
 
+from importlib.metadata import version
+
 from loguru import logger
 
 from fasm_toolkit._merge import merge_features
@@ -55,10 +57,4 @@ __all__ = [
 
 logger.disable("fasm_toolkit")
 
-try:
-    from importlib.metadata import PackageNotFoundError
-    from importlib.metadata import version as _version
-
-    __version__ = _version("fasm-toolkit")
-except PackageNotFoundError:  # pragma: no cover
-    __version__ = "0.1.3"
+__version__ = version("fasm-toolkit")

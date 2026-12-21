@@ -2,7 +2,7 @@
 
 A modern parser and manipulation toolkit for the FPGA Assembly (FASM) format.
 
-The parser is built on [Lark](https://github.com/lark-parser/lark). Every
+The parser and the writer are a Rust crate that other Rust tools can use. Every
 operation works on one set of typed, immutable lines. It replaces the original
 [`fasm`](https://github.com/chipsalliance/fasm) package. Code written for that
 package can import [`fasm_toolkit.old_fasm`](api.md#moving-from-fasm) instead.

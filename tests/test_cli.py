@@ -7,7 +7,7 @@ from typer.testing import CliRunner
 
 import fasm_toolkit.cli as cli_module
 from fasm_toolkit.cli import app
-from fasm_toolkit.parser import FasmValidationError
+from fasm_toolkit.errors import FasmValidationError
 
 runner = CliRunner()
 

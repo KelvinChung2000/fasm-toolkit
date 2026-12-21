@@ -44,6 +44,21 @@ jobs:
           .github/smoke-test.sh fasm-toolkit
           pytest
 
+  wheels:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - name: Build the wheel
+        run: uv build --wheel
+      - name: Run the installed CLI
+        shell: bash
+        run: .github/smoke-test.sh uvx --from dist/*.whl fasm-toolkit
+
   nix:
     strategy:
       fail-fast: false
@@ -62,4 +77,9 @@ jobs:
       - name: Run the non-flake build
         run: .github/smoke-test.sh "$(nix-build --no-out-link)/bin/fasm-toolkit"
       - name: Test, lint and type-check in the development shell
-        run: nix develop --command sh -c "pytest && ruff check && ruff format --check && ty check"
+        run: |
+          nix develop --command sh -c '
+            python -m venv --system-site-packages .venv && . .venv/bin/activate &&
+            maturin develop --locked && python -m pytest &&
+            ruff check && ruff format --check && ty check
+          '

@@ -6,10 +6,10 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import NamedTuple, Self
 
+from fasm_toolkit import _native
 from fasm_toolkit.errors import FasmValidationError
 
 _ESCAPED_CHARACTER = re.compile(r"\\(.)")
-_ANNOTATION_VALUE = re.compile(r'(?:[^"\\\n]|\\["\\])*')
 
 
 class ValueFormat(Enum):
@@ -28,17 +28,7 @@ class ValueFormat(Enum):
 
     def render(self, value: int, *, width: int) -> str:
         """Return ``value`` as FASM text. ``PLAIN`` text has no width."""
-        match self:
-            case ValueFormat.PLAIN:
-                return str(value)
-            case ValueFormat.VERILOG_HEX:
-                return f"{width}'h{value:X}"
-            case ValueFormat.VERILOG_DECIMAL:
-                return f"{width}'d{value}"
-            case ValueFormat.VERILOG_OCTAL:
-                return f"{width}'o{value:o}"
-            case ValueFormat.VERILOG_BINARY:
-                return f"{width}'b{value:b}"
+        return _native.value_to_str(value, width, self)
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,17 +128,7 @@ class FasmFeature(NamedTuple):
 
         Raises FasmValidationError if the text could not represent the feature.
         """
-        text, low, high, value, value_format = self
-        width = self.checked_width()
-        if high is not None:
-            text += f"[{high}:{low}]"
-        elif low is not None:
-            text += f"[{low}]"
-        if value_format is not None:
-            return f"{text} = {value_format.render(value, width=width)}"
-        if value != 1:
-            raise FasmValidationError(f"value {value} needs a value_format: {self}")
-        return text
+        return _native.feature_to_str(self)
 
 
 class Annotation(NamedTuple):
@@ -173,13 +153,7 @@ class Annotation(NamedTuple):
 
     def to_string(self) -> str:
         """Return FASM text. Raises FasmValidationError for an unescaped value."""
-        name, value = self
-        if _ANNOTATION_VALUE.fullmatch(value) is None:
-            raise FasmValidationError(
-                f"annotation {name} has an unescaped value {value!r}; "
-                f"build it with Annotation.from_text()"
-            )
-        return f'{name} = "{value}"'
+        return _native.annotation_to_str(self)
 
 
 class FasmLine(NamedTuple):
@@ -199,13 +173,4 @@ class FasmLine(NamedTuple):
 
     def to_string(self) -> str:
         """Return FASM text without a newline. A blank line gives an empty string."""
-        feature, annotations, comment = self
-        parts: list[str] = []
-        if feature is not None:
-            parts.append(feature.to_string())
-        if annotations:
-            texts = (annotation.to_string() for annotation in annotations)
-            parts.append(f"{{ {', '.join(texts)} }}")
-        if comment is not None:
-            parts.append(f"#{comment}")
-        return " ".join(parts)
+        return _native.line_to_str(self)

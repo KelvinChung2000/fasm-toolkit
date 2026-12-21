@@ -1,0 +1,21 @@
+[package]
+name = "fasm-toolkit"
+version.workspace = true
+description = "FPGA Assembly (FASM) model, parser and writer"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "../../README.md"
+keywords = ["fasm", "fpga", "eda", "bitstream", "parser"]
+categories = ["parser-implementations", "science"]
+
+[lib]
+name = "fasm"
+
+[dependencies]
+num-bigint.workspace = true
+thiserror.workspace = true
+winnow.workspace = true
+
+[dev-dependencies]
+rstest.workspace = true

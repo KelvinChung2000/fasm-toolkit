@@ -6,6 +6,7 @@ converted to and from the types of :mod:`fasm_toolkit`, which does the work.
 
 from collections.abc import Iterable, Iterator
 
+from fasm_toolkit import _native
 from fasm_toolkit.errors import FasmValidationError
 from fasm_toolkit.old_fasm import output
 from fasm_toolkit.old_fasm.model import (
@@ -80,7 +81,4 @@ def fasm_line_to_string(fasm_line: FasmLine, canonical: bool = False) -> Iterato
 
 def fasm_tuple_to_string(model: Iterable[FasmLine], canonical: bool = False) -> str:
     """Return the lines as FASM text, sorted and unique when ``canonical``."""
-    if not canonical:
-        return "\n".join(from_old_line(line).to_string() for line in model) + "\n"
-    texts = {text for line in model for text in fasm_line_to_string(line, canonical)}
-    return "\n".join(sorted(texts)) + "\n"
+    return _native.lines_to_str(map(from_old_line, model), canonical)

@@ -6,6 +6,7 @@ from typing import Self, overload
 
 from loguru import logger
 
+from fasm_toolkit import _native
 from fasm_toolkit._merge import LineMerger, SupportsLessThan
 from fasm_toolkit.model import FasmFeature, FasmLine
 
@@ -76,14 +77,7 @@ class FasmFile(Sequence[FasmLine]):
 
     def to_string(self, *, canonical: bool = False) -> str:
         """Return FASM text, with one sorted line per set bit when ``canonical``."""
-        if canonical:
-            texts = (
-                bit.to_string()
-                for feature in self.features()
-                for bit in feature.canonical_bits()
-            )
-            return "\n".join(sorted(set(texts))) + "\n"
-        return "\n".join(line.to_string() for line in self.lines) + "\n"
+        return _native.lines_to_str(self.lines, canonical)
 
     def canonical(self) -> Self:
         """Return one line per set bit, sorted and without duplicates."""

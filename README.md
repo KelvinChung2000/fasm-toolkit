@@ -7,7 +7,7 @@
 
 A modern parser and manipulation toolkit for the [FPGA Assembly (FASM)](https://fasm.readthedocs.io/) format.
 
-The parser is built on [Lark](https://github.com/lark-parser/lark). Every operation works on one set of typed, immutable lines. It replaces the original [`fasm`](https://github.com/chipsalliance/fasm) package, and code written for that package can [keep its function names](#moving-from-the-fasm-package).
+The parser and the writer are a Rust crate, [`crates/fasm`](crates/fasm), that other Rust tools can use without Python. Every operation works on one set of typed, immutable lines. It replaces the original [`fasm`](https://github.com/chipsalliance/fasm) package, and code written for that package can [keep its function names](#moving-from-the-fasm-package).
 
 ## Installation
 
@@ -110,7 +110,8 @@ New code should use the main API:
 
 The table compares `parse_file` with the ANTLR parser of the `fasm` package
 ([commit `2f57ccb`](https://github.com/openXC7/fasm/tree/2f57ccb)), without import time
-(median of 7 runs). The designs are in `tests/data/openxc7`.
+(median of 7 runs). The designs are in `tests/data/openxc7`. The
+fasm-toolkit times are from version 0.1.0, before its parser moved to Rust.
 
 | Design | Lines | ANTLR | fasm-toolkit | Speed-up |
 |---|---:|---:|---:|---:|
@@ -170,13 +171,19 @@ uv run pytest           # run the test suite
 uv run ruff check       # lint
 uv run ruff format      # format
 uv run ty check         # type-check the library
+cargo test -p fasm-toolkit                     # test the Rust crate
+cargo clippy --workspace --all-targets         # lint the Rust code
 uv sync --extra docs && uv run sphinx-build -b html docs docs/_build/html  # docs
 ```
 
+A build needs a [Rust toolchain](https://rustup.rs). `uv sync` and `uv run` build
+the native module again when a Rust file changes.
+
 Install the git hooks with `uv run pre-commit install`.
 
-With Nix, `nix develop` opens a shell with the dependencies, `pytest`, `ruff` and
-`ty`. `nix flake check` builds the package and runs the test suite.
+With Nix, `nix develop` opens a shell with the dependencies, the Rust toolchain,
+`maturin`, `pytest`, `ruff` and `ty`. Run `maturin develop` in a virtual
+environment there to build the native module. `nix flake check` builds the package and runs the test suite.
 
 The parity tests in `tests/test_parity.py` compare output against a reference
 `fasm` checkout in a sibling `../fasm` directory and are skipped when it is not
@@ -195,9 +202,9 @@ PyPI by GitHub Actions:
 - Commits to `master` use [Conventional Commits](https://www.conventionalcommits.org/)
   (`feat:`, `fix:`, ...). release-please opens and maintains a release PR with the
   next version and changelog.
-- Merging that PR tags the release, which triggers a build (`uv build`) and
-  publish (`uv publish`) to PyPI.
-- The version is derived from the git tag by `hatch-vcs`, so it never needs to be
+- Merging that PR tags the release, which triggers a build of the wheels
+  and the sdist, then `uv publish` to PyPI.
+- The version is in `Cargo.toml`. release-please raises it, so it never needs to be
   edited by hand.
 
 Publishing uses a PyPI
