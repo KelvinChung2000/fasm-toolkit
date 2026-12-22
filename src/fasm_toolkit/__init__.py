@@ -33,11 +33,13 @@ from fasm_toolkit.design import (
 )
 from fasm_toolkit.device import (
     Constant,
+    Footprint,
     NodeId,
     PinDirection,
     PipId,
     PipKind,
     PipName,
+    PortWire,
     SiteFeature,
     SiteId,
     SitePin,
@@ -67,6 +69,7 @@ from fasm_toolkit.errors import (
 )
 from fasm_toolkit.file import FasmFile
 from fasm_toolkit.lift import lift_design
+from fasm_toolkit.macros import Hdl, anchors, footprint, stub
 from fasm_toolkit.model import (
     Address,
     Annotation,
@@ -97,6 +100,8 @@ __all__ = [
     "FasmMergeError",
     "FasmSyntaxError",
     "FasmValidationError",
+    "Footprint",
+    "Hdl",
     "Header",
     "Instance",
     "Net",
@@ -107,6 +112,7 @@ __all__ = [
     "PipId",
     "PipKind",
     "PipName",
+    "PortWire",
     "Route",
     "Selection",
     "SiteFeature",
@@ -122,11 +128,13 @@ __all__ = [
     "Version",
     "Via",
     "WireId",
+    "anchors",
     "bits",
     "compile_design",
     "edit",
     "elaborate_design",
     "find_routes",
+    "footprint",
     "lift_design",
     "load_design",
     "merge_features",
@@ -135,6 +143,7 @@ __all__ = [
     "parse_design_file",
     "parse_file",
     "parse_string",
+    "stub",
     "upgrade_design",
 ]
 

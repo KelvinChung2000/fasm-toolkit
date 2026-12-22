@@ -1,9 +1,10 @@
+use crate::compile::check_site_type;
 use crate::fault::{Faults, Location, Sources, settled, sorted};
 use crate::macros::{
     Macros, Part, anchor_of, copy_names, macro_statement, parts_of_macro, ports_of,
 };
 use crate::relocation::{OutsideGrid, Relocation, SiteMisfit, WireMisfit};
-use crate::{DesignError, Device, Diagnostic, Fault, PinDirection, SiteId, WireId};
+use crate::{DesignError, Device, Diagnostic, Fault, PinDirection, PortWire, SiteId, WireId};
 use fasm::{
     Chain, CopyId, CopyRef, Design, Hop, Instance, InstanceStatement, Item, Link, Macro, Net,
     NetStatement, NetStatementKind, Pin, PipName, PlacedCopy, Placement, Port, PortPlace, PortRef,
@@ -12,7 +13,6 @@ use fasm::{
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::iter;
-use std::path::PathBuf;
 
 /// A design whose macros are written out.
 pub(crate) struct Elaborated<'a> {
@@ -37,52 +37,96 @@ pub(crate) fn expand<'a>(
     device: &Device,
 ) -> Result<Elaborated<'a>, DesignError> {
     check_parts(design, device)?;
-    let mut statements = (design.items.iter()).filter_map(macro_statement).peekable();
-    if statements.peek().is_none() {
+    if (design.items.iter()).all(|item| macro_statement(item).is_none()) {
         return Ok(Elaborated {
             design: Cow::Borrowed(design),
             unplaced: Vec::new(),
         });
     }
-    let mut faults = Faults::new(Sources::of(design));
-    if design.version() == Version::V1 {
-        for (statement, span) in statements {
-            faults.report(Fault::NeedsVersion2 { statement }, span);
-        }
-        return Err(sorted(faults.found));
-    }
-    let Some(macros) = Macros::read(design, &mut faults) else {
-        return Err(sorted(faults.found));
-    };
-    let mut elaborator = Elaborator {
-        device,
-        files: &design.files,
-        macros: &macros,
-        copies: Vec::new(),
-        found: faults.found,
-        nets: Vec::new(),
-        sites: HashMap::new(),
-    };
-    let items = elaborator.items(&macros.top, None);
-    let unplaced: Vec<_> = (macros.unplaced.iter())
-        .map(|parts| elaborator.items(parts, Some(Relocation::NONE)))
+    let (macros, found) = read_macros(design)?;
+    let mut elaborator = Elaborator::new(design, device, &macros, found);
+    let flat = elaborator.design(&macros.top, None);
+    let unplaced = (macros.unplaced.iter())
+        .map(|parts| elaborator.design(parts, Some(Relocation::NONE)))
         .collect();
-    let Elaborator { copies, found, .. } = elaborator;
-    settled(found)?;
-    let written = |items| Design {
-        header: design.header.clone(),
-        items,
-        files: design.files.clone(),
-        copies: copies.clone(),
-        included: Vec::new(),
-    };
+    settled(elaborator.found)?;
     Ok(Elaborated {
-        unplaced: unplaced.into_iter().map(written).collect(),
+        unplaced,
         design: Cow::Owned(Design {
             included: design.included.clone(),
-            ..written(items)
+            ..flat
         }),
     })
+}
+
+/// The macros of `design`, and the faults that leave enough of them to look for more.
+fn read_macros(design: &Design) -> Result<(Macros<'_>, Vec<Diagnostic>), DesignError> {
+    let mut faults = Faults::new(Sources::of(design));
+    if design.version() == Version::V1 {
+        for (statement, span) in design.items.iter().filter_map(macro_statement) {
+            faults.report(Fault::NeedsVersion2 { statement }, span);
+        }
+        settled(std::mem::take(&mut faults.found))?;
+    }
+    match Macros::read(design, &mut faults) {
+        Some(macros) => Ok((macros, faults.found)),
+        None => Err(sorted(faults.found)),
+    }
+}
+
+/// Something that the text of a macro names, at the place where elaboration put it. A macro
+/// can only move to where it finds the same.
+#[derive(Debug, Clone)]
+pub(crate) enum Need {
+    Site(SiteId),
+    Wire(WireId),
+    /// The pin of a port.
+    Pin {
+        site: SiteId,
+        name: String,
+    },
+}
+
+/// A macro that is written out alone. Its parts have its name before theirs.
+pub(crate) struct Alone<'a> {
+    pub(crate) source: &'a Macro,
+    pub(crate) design: Design,
+    /// The site that the text gives the anchor.
+    pub(crate) anchor: SiteId,
+    pub(crate) needs: Vec<Need>,
+    /// In the order of the text.
+    pub(crate) ports: Vec<PortWire>,
+}
+
+/// The macro `name`, written out alone at `site`, or where its text puts it.
+pub(crate) fn write_macro<'a>(
+    name: &str,
+    site: Option<SiteId>,
+    design: &'a Design,
+    device: &Device,
+) -> Result<Alone<'a>, DesignError> {
+    check_parts(design, device)?;
+    let (macros, found) = read_macros(design)?;
+    let source = macros.get(name).ok_or_else(|| macros.unknown(name))?;
+    let mut elaborator = Elaborator::new(design, device, &macros, found);
+    let alone = elaborator.alone(source, site);
+    settled(elaborator.found)?;
+    Ok(alone.expect("a macro without a fault is written out"))
+}
+
+/// Every macro of `design`, written out alone where its text puts it.
+pub(crate) fn write_macros<'a>(
+    design: &'a Design,
+    device: &Device,
+) -> Result<Vec<Alone<'a>>, DesignError> {
+    check_parts(design, device)?;
+    let (macros, found) = read_macros(design)?;
+    let mut elaborator = Elaborator::new(design, device, &macros, found);
+    let alone = (macros.sources.iter())
+        .filter_map(|source| elaborator.alone(source, None))
+        .collect();
+    settled(elaborator.found)?;
+    Ok(alone)
 }
 
 /// Fails if the device does not serve the part of the design or of a file that it includes.
@@ -348,19 +392,38 @@ fn states_driver(kind: &NetStatementKind) -> bool {
 
 struct Elaborator<'a, 'm> {
     device: &'m Device,
-    files: &'a [PathBuf],
+    source: &'a Design,
     macros: &'m Macros<'a>,
     copies: Vec<PlacedCopy>,
     found: Vec<Diagnostic>,
     nets: Vec<JoinedNet>,
     /// The sites of the instances in macros. One that is already a fault is `None`.
     sites: HashMap<String, Option<SiteId>>,
+    needs: Vec<Need>,
 }
 
-impl<'a> Elaborator<'a, '_> {
+impl<'a, 'm> Elaborator<'a, 'm> {
+    fn new(
+        source: &'a Design,
+        device: &'m Device,
+        macros: &'m Macros<'a>,
+        found: Vec<Diagnostic>,
+    ) -> Self {
+        Self {
+            device,
+            source,
+            macros,
+            copies: Vec::new(),
+            found,
+            nets: Vec::new(),
+            sites: HashMap::new(),
+            needs: Vec::new(),
+        }
+    }
+
     fn report(&mut self, fault: impl Into<Fault>, span: Option<&Span>) {
         let sources = Sources {
-            files: self.files,
+            files: &self.source.files,
             copies: &self.copies,
         };
         let location = span.map(|span| sources.locate(span));
@@ -383,22 +446,76 @@ impl<'a> Elaborator<'a, '_> {
         None
     }
 
-    /// The items of a design or, with a `relocation`, of a macro that is no copy.
-    fn items(&mut self, parts: &[Part<'a>], relocation: Option<Relocation>) -> Vec<Item> {
-        self.nets.clear();
-        self.sites.clear();
+    /// A design with the `parts` of a design or, with a `relocation`, of a macro that is no
+    /// copy.
+    fn design(&mut self, parts: &[Part<'a>], relocation: Option<Relocation>) -> Design {
         let scope = Scope {
             path: String::new(),
             copy: None,
             relocation,
             is_fixed: false,
         };
+        self.start();
         let slots = self.body(parts, &scope).slots;
+        self.written(slots)
+    }
+
+    /// `source` alone at `site`, or where its text puts it.
+    fn alone(&mut self, source: &'a Macro, site: Option<SiteId>) -> Option<Alone<'a>> {
+        let anchor = anchor_of(source)?;
+        let anchor = self.reporting(anchor.span.as_ref(), self.device.site(&anchor.site))?;
+        let relocation = Relocation::between(anchor, site.unwrap_or(anchor), self.device)
+            .map_err(|misfit| self.moved_site(misfit, anchor, &source.name));
+        let scope = Scope {
+            relocation: Some(self.reporting(source.span.as_ref(), relocation)?),
+            path: source.name.clone(),
+            copy: None,
+            is_fixed: false,
+        };
+        self.start();
+        let Body { slots, ports } = self.body(&parts_of_macro(source), &scope);
+        let ports = ports_of(source).filter_map(|(_, port)| {
+            let bound = ports.get(port.name.as_str())?.as_ref()?;
+            let has_driver = self.nets[self.owner(bound.net)].has_driver;
+            Some(PortWire {
+                name: port.name.clone(),
+                wire: bound.wire,
+                direction: match has_driver {
+                    true => PinDirection::Output,
+                    false => PinDirection::Input,
+                },
+            })
+        });
+        Some(Alone {
+            source,
+            anchor,
+            ports: ports.collect(),
+            design: self.written(slots),
+            needs: std::mem::take(&mut self.needs),
+        })
+    }
+
+    /// Forgets the design or the macro before.
+    fn start(&mut self) {
+        self.nets.clear();
+        self.sites.clear();
+        self.needs.clear();
+    }
+
+    /// A design with the items of `slots`, which has no macros.
+    fn written(&mut self, slots: Vec<Slot>) -> Design {
         let item = |slot| match slot {
             Slot::Item(item) => Some(item),
             Slot::Net(net) => self.joined(net).map(Item::Net),
         };
-        slots.into_iter().filter_map(item).collect()
+        let items = slots.into_iter().filter_map(item).collect();
+        Design {
+            header: self.source.header.clone(),
+            items,
+            files: self.source.files.clone(),
+            copies: self.copies.clone(),
+            included: Vec::new(),
+        }
     }
 
     /// The net at `place` with the statements of its members, unless it is a member itself.
@@ -488,6 +605,10 @@ impl<'a> Elaborator<'a, '_> {
         let name = scope.name(&instance.name);
         let site = self.site(&instance.site, scope);
         let site = self.reporting(span.as_ref(), site);
+        if let Some(site) = site {
+            let has_type = check_site_type(instance, site, self.device);
+            self.reporting(span.as_ref(), has_type);
+        }
         self.sites.insert(name.clone(), site);
         let mut statements = instance.statements.clone();
         for statement in &mut statements {
@@ -568,13 +689,15 @@ impl<'a> Elaborator<'a, '_> {
     }
 
     /// The site that a macro or the design calls `name`.
-    fn site(&self, name: &str, scope: &Scope) -> Result<SiteId, Stop> {
+    fn site(&mut self, name: &str, scope: &Scope) -> Result<SiteId, Stop> {
         let site = self.device.site(name)?;
         let Some(relocation) = scope.relocation else {
             return Ok(site);
         };
-        (relocation.site(site, self.device))
-            .map_err(|misfit| self.moved_site(misfit, site, &scope.path).into())
+        let moved = (relocation.site(site, self.device))
+            .map_err(|misfit| self.moved_site(misfit, site, &scope.path))?;
+        self.needs.push(Need::Site(moved));
+        Ok(moved)
     }
 
     fn moved_site(&self, misfit: SiteMisfit, site: SiteId, copy: &str) -> Fault {
@@ -622,7 +745,7 @@ impl<'a> Elaborator<'a, '_> {
 
     /// The wire that a macro calls `name` in `tile`.
     fn wire(
-        &self,
+        &mut self,
         tile: &str,
         name: &str,
         relocation: Relocation,
@@ -641,10 +764,11 @@ impl<'a> Elaborator<'a, '_> {
                     tile: device.tile_name(tile).to_owned(),
                 },
             })?;
+        self.needs.push(Need::Wire(moved));
         Ok(moved)
     }
 
-    fn wire_name(&self, tile: &str, name: &str, scope: &Scope) -> Result<WireName, Stop> {
+    fn wire_name(&mut self, tile: &str, name: &str, scope: &Scope) -> Result<WireName, Stop> {
         let Some(relocation) = scope.relocation else {
             return Ok(WireName {
                 tile: tile.to_owned(),
@@ -755,7 +879,7 @@ impl<'a> Elaborator<'a, '_> {
 
     /// `kind` with its new names. A route to every copy of an array becomes one route for each.
     fn net_statement(
-        &self,
+        &mut self,
         kind: &NetStatementKind,
         scope: &Scope,
         copies: &Copies<'a>,
@@ -781,7 +905,7 @@ impl<'a> Elaborator<'a, '_> {
     }
 
     fn route(
-        &self,
+        &mut self,
         route: &Route,
         scope: &Scope,
         copies: &Copies<'a>,
@@ -866,6 +990,7 @@ impl<'a> Elaborator<'a, '_> {
         let pin = match &port.at {
             PortPlace::Wire(name) => {
                 let wire = self.wire(&name.tile, &name.wire, relocation, scope)?;
+                self.move_port(net, port, PortPlace::Wire(self.device.wire_name(wire)));
                 return Ok(BoundPort {
                     net,
                     wire,
@@ -879,6 +1004,11 @@ impl<'a> Elaborator<'a, '_> {
         })?;
         let site = site.ok_or(Stop::Reported)?;
         let (wire, direction) = self.device.pin_and_direction(site, &pin.name)?;
+        self.needs.push(Need::Pin {
+            site,
+            name: pin.name.clone(),
+        });
+        self.move_port(net, port, PortPlace::Pin(pin.clone()));
         let joined = &mut self.nets[net];
         if direction == PinDirection::Output && !joined.has_driver {
             joined.has_driver = true;
@@ -889,6 +1019,13 @@ impl<'a> Elaborator<'a, '_> {
             wire,
             pin: Some((pin, direction)),
         })
+    }
+
+    fn move_port(&mut self, net: NetPlace, port: &Port, at: PortPlace) {
+        self.nets[net].net.port = Some(Port {
+            name: port.name.clone(),
+            at,
+        });
     }
 
     /// Joins the ports of each copy to those of the next one. The nets from `first` on are of

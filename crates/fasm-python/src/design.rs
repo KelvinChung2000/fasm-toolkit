@@ -68,7 +68,7 @@ fn place_of(span: &Option<Span>) -> (Option<u32>, u32) {
     (span.as_ref().map(|span| span.line), file.0)
 }
 
-fn unexpected(source: &Bound<'_, PyAny>, wanted: &str) -> PyErr {
+pub fn unexpected(source: &Bound<'_, PyAny>, wanted: &str) -> PyErr {
     PyTypeError::new_err(format!("{source:?} is not {wanted}"))
 }
 

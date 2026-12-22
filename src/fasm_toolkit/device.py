@@ -66,6 +66,30 @@ class SitePin:
 
 
 @dataclass(frozen=True, slots=True)
+class PortWire:
+    """A port of a macro, at the wire where a net outside joins it.
+
+    ``direction`` is ``OUTPUT`` if the driver of the net is in the macro.
+    """
+
+    name: str
+    wire: WireId
+    direction: PinDirection
+
+
+@dataclass(frozen=True, slots=True)
+class Footprint:
+    """What a macro uses of a device at one place, in the order of its text.
+
+    ``sites`` has the sites of its instances, then those that its PIPs pass through.
+    """
+
+    sites: tuple[SiteId, ...]
+    pips: tuple[PipId, ...]
+    ports: tuple[PortWire, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class PipName:
     """The names of a PIP from ``source`` to ``destination`` inside ``tile``."""
 

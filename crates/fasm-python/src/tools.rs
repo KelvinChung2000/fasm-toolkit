@@ -1,11 +1,12 @@
 use crate::convert::read_line;
-use crate::design::DesignTypes;
+use crate::design::{DesignTypes, unexpected};
 use crate::device::{DeviceTypes, PyDevice, UnknownNameError, device_error};
 use crate::{FasmValidationError, load_error};
 use fasm::Design;
 use fasm_device::{
-    DesignError, Device, LiftError, LiftWarning, NodeId, Occupancy, PipId, RouteSearch, Unroutable,
-    WireId, compile, elaborate, lift, occupy, upgrade,
+    DesignError, Device, Hdl, LiftError, LiftWarning, NodeId, Occupancy, PipId, RouteSearch,
+    SiteId, Unroutable, WireId, anchors, compile, elaborate, footprint, lift, occupy, stub,
+    upgrade,
 };
 use pyo3::intern;
 use pyo3::prelude::*;
@@ -111,6 +112,62 @@ pub fn elaborate_design<'py>(
     let device = &device.get().device;
     let elaborated = py.detach(|| elaborate(&design, device));
     types.design(&*elaborated.or_else(|error| Err(design_error(py, &error)?))?)
+}
+
+/// Return the sites where a macro can be placed.
+#[pyfunction(name = "anchors")]
+#[pyo3(signature = (name, design, *, device))]
+pub fn find_anchors<'py>(
+    name: &str,
+    design: &Bound<'py, PyAny>,
+    device: &Bound<'py, PyDevice>,
+) -> PyResult<Bound<'py, PyTuple>> {
+    let py = design.py();
+    let design = DesignTypes::load(py)?.read_design(design)?;
+    let device = &device.get().device;
+    let sites = py.detach(|| anchors(name, &design, device));
+    let sites = sites.or_else(|error| Err(design_error(py, &error)?))?;
+    PyTuple::new(py, sites.into_iter().map(|site| site.0))
+}
+
+/// Return what a macro uses of a device at one site.
+#[pyfunction(name = "footprint")]
+#[pyo3(signature = (name, design, *, anchor, device))]
+pub fn find_footprint<'py>(
+    name: &str,
+    design: &Bound<'py, PyAny>,
+    anchor: u32,
+    device: &Bound<'py, PyDevice>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let py = design.py();
+    let types = DeviceTypes::load(py)?;
+    let design = types.design.read_design(design)?;
+    let device = &device.get().device;
+    let found = py.detach(|| footprint(name, SiteId(anchor), &design, device));
+    types.footprint(&found.or_else(|error| Err(design_error(py, &error)?))?)
+}
+
+/// Return the text of one black box for each macro of a design.
+#[pyfunction(name = "stub")]
+#[pyo3(signature = (design, *, device, hdl))]
+pub fn write_stub(
+    design: &Bound<'_, PyAny>,
+    device: &Bound<'_, PyDevice>,
+    hdl: &Bound<'_, PyAny>,
+) -> PyResult<String> {
+    let py = design.py();
+    let member = (py.import(intern!(py, "fasm_toolkit.macros"))?).getattr(intern!(py, "Hdl"))?;
+    let hdl = if hdl.is(member.getattr(intern!(py, "VERILOG"))?) {
+        Hdl::Verilog
+    } else if hdl.is(member.getattr(intern!(py, "VHDL"))?) {
+        Hdl::Vhdl
+    } else {
+        return Err(unexpected(hdl, "an Hdl"));
+    };
+    let design = DesignTypes::load(py)?.read_design(design)?;
+    let device = &device.get().device;
+    let text = py.detach(|| stub(&design, device, hdl));
+    text.or_else(|error| Err(design_error(py, &error)?))
 }
 
 /// Return the version 2 form of a design.
@@ -291,6 +348,9 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(compile_design, module)?)?;
     module.add_function(wrap_pyfunction!(compile_file, module)?)?;
     module.add_function(wrap_pyfunction!(elaborate_design, module)?)?;
+    module.add_function(wrap_pyfunction!(find_anchors, module)?)?;
+    module.add_function(wrap_pyfunction!(find_footprint, module)?)?;
+    module.add_function(wrap_pyfunction!(write_stub, module)?)?;
     module.add_function(wrap_pyfunction!(upgrade_design, module)?)?;
     module.add_function(wrap_pyfunction!(occupy_design, module)?)?;
     module.add_function(wrap_pyfunction!(find_routes, module)?)?;

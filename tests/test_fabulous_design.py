@@ -3,7 +3,9 @@
 import lzma
 from collections import Counter
 from collections.abc import Iterable
+from contextlib import suppress
 from pathlib import Path
+from string import ascii_uppercase
 
 import pytest
 from conftest import DATA_DIR
@@ -12,13 +14,19 @@ from typer.testing import CliRunner
 from fasm_toolkit import (
     Address,
     Design,
+    DesignError,
     Device,
     FasmFile,
     FasmLine,
     Instance,
     Net,
+    SiteId,
+    UnknownNameError,
     Version,
+    anchors,
     compile_design,
+    elaborate_design,
+    footprint,
     lift_design,
     occupy,
     parse_design,
@@ -193,3 +201,59 @@ def test_copy_has_the_features_of_its_macro(
     }
     assert _settings(compile_design(copied, device=device)) == expected
     assert sum(expected.values()) == 31
+
+
+def _sites(device: Device) -> list[SiteId]:
+    """Return every site of the fabric, whose tiles are called ``X1Y8``."""
+    bels = [*ascii_uppercase, "TIEOFF", "CLK", "GND_DRV", "VCC_DRV"]
+    sites = []
+    for name in (f"X{x}Y{y}.{b}" for x in range(16) for y in range(16) for b in bels):
+        with suppress(UnknownNameError):
+            sites.append(device.site(name))
+    assert len(sites) == 1129
+    return sorted(sites)
+
+
+def _fits(source: Macro, site: str, *, lifted: Design, device: Device) -> bool:
+    place = Placement(macro_name="cells", name="u", sites=(site,))
+    try:
+        elaborate_design(
+            Design(header=lifted.header, items=(source, place)), device=device
+        )
+    except DesignError:
+        return False
+    return True
+
+
+def test_anchors_are_the_sites_where_the_macro_elaborates(
+    device: Device, lifted: Design
+) -> None:
+    source = _macro_of(lifted, "X1Y8")
+    design = Design(header=lifted.header, items=(source,))
+    sites = _sites(device)
+    fits = [
+        site
+        for site in sites
+        if _fits(source, device.site_name(site), lifted=lifted, device=device)
+    ]
+    found = anchors("cells", design, device=device)
+    assert found == tuple(fits)
+    assert len(found) == 84
+
+
+@pytest.mark.parametrize("tile", ["X1Y8", "X1Y10", "X2Y8"])
+def test_footprint_is_what_a_copy_occupies(
+    device: Device, lifted: Design, tile: str
+) -> None:
+    source = _macro_of(lifted, "X1Y8")
+    design = Design(header=lifted.header, items=(source,))
+    place = Placement(macro_name="cells", name="u", sites=(f"{tile}.A",))
+    copied = Design(header=lifted.header, items=(source, place))
+    used = occupy(copied, device=device)
+    found = footprint("cells", design, anchor=device.site(f"{tile}.A"), device=device)
+    assert sorted(found.sites) == sorted(used.sites)
+    assert {f"PIP {device.pip_name(pip)}" for pip in found.pips} == {
+        driver.split(" of net ")[0]
+        for driver in used.drivers.values()
+        if driver.startswith("PIP ")
+    }

@@ -1,12 +1,13 @@
 use super::{source_first, two_tile};
 use fasm::Design;
-use fasm_device::Device;
+use fasm_device::{DesignError, Device};
 use himbaechel_chipdb::chipdb::FormatVersion;
 
 /// The names that differ between the two fabrics. A text calls them `PART`, `TILE`,
 /// `MIX_SITE`, `PAD_SITE`, `MIX_NAME` and `KIND`, and the feature of a PIP `source>destination`.
 /// In a grid, the inner tiles are `TILE1` to `TILE4` with the sites `MIX1` and `PAD1` to `MIX4`
-/// and `PAD4`, and the last tile is `LAST` with `LAST_SITE` in the place of `MIX`.
+/// and `PAD4`. The first tile has the site `MIX0`, and the last tile is `LAST` with `LAST_SITE`
+/// in the place of `MIX`.
 pub struct Names {
     file: fn(FormatVersion) -> Vec<u8>,
     words: &'static [(&'static str, &'static str)],
@@ -44,6 +45,7 @@ pub const COLUMN: Names = Names {
     words: &[
         ("PART", "part-1"),
         ("TILE", "INT_X0Y"),
+        ("MIX0", "MIX_X0Y0"),
         ("MIX1", "MIX_X0Y1"),
         ("MIX2", "MIX_X0Y2"),
         ("MIX3", "MIX_X0Y3"),
@@ -69,6 +71,7 @@ pub const ROW: Names = Names {
         ("TILE2", "X2Y0"),
         ("TILE3", "X3Y0"),
         ("TILE4", "X4Y0"),
+        ("MIX0", "X0Y0.M"),
         ("MIX1", "X1Y0.M"),
         ("MIX2", "X2Y0.M"),
         ("MIX3", "X3Y0.M"),
@@ -85,6 +88,35 @@ pub const ROW: Names = Names {
     ],
     source_first: true,
 };
+
+/// A cell that is written in the first inner tile. `co` is on one node with `ci` of a copy in
+/// the next tile, and `en` is an input that the first inner tile can drive.
+pub const CELL: &str = "\
+macro \"cell\" anchor \"mix\" {
+  inst \"mix\" MIX at MIX1 {
+    attr CLOCK = RISING
+  }
+  inst \"pad\" PAD at PAD1 {
+  }
+  net \"ci\" port \"ci\" at \"mix\" I0 {
+  }
+  net \"en\" port \"en\" at \"mix\" I1 {
+  }
+  net \"co\" port \"co\" at TILE1 MEET {
+    route \"pad\" Z -> TILE1 TWIN0 -> MEET
+  }
+}
+";
+
+/// A macro `m` with `parts`, anchored at a `MIX` in the first inner tile.
+pub fn anchored(parts: &str) -> String {
+    format!("macro \"m\" anchor \"a\" {{\ninst \"a\" MIX at MIX1 {{\n}}\n{parts}\n}}\n")
+}
+
+pub fn codes(error: &DesignError) -> Vec<&'static str> {
+    let codes = error.diagnostics.iter().map(|found| found.fault.code());
+    codes.collect()
+}
 
 impl Names {
     pub fn device(&self) -> Device {

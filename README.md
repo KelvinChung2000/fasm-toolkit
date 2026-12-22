@@ -239,6 +239,55 @@ A fault in a copy names the line in the macro and the `place` line, such as
 `file` if the line is in an included file. A macro that nothing places is checked where it is
 written. `upgrade` does not take macros, so run `elaborate` first.
 
+### Macros in synthesis and in place and route
+
+`stub` writes a black box for each macro, so that a synthesis tool leaves it alone. Choose
+`--verilog` or `--vhdl`:
+
+```
+fasm-toolkit stub bus.fasmpp --chipdb chipdb.bin --verilog > bus_stub.v
+```
+
+```verilog
+(* blackbox *)
+module segment (
+  input en,
+  output [0:0] q
+);
+endmodule
+```
+
+The ports `a[0]` to `a[3]` become the bus `a`, and every bit from 0 must be there. A port is an
+output if the driver of its net is in the macro. A name that the language does not allow is
+escaped, such as `\cpu/alu ` in Verilog and `\cpu/alu\` in VHDL. The Yosys plugin of GHDL keeps
+the backslashes as part of an escaped name.
+
+`query anchors` lists the sites where a macro can be placed:
+
+```
+fasm-toolkit query anchors segment bus.fasmpp --chipdb chipdb.bin
+```
+
+Python has both, and the sites, PIPs and ports of a macro at one of these sites:
+
+```python
+from pathlib import Path
+
+from fasm_toolkit import Device, Hdl, anchors, footprint, load_design, stub
+
+device = Device.open(Path("chipdb.bin"))
+design = load_design(Path("bus.fasmpp"))
+verilog = stub(design, device=device, hdl=Hdl.VERILOG)
+site = anchors("segment", design, device=device)[0]
+used = footprint("segment", design, anchor=site, device=device)
+for port in used.ports:
+    print(port.name, port.direction.name)
+```
+
+`anchors` compares the sites, wires and ports that the macro names, but not the PIPs of its
+routes. A route can have no path at such a site, where wires reach other tiles. `footprint` and
+`compile` then raise an error that names the step.
+
 ### Version 1
 
 A file that starts with `fasmpp 1` has no `attr`, `lut` and `route`, and none of the statements
@@ -302,8 +351,8 @@ for pip in device.uphill(node):
 error if they are not known.
 `device.luts(site)` and `device.settings(site)` return the LUTs and the settings of a site,
 and `device.lut` and `device.setting` find one by its name.
-`compile_design`, `elaborate_design`, `lift_design`, `upgrade_design`, `occupy` and
-`find_routes` take the same `Device`.
+`compile_design`, `elaborate_design`, `lift_design`, `upgrade_design`, `occupy`,
+`find_routes`, `anchors`, `footprint` and `stub` take the same `Device`.
 
 ### Adding FASM names
 

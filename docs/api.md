@@ -71,6 +71,13 @@
    :members:
 ```
 
+## Macros
+
+```{eval-rst}
+.. automodule:: fasm_toolkit.macros
+   :members:
+```
+
 ## Devices
 
 A device comes from a nextpnr-himbaechel chip database that has FASM names. No published

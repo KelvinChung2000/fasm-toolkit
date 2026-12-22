@@ -1,8 +1,9 @@
 use crate::convert::{LineTypes, read_feature};
 use crate::design::DesignTypes;
 use fasm_device::{
-    ChipDbError, Device, DeviceError, LoadError, Lut, NodeId, PinDirection, PipId, PipKind,
-    PipName, SetFeature, Setting, SettingKind, SiteId, Target, TileId, Unsupported, WireId,
+    ChipDbError, Device, DeviceError, Footprint, LoadError, Lut, NodeId, PinDirection, PipId,
+    PipKind, PipName, SetFeature, Setting, SettingKind, SiteId, Target, TileId, Unsupported,
+    WireId,
 };
 use pyo3::intern;
 use pyo3::prelude::*;
@@ -52,6 +53,8 @@ pub struct DeviceTypes<'py> {
     pip_name: Bound<'py, PyAny>,
     kinds: [Bound<'py, PyAny>; 5],
     directions: [Bound<'py, PyAny>; 2],
+    port_wire: Bound<'py, PyAny>,
+    footprint: Bound<'py, PyAny>,
 }
 
 impl<'py> DeviceTypes<'py> {
@@ -76,6 +79,8 @@ impl<'py> DeviceTypes<'py> {
                 direction.getattr(intern!(py, "INPUT"))?,
                 direction.getattr(intern!(py, "OUTPUT"))?,
             ],
+            port_wire: device.getattr(intern!(py, "PortWire"))?,
+            footprint: device.getattr(intern!(py, "Footprint"))?,
         })
     }
 
@@ -102,6 +107,19 @@ impl<'py> DeviceTypes<'py> {
             PinDirection::Input => 0,
             PinDirection::Output => 1,
         }]
+    }
+
+    pub fn footprint(&self, footprint: &Footprint) -> PyResult<Bound<'py, PyAny>> {
+        let py = self.footprint.py();
+        let ports: Vec<_> = (footprint.ports.iter())
+            .map(|port| {
+                let direction = self.direction(port.direction);
+                (self.port_wire).call1((&port.name, port.wire.raw(), direction))
+            })
+            .collect::<PyResult<_>>()?;
+        let sites = PyTuple::new(py, footprint.sites.iter().map(|site| site.0))?;
+        let pips = PyTuple::new(py, footprint.pips.iter().map(|pip| pip.raw()))?;
+        (self.footprint).call1((sites, pips, PyTuple::new(py, ports)?))
     }
 
     fn features(&self, features: &[SetFeature]) -> PyResult<Bound<'py, PyTuple>> {

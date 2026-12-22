@@ -31,6 +31,7 @@ from fasm_toolkit.errors import (
     FasmValidationError,
 )
 from fasm_toolkit.lift import lift_design
+from fasm_toolkit.macros import Hdl, anchors, stub
 from fasm_toolkit.parser import parse_file
 from fasm_toolkit.router import find_routes
 
@@ -40,7 +41,8 @@ app = typer.Typer(
     no_args_is_help=True,
 )
 query_app = typer.Typer(
-    help="List the PIPs around a wire, or the routes between two pins.",
+    help="List the PIPs around a wire, the routes between two pins, or the sites where "
+    "a macro fits.",
     no_args_is_help=True,
 )
 app.add_typer(query_app, name="query")
@@ -219,6 +221,25 @@ def elaborate(file: DesignArg, chipdb: ChipdbOpt) -> None:
     typer.echo(text, nl=False)
 
 
+@app.command(name="stub")
+def stub_command(
+    file: DesignArg,
+    chipdb: ChipdbOpt,
+    verilog: Annotated[
+        bool, typer.Option("--verilog", help="Write Verilog modules.")
+    ] = False,
+    vhdl: Annotated[bool, typer.Option("--vhdl", help="Write VHDL entities.")] = False,
+) -> None:
+    """Write a black box for each macro of a FASM++ design, to instantiate it in HDL."""
+    if verilog == vhdl:
+        raise typer.BadParameter("give one of --verilog and --vhdl")
+    with _exit_on_faults(file, as_json=False):
+        device = Device.open(chipdb)
+        hdl = Hdl.VERILOG if verilog else Hdl.VHDL
+        text = stub(load_design(file), device=device, hdl=hdl)
+    typer.echo(text, nl=False)
+
+
 @app.command()
 def upgrade(file: DesignArg, chipdb: ChipdbOpt) -> None:
     """Rewrite a FASM++ design as version 2, with routes and settings."""
@@ -290,6 +311,23 @@ def uphill(tile: TileArg, wire: WireArg, chipdb: ChipdbOpt) -> None:
     with _exit_on_fasm_error():
         device, node = _open_node(chipdb, tile=tile, wire=wire)
         _print_pips(device, device.uphill(node))
+
+
+@query_app.command(name="anchors")
+def anchors_command(
+    macro: Annotated[str, typer.Argument(help="Name of a macro in the file.")],
+    file: DesignArg,
+    chipdb: ChipdbOpt,
+) -> None:
+    """List the sites where a macro can be placed, one on each line.
+
+    The sites and wires that the macro names are there. PIPs are not compared, so
+    compile can still find a route that does not fit.
+    """
+    with _exit_on_faults(file, as_json=False):
+        device = Device.open(chipdb)
+        sites = anchors(macro, load_design(file), device=device)
+    typer.echo("\n".join(map(device.site_name, sites)))
 
 
 def _pin_node(

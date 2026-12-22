@@ -367,6 +367,37 @@ pub enum Fault {
     ShortChain(String),
     #[error("`chain` joins {from} ports to {to}. Give both sides the same number")]
     UnevenChain { from: u64, to: u64 },
+    #[error("the design has no macros, so it has no black boxes. Add a `macro`")]
+    NoMacros,
+    #[error(
+        "macro {} has the port {} and a bus with the same name. Rename one of them",
+        Repr(.name),
+        Repr(.port)
+    )]
+    ScalarAndBus { name: String, port: String },
+    #[error(
+        "bus {} of macro {} has no port {}. Number the ports of a bus from 0 without a gap",
+        Repr(.bus),
+        Repr(.name),
+        Repr(&format!("{bus}[{missing}]"))
+    )]
+    BusGap {
+        name: String,
+        bus: String,
+        missing: u32,
+    },
+    #[error(
+        "bus {} of macro {} has inputs and outputs. Give the outputs a bus of their own",
+        Repr(.bus),
+        Repr(.name)
+    )]
+    MixedBus { name: String, bus: String },
+    #[error(
+        "Verilog and VHDL tools cannot read the name {}. Rename it with visible ASCII characters \
+         and no spaces",
+        Repr(.0)
+    )]
+    UnwritableHdlName(String),
     #[error(
         "the design has no header. Start it with `fasmpp {}` and a `design` line, or lift it if \
          it is the FASM of nextpnr",
@@ -554,6 +585,11 @@ impl Fault {
             Self::OpenChain { .. } => "open-chain",
             Self::ShortChain(_) => "short-chain",
             Self::UnevenChain { .. } => "uneven-chain",
+            Self::NoMacros => "no-macros",
+            Self::ScalarAndBus { .. } => "scalar-and-bus",
+            Self::BusGap { .. } => "bus-gap",
+            Self::MixedBus { .. } => "mixed-bus",
+            Self::UnwritableHdlName(_) => "unwritable-hdl-name",
             Self::NoHeader => "no-header",
             Self::WrongPart { .. } => "wrong-part",
             Self::Device(error) => error.code(),

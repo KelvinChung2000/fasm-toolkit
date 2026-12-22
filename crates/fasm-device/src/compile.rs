@@ -141,6 +141,24 @@ struct Compiler<'a, 'd> {
     nets: Vec<RoutedNet<'a>>,
 }
 
+/// Fails if `site`, which is for `instance`, has another type than the text says.
+pub(crate) fn check_site_type(
+    instance: &Instance,
+    site: SiteId,
+    device: &Device,
+) -> Result<(), Box<Fault>> {
+    let actual = device.site_type(site);
+    if actual == instance.site_type {
+        return Ok(());
+    }
+    Err(Fault::WrongSiteType {
+        site: device.site_name(site).to_owned(),
+        actual: actual.to_owned(),
+        expected: instance.site_type.clone(),
+    }
+    .into())
+}
+
 /// The line that names the part of the FASM, and is not a feature.
 fn part_stamp(part: &str) -> Line {
     Line {
@@ -176,15 +194,8 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
         let Some(site) = self.faults.reporting(span, found) else {
             return;
         };
-        let actual = self.device.site_type(site);
-        if actual != instance.site_type {
-            let fault = Fault::WrongSiteType {
-                site: instance.site.clone(),
-                actual: actual.to_owned(),
-                expected: instance.site_type.clone(),
-            };
-            self.faults.report(fault, span);
-        }
+        let has_type = check_site_type(instance, site, self.device);
+        self.faults.reporting(span, has_type);
         if self.placement.add(instance, site) {
             let fault = Fault::PlacedTwice {
                 instance: instance.name.clone(),

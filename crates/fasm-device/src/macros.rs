@@ -137,6 +137,8 @@ enum Visit {
 /// The macros of a design. None of them places itself.
 pub(crate) struct Macros<'a> {
     by_name: HashMap<&'a str, &'a Macro>,
+    /// In the order of the text.
+    pub(crate) sources: Vec<&'a Macro>,
     /// The parts of the design itself.
     pub(crate) top: Vec<Part<'a>>,
     /// The parts of each macro that nothing places.
@@ -164,24 +166,24 @@ impl<'a> Macros<'a> {
         let mut names = Names::new(Named::Macro);
         let mut macros = Self {
             by_name: HashMap::new(),
+            sources,
             top: parts_of_design(design),
             unplaced: Vec::new(),
         };
-        for source in &sources {
+        for source in &macros.sources {
             if names.add(source.name.clone(), source.span.as_ref(), faults) {
                 macros.by_name.insert(&source.name, source);
             }
         }
-        let bodies: Vec<_> = sources
-            .iter()
+        let bodies: Vec<_> = (macros.sources.iter())
             .map(|source| parts_of_macro(source))
             .collect();
         macros.check_design(faults);
-        for (source, parts) in iter::zip(&sources, &bodies) {
+        for (source, parts) in iter::zip(&macros.sources, &bodies) {
             macros.check_places(parts, faults);
             check_macro(source, faults);
         }
-        if macros.has_cycles(&sources, faults) {
+        if macros.has_cycles(faults) {
             return None;
         }
         let placed: HashSet<_> = (iter::once(&macros.top).chain(&bodies).flatten())
@@ -190,7 +192,7 @@ impl<'a> Macros<'a> {
                 _ => None,
             })
             .collect();
-        macros.unplaced = (iter::zip(&sources, bodies))
+        macros.unplaced = (iter::zip(&macros.sources, bodies))
             .filter(|(source, _)| !placed.contains(source.name.as_str()))
             .map(|(_, parts)| parts)
             .collect();
@@ -199,6 +201,15 @@ impl<'a> Macros<'a> {
 
     pub(crate) fn get(&self, name: &str) -> Option<&'a Macro> {
         self.by_name.get(name).copied()
+    }
+
+    pub(crate) fn unknown(&self, name: &str) -> Fault {
+        let mut known: Vec<_> = self.by_name.keys().map(|&name| name.to_owned()).collect();
+        known.sort_unstable();
+        Fault::UnknownMacro {
+            name: name.to_owned(),
+            known,
+        }
     }
 
     fn check_design(&self, faults: &mut Faults<'a>) {
@@ -225,19 +236,16 @@ impl<'a> Macros<'a> {
             let span = place.span.as_ref();
             (copy_names(place).into_iter()).all(|name| names.add(name, span, faults));
             if self.get(&place.macro_name).is_none() {
-                let mut known: Vec<_> = self.by_name.keys().map(|&name| name.to_owned()).collect();
-                known.sort_unstable();
-                let name = place.macro_name.clone();
-                faults.report(Fault::UnknownMacro { name, known }, span);
+                faults.report(self.unknown(&place.macro_name), span);
             }
         }
     }
 
     /// Reports each `place` that makes a macro place itself.
-    fn has_cycles(&self, sources: &[&'a Macro], faults: &mut Faults<'a>) -> bool {
+    fn has_cycles(&self, faults: &mut Faults<'a>) -> bool {
         let before = faults.found.len();
         let mut visits = HashMap::new();
-        for source in sources {
+        for source in &self.sources {
             self.find_cycles(source, &mut visits, &mut Vec::new(), faults);
         }
         faults.found.len() > before

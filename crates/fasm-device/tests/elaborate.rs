@@ -5,26 +5,7 @@ use std::borrow::Cow;
 use std::fs;
 
 mod common;
-use common::names::{COLUMN, Names, ROW};
-
-/// A cell that is written in the first inner tile. `co` is on one node with `ci` of a copy in
-/// the next tile, and `en` is an input that the first inner tile can drive.
-const CELL: &str = "\
-macro \"cell\" anchor \"mix\" {
-  inst \"mix\" MIX at MIX1 {
-    attr CLOCK = RISING
-  }
-  inst \"pad\" PAD at PAD1 {
-  }
-  net \"ci\" port \"ci\" at \"mix\" I0 {
-  }
-  net \"en\" port \"en\" at \"mix\" I1 {
-  }
-  net \"co\" port \"co\" at TILE1 MEET {
-    route \"pad\" Z -> TILE1 TWIN0 -> MEET
-  }
-}
-";
+use common::names::{CELL, COLUMN, Names, ROW, anchored, codes};
 
 const SOURCE: &str = "inst \"src\" MIX at MIX1 {\n}\ninst \"in\" PAD at PAD1 {\n}\n";
 
@@ -34,16 +15,6 @@ fn inputs(first: &str, all: &str) -> String {
         "net \"carry\" {{\n  route \"in\" Z -> TILE1 TWIN0 -> MEET -> port \"{first}\" \"ci\"\n}}\n\
          net \"on\" {{\n  route \"src\" O -> TILE1 TAP_OUT -> port \"{all}\" \"en\"\n}}\n"
     )
-}
-
-/// A macro `m` with `parts`, anchored at a `MIX` in the first inner tile.
-fn anchored(parts: &str) -> String {
-    format!("macro \"m\" anchor \"a\" {{\ninst \"a\" MIX at MIX1 {{\n}}\n{parts}\n}}\n")
-}
-
-fn codes(error: &DesignError) -> Vec<&'static str> {
-    let codes = error.diagnostics.iter().map(|found| found.fault.code());
-    codes.collect()
 }
 
 fn ports_of(source: &Macro) -> impl Iterator<Item = &Port> {
@@ -524,6 +495,12 @@ fn names_that_do_not_fit(
     "MIX2, LAST_SITE",
     "line 8: site MIX1 of copy 'u[1]' is a MIX, but moves to LAST_SITE, which is a KNOB. Choose another site for the copy",
     "moved-site-type"
+)]
+#[case::site_of_another_type_than_the_text_says(
+    anchored("inst \"b\" MIX at PAD1 {\n}"),
+    "MIX2",
+    "line 6 (via place \"u\" on line 9): site PAD2 is a PAD, not a MIX",
+    "wrong-site-type"
 )]
 #[case::anchor_at_an_unknown_site(
     anchored(""),
