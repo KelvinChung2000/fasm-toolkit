@@ -255,6 +255,7 @@ def test_site_lists_its_luts(device: Device, source_first: Device) -> None:
         outputs=(
             LutOutput(name="O6", inputs=("A1", "A2")),
             LutOutput(name="O5", inputs=("A1",)),
+            LutOutput(name="HIGH", inputs=("A1",), first_bit=2),
         ),
     )
     assert device.luts(site) == (lut,)

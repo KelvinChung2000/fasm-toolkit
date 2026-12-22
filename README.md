@@ -158,6 +158,10 @@ network.
   `&`, `^` and `|`. A function has at most 256 levels of `~` and parentheses.
 - LUT equations and the number of the same LUT may stand side by side. `compile` rejects
   them if they disagree on an entry of the table, and otherwise writes one line.
+- A LUT may give two functions, such as `lut ALUT O5 = A1 & A2` beside `lut ALUT O6 = A3`. The
+  output with fewer inputs has the entries where the other inputs are low, if the other equation
+  does not depend on those inputs. That equation holds while they are high, so `compile` rejects
+  a net at such an input unless it is a `vcc` net.
 - Any other line is FASM. Its feature name leaves out the tile and site prefix.
 - A site name may have dots, such as `X1Y2.A`.
 - Plain FASM lines are allowed anywhere outside a net.

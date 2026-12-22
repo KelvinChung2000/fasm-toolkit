@@ -11,6 +11,15 @@ fn ones(width: u64) -> BigUint {
     (BigUint::from(1u8) << width) - 1u8
 }
 
+/// The entries of a table over `inputs` inputs where the one at `place` is high.
+fn high_entries(place: usize, inputs: usize) -> BigUint {
+    let mut entries = BigUint::ZERO;
+    for entry in (0..1u64 << inputs).filter(|entry| entry >> place & 1 == 1) {
+        entries.set_bit(entry, true);
+    }
+    entries
+}
+
 /// The statement that gives bits of a word.
 #[derive(Debug, Clone)]
 pub(crate) enum Giver<'a> {
@@ -86,6 +95,49 @@ impl<'a> Claim<'a> {
         }
     }
 
+    /// The inputs that must be high if this equation leaves the entries of `other` to it, or
+    /// `None` if both hold as written. This one can if it does not depend on the inputs that
+    /// only it has, and `other` has the entries where they are low.
+    pub(crate) fn inputs_above(&self, other: &Claim<'a>) -> Option<Vec<&'a str>> {
+        let (
+            Giver::Equation { lut, output },
+            Giver::Equation {
+                lut: other_lut,
+                output: smaller,
+            },
+        ) = (&self.giver, &other.giver)
+        else {
+            return None;
+        };
+        if lut != other_lut
+            || self.given == other.given
+            || &self.given & &other.given != other.given
+        {
+            return None;
+        }
+        let inputs = output.inputs.iter().enumerate();
+        inputs
+            .filter(|(_, input)| !smaller.inputs.contains(input))
+            .map(|(place, input)| {
+                let high = high_entries(place, output.inputs.len()) << output.first_bit;
+                let changes = (&self.value ^ (&self.value >> (1u64 << place))) & &self.given;
+                let is_free = &changes & &high == changes && &high & &other.given == BigUint::ZERO;
+                is_free.then_some(input.as_str())
+            })
+            .collect()
+    }
+
+    /// The lowest bit that both give and that is not the same.
+    pub(crate) fn first_difference(&self, other: &Claim<'_>) -> Option<u64> {
+        ((&self.value ^ &other.value) & &self.given & &other.given).trailing_zeros()
+    }
+
+    /// Gives nothing for the bits of `entries` any more.
+    pub(crate) fn leave(&mut self, entries: &BigUint) {
+        self.given ^= &self.given & entries;
+        self.value &= &self.given;
+    }
+
     fn entry(&self, bit: u64) -> Option<TableEntry> {
         let Giver::Equation { output, .. } = &self.giver else {
             return None;
@@ -130,8 +182,7 @@ impl<'a> Words<'a> {
     ) -> Result<(), Box<Fault>> {
         let claims = (self.words.get(&feature)).map_or(&[][..], |word| &word.claims);
         for other in claims {
-            let differing = (&other.value ^ &claim.value) & &other.given & &claim.given;
-            if let Some(bit) = differing.trailing_zeros() {
+            if let Some(bit) = claim.first_difference(other) {
                 return Err(Fault::WordConflict {
                     statement: claim.giver.to_string(),
                     other: other.giver.to_string(),
@@ -186,8 +237,7 @@ pub(crate) fn table<'e>(
     function: &'e Expression,
     inputs: &[String],
 ) -> Result<BigUint, Vec<&'e str>> {
-    let entries = 1u64 << inputs.len();
-    let all = ones(entries);
+    let all = ones(1 << inputs.len());
     let mut unknown = Vec::new();
     let mut values: Vec<BigUint> = Vec::new();
     for part in function.postorder() {
@@ -203,11 +253,7 @@ pub(crate) fn table<'e>(
                     values.push(BigUint::ZERO);
                     continue;
                 };
-                let mut value = BigUint::ZERO;
-                for entry in (0..entries).filter(|entry| entry >> place & 1 == 1) {
-                    value.set_bit(entry, true);
-                }
-                value
+                high_entries(place, inputs.len())
             }
             Expression::Not(_) => operand() ^ &all,
             Expression::And(..) => operand() & operand(),

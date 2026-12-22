@@ -1,12 +1,14 @@
 use crate::device::FeatureId;
 use crate::elaborate::{Elaborated, expand};
 use crate::fault::{Faults, Sources, settled, settled_but_open, sorted};
-use crate::flat::{Driver, FlatItem, FlatNet, InstancePart, Placed, Placement, StartWire, flatten};
+use crate::flat::{
+    Driver, FlatItem, FlatNet, HighInput, InstancePart, Placed, Placement, StartWire, flatten,
+};
 use crate::reserve::{Bound, Reservations, file_of};
 use crate::words::{Claim, Words};
 use crate::{
-    DesignError, Device, DeviceError, Diagnostic, Fault, NodeId, PipId, PipKind, Repr, SiteId,
-    WireDriver, WireId,
+    Constant, DesignError, Device, DeviceError, Diagnostic, Fault, NodeId, PipId, PipKind, Repr,
+    SiteId, WireDriver, WireId,
 };
 use fasm::{Annotation, Design, Instance, Item, Line, Pin, PipName, SetFeature, Span, Version};
 use num_bigint::BigUint;
@@ -620,7 +622,52 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
         (stamp.into_iter())
             .chain((flat.items.into_iter()).flat_map(|item| compiler.lines(item)))
             .for_each(write);
+        compiler.check_high_inputs(&flat.high_inputs);
         compiler
+    }
+
+    /// Reports a net that uses one of `inputs`, unless it is a `vcc` net. The net of a port may
+    /// be part of one.
+    fn check_high_inputs(&mut self, inputs: &[HighInput<'_>]) {
+        let device = self.device;
+        let node = |input: &HighInput<'_>| {
+            let wire = device.pin(input.site, input.input);
+            device.node(wire.expect("an input of a LUT is a pin of its site"))
+        };
+        let nodes: HashSet<_> = inputs.iter().map(node).collect();
+        if nodes.is_empty() {
+            return;
+        }
+        let mut users: HashMap<NodeId, &str> = HashMap::new();
+        for net in &self.nets {
+            if matches!(
+                net.driver,
+                Driver::Constant(Constant::Vcc) | Driver::Port { .. }
+            ) {
+                continue;
+            }
+            let sinks = (net.sinks.iter())
+                .filter_map(|sink| self.placement.pin(sink.part, device).ok())
+                .map(|wire| device.node(wire));
+            let used = (net.roots.iter().copied())
+                .chain(net.arcs.iter().map(|arc| arc.destination))
+                .chain(sinks);
+            for node in used.filter(|node| nodes.contains(node)) {
+                users.entry(node).or_insert(net.net);
+            }
+        }
+        for high in inputs {
+            if let Some(&net) = users.get(&node(high)) {
+                let fault = Fault::LutInputNotHigh {
+                    site: device.site_name(high.site).to_owned(),
+                    lut: high.lut.name.clone(),
+                    output: high.lut.output.clone(),
+                    input: high.input.to_owned(),
+                    net: net.to_owned(),
+                };
+                self.faults.report(fault, high.lut.span.as_ref());
+            }
+        }
     }
 }
 

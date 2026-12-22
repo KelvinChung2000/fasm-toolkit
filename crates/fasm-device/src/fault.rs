@@ -698,6 +698,19 @@ pub enum Fault {
         known: Vec<String>,
     },
     #[error(
+        "output {output} of LUT {lut} of site {site} is right only while input {input} is high, \
+         but net {} uses that pin. Tie {input} to a `vcc` net, or write {input} in the \
+         equation, such as `{input} & f | ~{input} & g`",
+        Repr(.net)
+    )]
+    LutInputNotHigh {
+        site: String,
+        lut: String,
+        output: String,
+        input: String,
+        net: String,
+    },
+    #[error(
         "`{statement}` and `{other}`{} disagree on bit {bit} of {feature}{}. Change one of them",
         located(.other_place),
         table_entry(.entry)
@@ -787,6 +800,7 @@ impl Fault {
             Self::SettingTwice { .. } => "setting-twice",
             Self::UnknownLutOutput { .. } => "unknown-lut-output",
             Self::UnknownLutInput { .. } => "unknown-lut-input",
+            Self::LutInputNotHigh { .. } => "lut-input-not-high",
             Self::WordConflict { .. } => "word-conflict",
             Self::BitConflict { .. } => "bit-conflict",
         }

@@ -93,6 +93,63 @@ fn lut_of_each_size_compiles(
     fabric.assert_fasm(&format!("inst \"i\" {site} {{\n  {statement}\n}}\n"), fasm);
 }
 
+/// `O5` is the half of `O6` where `A2` is low, and `HIGH` is the half where it is high.
+fn slice(equations: &str) -> String {
+    format!("inst \"i\" SLICEL at SLICE_X3Y0 {{\n{equations}\n}}\n")
+}
+
+#[rstest]
+#[case::low_half("lut ALUT O5 = ~A1", "lut ALUT O6 = A1", "4'h9")]
+#[case::constant("lut ALUT O5 = A1", "lut ALUT O6 = 0", "4'h2")]
+#[case::number_of_both("lut ALUT O5 = ~A1\nattr ALUT.INIT = 4'h9", "lut ALUT O6 = A1", "4'h9")]
+#[case::input_that_is_not_needed("lut ALUT O5 = ~A1", "lut ALUT O6 = A1 & (A2 | ~A2)", "4'h9")]
+fn output_leaves_the_low_half_to_a_smaller_one(
+    #[case] first: &str,
+    #[case] second: &str,
+    #[case] init: &str,
+) {
+    let fasm = format!("INT_X0Y0.SLICEL_X1.ALUT.INIT[3:0] = {init}\n");
+    for equations in [[first, second], [second, first]] {
+        TWO_TILE.assert_fasm(&slice(&equations.join("\n")), &fasm);
+    }
+}
+
+#[rstest]
+#[case::function_of_the_input("lut ALUT O5 = ~A1\nlut ALUT O6 = A1 & A2")]
+#[case::half_where_the_input_is_high("lut ALUT HIGH = ~A1\nlut ALUT O6 = A1")]
+#[case::two_equations_of_one_output("lut ALUT O6 = ~A1\nlut ALUT O6 = A1")]
+fn outputs_that_both_hold_as_written(#[case] equations: &str) {
+    let (_, codes) = TWO_TILE.compile(&slice(equations)).unwrap_err();
+    assert_eq!(codes, ["word-conflict"]);
+}
+
+const ZERO: &str = "net \"zero\" gnd {\n  route gnd -> INT_X0Y0 LUT_IN2\n}\n";
+const ONE: &str = "net \"one\" vcc {\n  route vcc -> INT_X0Y0 LUT_IN2 -> \"i\" A2\n}\n";
+
+#[rstest]
+#[case::net_that_drives_it("O6 = A1", ZERO, Some("zero"))]
+#[case::net_that_ends_at_it(
+    "O6 = A1",
+    "net \"n\" gnd {\n  pip INT_X0Y0 GND -> LUT_IN2\n  inpin \"i\" A2\n}\n",
+    Some("n")
+)]
+#[case::vcc_net("O6 = A1", ONE, None)]
+#[case::same_value_in_both_halves("O6 = ~A1", ZERO, None)]
+#[case::input_in_the_equation("O6 = A2 & A1 | ~A2 & ~A1", ZERO, None)]
+fn input_that_must_be_high(#[case] equation: &str, #[case] net: &str, #[case] user: Option<&str>) {
+    let design = slice(&format!("lut ALUT O5 = ~A1\nlut ALUT {equation}")) + net;
+    let Some(user) = user else {
+        TWO_TILE.compile(&design).unwrap();
+        return;
+    };
+    let fault = format!(
+        "line 5: output O6 of LUT ALUT of site SLICE_X3Y0 is right only while input A2 is high, \
+         but net '{user}' uses that pin. Tie A2 to a `vcc` net, or write A2 in the equation, \
+         such as `A2 & f | ~A2 & g`"
+    );
+    TWO_TILE.assert_faults(&design, &fault, &["lut-input-not-high"]);
+}
+
 #[rstest]
 fn feature_that_two_instances_share_is_written_once(
     #[values(TWO_TILE, SOURCE_FIRST)] fabric: Names,

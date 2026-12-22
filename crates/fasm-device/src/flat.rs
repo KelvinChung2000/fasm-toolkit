@@ -8,8 +8,10 @@ use fasm::{
     PipName, Port, PortPlace, Route, RouteStart, Setting, SettingValue, Span, Step, Version,
     WireName,
 };
+use num_bigint::BigUint;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
+use std::iter;
 
 /// A part of a design and the statement that it came from.
 #[derive(Debug, Clone, Copy)]
@@ -47,6 +49,14 @@ impl<'a> Placement<'a> {
 pub(crate) struct FlatDesign<'a> {
     pub(crate) items: Vec<FlatItem<'a>>,
     pub(crate) words: Words<'a>,
+    pub(crate) high_inputs: Vec<HighInput<'a>>,
+}
+
+/// An input of a LUT that must be high for one of its equations to hold.
+pub(crate) struct HighInput<'a> {
+    pub(crate) lut: &'a Lut,
+    pub(crate) site: SiteId,
+    pub(crate) input: &'a str,
 }
 
 pub(crate) enum FlatItem<'a> {
@@ -112,6 +122,7 @@ pub(crate) fn flatten<'a>(
         sources,
         words: Words::new(sources),
         features: HashSet::new(),
+        high_inputs: Vec::new(),
     };
     let items = (design.items.iter())
         .filter_map(|item| flattener.item(item))
@@ -119,6 +130,7 @@ pub(crate) fn flatten<'a>(
     FlatDesign {
         items,
         words: flattener.words,
+        high_inputs: flattener.high_inputs,
     }
 }
 
@@ -131,6 +143,14 @@ struct Flattener<'a, 'f> {
     words: Words<'a>,
     /// The features that a setting gives. One that two instances share is written once.
     features: HashSet<FeatureId>,
+    high_inputs: Vec<HighInput<'a>>,
+}
+
+/// What a LUT equation gives to the word of its LUT.
+struct Equation<'a> {
+    lut: &'a Lut,
+    feature: FeatureId,
+    claim: Claim<'a>,
 }
 
 /// The PIPs and sinks that the statements of a net give.
@@ -278,6 +298,7 @@ impl<'a> Flattener<'a, '_> {
         let site = self.placement.site(&instance.name)?;
         let mut parts = Vec::with_capacity(instance.statements.len());
         let mut settings: HashMap<&str, &Setting> = HashMap::new();
+        let mut equations = self.equations(instance, site).into_iter().peekable();
         for statement in &instance.statements {
             match statement {
                 InstanceStatement::Line(statement) => {
@@ -311,10 +332,16 @@ impl<'a> Flattener<'a, '_> {
                     parts.extend(found.into_iter().map(|part| Placed { part, span }));
                 }
                 InstanceStatement::Lut(lut) => {
+                    let is_equation = |equation: &Equation<'_>| std::ptr::eq(equation.lut, lut);
+                    let Some(Equation { feature, claim, .. }) = equations.next_if(is_equation)
+                    else {
+                        continue;
+                    };
                     let span = lut.span.as_ref();
-                    if self.has("lut", span) {
-                        let part = self.lut(lut, site).map(|part| Placed { part, span });
-                        parts.extend(part);
+                    let is_first = self.words.add(feature, claim, None, self.device);
+                    if self.faults.reporting(span, is_first) == Some(true) {
+                        let part = InstancePart::Word(feature);
+                        parts.push(Placed { part, span });
                     }
                 }
             }
@@ -398,9 +425,43 @@ impl<'a> Flattener<'a, '_> {
         }
     }
 
-    fn lut(&mut self, lut: &'a Lut, site: SiteId) -> Option<InstancePart<'a>> {
+    /// The equations of `instance` that have no fault. One that does not depend on an input
+    /// leaves the entries where it is low to the output that has only those.
+    fn equations(&mut self, instance: &'a Instance, site: SiteId) -> Vec<Equation<'a>> {
+        let luts = (instance.statements.iter()).filter_map(|statement| match statement {
+            InstanceStatement::Lut(lut) => Some(lut),
+            InstanceStatement::Line(_) | InstanceStatement::Setting(_) => None,
+        });
+        let mut equations: Vec<_> = luts.filter_map(|lut| self.equation(lut, site)).collect();
+        let mut left = vec![BigUint::ZERO; equations.len()];
+        for (Equation { lut, claim, .. }, left) in iter::zip(&equations, &mut left) {
+            let mut high = Vec::new();
+            for Equation { claim: other, .. } in &equations {
+                let Some(inputs) = claim.inputs_above(other) else {
+                    continue;
+                };
+                *left |= &other.given;
+                if claim.first_difference(other).is_some() {
+                    high.extend(inputs);
+                }
+            }
+            high.sort_unstable();
+            high.dedup();
+            let high = high.into_iter().map(|input| HighInput { lut, site, input });
+            self.high_inputs.extend(high);
+        }
+        for (Equation { claim, .. }, left) in iter::zip(&mut equations, &left) {
+            claim.leave(left);
+        }
+        equations
+    }
+
+    fn equation(&mut self, lut: &'a Lut, site: SiteId) -> Option<Equation<'a>> {
         let device = self.device;
         let span = lut.span.as_ref();
+        if !self.has("lut", span) {
+            return None;
+        }
         let found = self.faults.reporting(span, device.lut(site, &lut.name))?;
         let output = (found.outputs.iter()).find(|output| output.name == lut.output);
         let output = output.ok_or_else(|| Fault::UnknownLutOutput {
@@ -428,11 +489,11 @@ impl<'a> Flattener<'a, '_> {
                 return None;
             }
         };
-        let feature = device.site_feature_id(site, found.init);
-        let claim = Claim::equation(&lut.name, output, table, span);
-        let is_first = self.words.add(feature, claim, None, device);
-        let is_first = self.faults.reporting(span, is_first)?;
-        is_first.then_some(InstancePart::Word(feature))
+        Some(Equation {
+            lut,
+            feature: device.site_feature_id(site, found.init),
+            claim: Claim::equation(&lut.name, output, table, span),
+        })
     }
 
     fn net(&mut self, net: &'a Net) -> Option<FlatNet<'a>> {
