@@ -85,16 +85,20 @@ nets. It compiles to plain FASM.
 fasmpp 2
 design "demo" part "xc7a35tcsg324-1"
 
-inst "l0" SLICEL at SLICE_X64Y56 {
+inst "l0" SLICEM at SLICE_X64Y56 {
   attr AFFMUX = O6
   attr ALUT.INIT = 64'hF0F0
-  lut BLUT O6 = A1 & ~A2 | A3 ^ (A4 | 0)
+  lut BLUT O6 = B1 & ~B2 | B3 ^ (B4 | 0)
   AFF.ZINI
+}
+
+inst "io" IOB33S at IOB_X1Y51 {
 }
 
 net "n" {
   route "l0" AQ -> INT_R_X41Y56 IMUX1 -> "l0" A3
-  route INT_R_X41Y56 LOGIC_OUTS4 -> SE6BEG0 -> through OLOGIC_X1Y51 D1 OQ -> "io" O
+  route INT_R_X41Y56 LOGIC_OUTS4 -> SE6BEG0 -> INT_R_X43Y52 EL1BEG_N3
+  route INT_R_X43Y52 EL1BEG_N3 -> INT_R_X43Y51 SR1BEG_S0 -> IMUX34 -> through OLOGIC_X1Y51 D1 OQ -> "io" O
 }
 ```
 
@@ -399,7 +403,15 @@ A generator creates every tile and PIP, so it knows their FASM names. It passes 
 
 ```python
 from fasm_toolkit import PipKind
-from fasm_toolkit.chipdb import Bit, FasmNames, Feature, Pip, Tile, TileType, add_fasm_names
+from fasm_toolkit.chipdb import (
+    Bit,
+    FasmNames,
+    Feature,
+    Pip,
+    Tile,
+    TileType,
+    add_fasm_names,
+)
 
 switch = TileType(
     chip_type="SWITCH",

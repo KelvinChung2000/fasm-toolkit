@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
+from rich.text import Text
 from typer.testing import CliRunner
 
 from fasm_toolkit import (
@@ -186,7 +187,8 @@ def test_cli_stub_needs_one_language(
     command = ["stub", str(file), "--chipdb", str(chipdb), *options]
     result = CliRunner().invoke(app, command)
     assert (result.exit_code, result.stdout) == (2, "")
-    assert "give one of --verilog and --vhdl" in result.stderr
+    error = Text.from_ansi(result.stderr).plain
+    assert "give one of --verilog and --vhdl" in error
 
 
 def test_cli_query_anchors(case: _Case, case_chipdb: Path, tmp_path: Path) -> None:
