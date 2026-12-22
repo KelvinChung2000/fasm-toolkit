@@ -17,6 +17,7 @@ from fasm_toolkit import (
     UnsupportedSiteError,
     parse_string,
 )
+from fasm_toolkit.chipdb import Lut, LutOutput, Setting, Word
 
 
 @pytest.mark.parametrize(
@@ -115,6 +116,20 @@ def test_malformed_chipdb_is_rejected(
 ) -> None:
     path = tmp_path / "chipdb.bin"
     path.write_bytes(chipdb.read_bytes()[kept])
+    with pytest.raises(DeviceDatabaseError, match=f"{path}.*{message}"):
+        Device.open(path)
+
+
+def test_chipdb_with_another_section_version_is_rejected(
+    chipdb: Path, tmp_path: Path
+) -> None:
+    file = bytearray(chipdb.read_bytes())
+    trailer = len(file) - 16
+    length = int.from_bytes(file[trailer : trailer + 8], "little")
+    file[trailer - length] = 1
+    path = tmp_path / "chipdb.bin"
+    path.write_bytes(file)
+    message = "has version 1, and this release reads version 2. Regenerate the chip"
     with pytest.raises(DeviceDatabaseError, match=f"{path}.*{message}"):
         Device.open(path)
 
@@ -230,6 +245,47 @@ def test_unknown_site_names_are_rejected(device: Device) -> None:
         device.pin(site=device.site("SLICE_X2Y0"), name="NC")
     with pytest.raises(UnsupportedSiteError, match="TIEOFF"):
         device.site_feature(site=device.site("TIEOFF_X0Y0"), name="ANY")
+
+
+def test_site_lists_its_luts(device: Device, source_first: Device) -> None:
+    site = device.site("SLICE_X3Y0")
+    lut = Lut(
+        name="ALUT",
+        init="INT_X0Y0.SLICEL_X1.ALUT.INIT",
+        outputs=(
+            LutOutput(name="O6", inputs=("A1", "A2")),
+            LutOutput(name="O5", inputs=("A1",)),
+        ),
+    )
+    assert device.luts(site) == (lut,)
+    assert device.lut(site=site, name="ALUT") == lut
+    (lut,) = source_first.luts(source_first.site("X1Y0.A"))
+    assert lut.init == "X1Y0.A.INIT"
+    assert lut.outputs == (LutOutput(name="O", inputs=("I0", "I1", "I2", "I3")),)
+
+
+def test_site_lists_its_settings(device: Device, source_first: Device) -> None:
+    site = device.site("SLICE_X2Y0")
+    mux = Setting(
+        name="AFFMUX",
+        value={
+            "NONE": (),
+            "O6": ("INT_X0Y0.SLICEL_X0.AFFMUX.O6",),
+            "O5": ("INT_X0Y0.SLICEL_X0.AFFMUX.O5",),
+        },
+    )
+    assert [setting.name for setting in device.settings(site)] == ["AFF.ZINI", "AFFMUX"]
+    assert device.setting(site=site, name="AFFMUX") == mux
+    init = source_first.setting(site=source_first.site("X1Y0.A"), name="INIT")
+    assert init == Setting(name="INIT", value=Word("X1Y0.A.INIT"))
+
+
+def test_unknown_lut_or_setting_is_rejected(device: Device) -> None:
+    site = device.site("SLICE_X2Y0")
+    with pytest.raises(UnknownNameError, match="SLICE_X2Y0 has no LUT 'ALUT'"):
+        device.lut(site=site, name="ALUT")
+    with pytest.raises(UnknownNameError, match="SLICE_X2Y0 has no setting 'BFFMUX'"):
+        device.setting(site=site, name="BFFMUX")
 
 
 @pytest.mark.parametrize(

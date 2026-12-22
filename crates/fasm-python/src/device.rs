@@ -1,12 +1,12 @@
 use crate::convert::{LineTypes, read_feature};
 use crate::design::DesignTypes;
 use fasm_device::{
-    ChipDbError, Device, DeviceError, LoadError, NodeId, PinDirection, PipId, PipKind, PipName,
-    SetFeature, SiteId, Target, TileId, Unsupported, WireId,
+    ChipDbError, Device, DeviceError, LoadError, Lut, NodeId, PinDirection, PipId, PipKind,
+    PipName, SetFeature, Setting, SettingKind, SiteId, Target, TileId, Unsupported, WireId,
 };
 use pyo3::intern;
 use pyo3::prelude::*;
-use pyo3::types::PyTuple;
+use pyo3::types::{PyDict, PyTuple};
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -109,6 +109,71 @@ impl<'py> DeviceTypes<'py> {
             .map(|feature| self.lines().set_feature(feature))
             .collect::<PyResult<_>>()?;
         PyTuple::new(self.pip_name.py(), features)
+    }
+}
+
+/// Makes the Python records of the LUTs and settings of `site`, with full feature names.
+struct SiteRecords<'py, 'd> {
+    module: Bound<'py, PyModule>,
+    device: &'d Device,
+    site: SiteId,
+}
+
+impl<'py, 'd> SiteRecords<'py, 'd> {
+    fn load(py: Python<'py>, device: &'d Device, site: SiteId) -> PyResult<Self> {
+        Ok(Self {
+            module: py.import(intern!(py, "fasm_toolkit.chipdb"))?,
+            device,
+            site,
+        })
+    }
+
+    fn feature(&self, feature: u32) -> String {
+        self.device.feature_name(self.site, feature)
+    }
+
+    fn lut(&self, lut: &Lut) -> PyResult<Bound<'py, PyAny>> {
+        let py = self.module.py();
+        let output_type = self.module.getattr(intern!(py, "LutOutput"))?;
+        let outputs = lut.outputs.iter().map(|output| {
+            let fields = PyDict::new(py);
+            fields.set_item(intern!(py, "name"), &output.name)?;
+            fields.set_item(intern!(py, "inputs"), PyTuple::new(py, &output.inputs)?)?;
+            fields.set_item(intern!(py, "first_bit"), output.first_bit)?;
+            output_type.call((), Some(&fields))
+        });
+        let outputs: Vec<_> = outputs.collect::<PyResult<_>>()?;
+        let fields = PyDict::new(py);
+        fields.set_item(intern!(py, "name"), &lut.name)?;
+        fields.set_item(intern!(py, "init"), self.feature(lut.init))?;
+        fields.set_item(intern!(py, "outputs"), PyTuple::new(py, outputs)?)?;
+        self.module
+            .getattr(intern!(py, "Lut"))?
+            .call((), Some(&fields))
+    }
+
+    fn setting(&self, setting: &Setting) -> PyResult<Bound<'py, PyAny>> {
+        let py = self.module.py();
+        let value = match &setting.value {
+            SettingKind::Word(feature) => self
+                .module
+                .getattr(intern!(py, "Word"))?
+                .call1((self.feature(*feature),))?,
+            SettingKind::Options(options) => {
+                let value = PyDict::new(py);
+                for (option, features) in options {
+                    let features = features.iter().map(|&feature| self.feature(feature));
+                    value.set_item(option, PyTuple::new(py, features.collect::<Vec<_>>())?)?;
+                }
+                value.into_any()
+            }
+        };
+        let fields = PyDict::new(py);
+        fields.set_item(intern!(py, "name"), &setting.name)?;
+        fields.set_item(intern!(py, "value"), value)?;
+        self.module
+            .getattr(intern!(py, "Setting"))?
+            .call((), Some(&fields))
     }
 }
 
@@ -253,6 +318,38 @@ impl PyDevice {
     fn pin(&self, site: u32, name: &str) -> PyResult<u64> {
         let wire = self.device.pin(SiteId(site), name);
         Ok(wire.map_err(device_error)?.raw())
+    }
+
+    /// Return the LUTs of ``site``. A feature has its full name.
+    fn luts<'py>(&self, py: Python<'py>, site: u32) -> PyResult<Bound<'py, PyTuple>> {
+        let records = SiteRecords::load(py, &self.device, SiteId(site))?;
+        let luts = self.device.luts(SiteId(site)).iter();
+        let luts: Vec<_> = luts.map(|lut| records.lut(lut)).collect::<PyResult<_>>()?;
+        PyTuple::new(py, luts)
+    }
+
+    /// Return the LUT called ``name`` of ``site``. A feature has its full name.
+    #[pyo3(signature = (*, site, name))]
+    fn lut<'py>(&self, py: Python<'py>, site: u32, name: &str) -> PyResult<Bound<'py, PyAny>> {
+        let lut = self.device.lut(SiteId(site), name).map_err(device_error)?;
+        SiteRecords::load(py, &self.device, SiteId(site))?.lut(lut)
+    }
+
+    /// Return the settings of ``site``. A feature has its full name.
+    fn settings<'py>(&self, py: Python<'py>, site: u32) -> PyResult<Bound<'py, PyTuple>> {
+        let records = SiteRecords::load(py, &self.device, SiteId(site))?;
+        let settings = self.device.settings(SiteId(site)).iter();
+        let settings: Vec<_> = settings
+            .map(|setting| records.setting(setting))
+            .collect::<PyResult<_>>()?;
+        PyTuple::new(py, settings)
+    }
+
+    /// Return the setting called ``name`` of ``site``. A feature has its full name.
+    #[pyo3(signature = (*, site, name))]
+    fn setting<'py>(&self, py: Python<'py>, site: u32, name: &str) -> PyResult<Bound<'py, PyAny>> {
+        let setting = self.device.setting(SiteId(site), name);
+        SiteRecords::load(py, &self.device, SiteId(site))?.setting(setting.map_err(device_error)?)
     }
 
     /// Return the full name of the feature that ``site`` calls ``name``.

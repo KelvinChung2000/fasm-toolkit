@@ -80,7 +80,8 @@ generator writes these names yet, and a chip database without them is rejected.
 ## FASM names of a chip database
 
 A generator calls `add_fasm_names` with the finished chip data and the names of its tiles,
-PIPs and sites. Every PIP and every tile must have an entry.
+PIPs and sites. Every PIP and every tile must have an entry. `site_settings` makes the
+settings of a site from its features.
 
 ```{literalinclude} ../examples/03_add_fasm_names.py
 ```

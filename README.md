@@ -190,7 +190,8 @@ net "n" {
 A device comes from one file: a chip database of
 [nextpnr-himbaechel](https://github.com/YosysHQ/nextpnr/tree/master/himbaechel) with FASM
 names. The chip data gives the wires, PIPs and nodes. A FASM section at the end of the
-file gives the names of tiles, sites, pins and features.
+file gives the names of tiles, sites, pins and features, and says which LUTs and settings a
+site has.
 
 **No published generator writes FASM names yet.** A chip database without them is
 rejected.
@@ -209,6 +210,8 @@ for pip in device.uphill(node):
 
 `device.configuration(pip)` returns the features that switch a PIP on, and raises an
 error if they are not known.
+`device.luts(site)` and `device.settings(site)` return the LUTs and the settings of a site,
+and `device.lut` and `device.setting` find one by its name.
 `compile_design`, `lift_design`, `occupy` and `find_routes` take the same `Device`.
 
 ### Adding FASM names
@@ -237,8 +240,12 @@ Path("chipdb.bin").write_bytes(add_fasm_names(chip_data, names=names))
 
 Every PIP of a tile type and every tile of the grid must have an entry. A PIP inside a
 site has no FASM name, so its entry is `None`.
-FASM++ writes the names of tiles, sites, site types, pins and wires. A name starts with a
-letter and has only letters, digits and `_`, and a site name can join such names with dots.
+A `Site` lists its LUTs with the pins that each output reads, and its settings. A setting is
+a number (`Word`) or a choice of options, where each option sets some features.
+`site_settings(prefix, features)` makes the settings of a site from its features.
+FASM++ writes the names of tiles, sites, site types, pins, wires, LUTs, LUT outputs and
+settings. A name starts with a letter and has only letters, digits and `_`. The name of a site
+or a setting can join such names with dots, and an option can be any text on one line.
 `Device.open` rejects any other name, except on a wire that no named PIP touches.
 [`examples/03_add_fasm_names.py`](examples/03_add_fasm_names.py) names tiles with sites.
 Rust programs call `with_fasm_names` of the crate
