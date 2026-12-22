@@ -205,6 +205,9 @@ Path("chipdb.bin").write_bytes(add_fasm_names(chip_data, names=names))
 
 Every PIP of a tile type and every tile of the grid must have an entry. A PIP inside a
 site has no FASM name, so its entry is `None`.
+FASM++ writes the names of tiles, sites, site types, pins and wires. A name starts with a
+letter and has only letters, digits and `_`, and a site name can join such names with dots.
+`Device.open` rejects any other name, except on a wire that no named PIP touches.
 [`examples/03_add_fasm_names.py`](examples/03_add_fasm_names.py) names tiles with sites.
 Rust programs call `with_fasm_names` of the crate
 [`himbaechel-chipdb`](crates/himbaechel-chipdb).

@@ -1,6 +1,6 @@
 use fasm::{
     Constant, Design, Driver, Header, Instance, Item, Net, ParseError, Pin, Pip, PipName,
-    ValidationError, parse, parse_design,
+    ValidationError, is_name, is_site_name, parse, parse_design,
 };
 use rstest::rstest;
 
@@ -159,4 +159,31 @@ fn written_text_is_unchanged(#[case] text: &str) {
 )]
 fn other_spellings_are_normalised(#[case] text: &str, #[case] written: &str) {
     assert_eq!(parse_design(text).unwrap().to_string(), written);
+}
+
+#[rstest]
+#[case::name("X1Y2", true, true)]
+#[case::underscore("CLK_IN", true, true)]
+#[case::dots("X1Y2.A.FF", false, true)]
+#[case::empty("", false, false)]
+#[case::digit_first("0A", false, false)]
+#[case::digit_after_a_dot("X1Y2.0", false, false)]
+#[case::dot_last("X1Y2.", false, false)]
+#[case::dollar("$UserCLK", false, false)]
+#[case::space("A B", false, false)]
+#[case::space_last("A ", false, false)]
+#[case::line_end("A\n", false, false)]
+#[case::not_ascii("\u{c4}", false, false)]
+fn a_name_is_one_that_survives_the_text(
+    #[case] text: &str,
+    #[case] name: bool,
+    #[case] site_name: bool,
+) {
+    let survives = |statement: String| {
+        parse_design(&statement).is_ok_and(|design| design.to_string() == statement)
+    };
+    let tile = format!("net \"n\" gnd {{\n  pip {text} A -> B\n}}\n");
+    assert_eq!((is_name(text), survives(tile)), (name, name));
+    let site = format!("inst \"i\" S at {text} {{\n}}\n");
+    assert_eq!((is_site_name(text), survives(site)), (site_name, site_name));
 }

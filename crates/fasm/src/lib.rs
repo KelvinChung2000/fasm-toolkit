@@ -17,7 +17,7 @@ mod writer;
 pub use design::{
     Constant, Design, Driver, Header, Instance, Item, Net, Pin, Pip, PipName, Span, VERSION,
 };
-pub use design_parser::parse_design;
+pub use design_parser::{is_name, is_site_name, parse_design};
 pub use error::{ParseError, ValidationError};
 pub use model::{Address, Annotation, Line, SetFeature, Value, ValueFormat};
 pub use parser::parse;

@@ -171,6 +171,16 @@ fn name(input: &mut &str) -> ModalResult<String> {
         .parse_next(input)
 }
 
+/// Whether FASM++ can write `text` as the name of a tile, wire, pin or site type.
+pub fn is_name(text: &str) -> bool {
+    identifier.parse(text).is_ok()
+}
+
+/// Whether FASM++ can write `text` as the name of a site, which can have dots.
+pub fn is_site_name(text: &str) -> bool {
+    site_name.parse(text).is_ok()
+}
+
 fn site_name(input: &mut &str) -> ModalResult<String> {
     let segment = cut_err(identifier.context(expected("a name after `.`")));
     (

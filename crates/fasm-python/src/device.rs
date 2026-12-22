@@ -37,9 +37,9 @@ fn load_error(error: LoadError) -> PyErr {
             source: ChipDbError::Io(source),
             ..
         } => io::Error::new(source.kind(), message).into(),
-        LoadError::ChipDb { .. } | LoadError::NoFasmSection { .. } => {
-            DeviceDatabaseError::new_err(message)
-        }
+        LoadError::ChipDb { .. }
+        | LoadError::NoFasmSection { .. }
+        | LoadError::UnwritableName { .. } => DeviceDatabaseError::new_err(message),
     }
 }
 
