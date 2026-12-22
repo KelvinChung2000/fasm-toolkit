@@ -23,7 +23,9 @@ pub use design::{
     PortRef, PortSlice, Reserve, ReserveKind, Route, RouteStart, Setting, SettingValue, Span, Step,
     Version, WireName,
 };
-pub use design_loader::{IncludePlace, LoadError, LoadFault, load_design};
+pub use design_loader::{
+    Disk, Files, IncludePlace, LoadError, LoadFault, load_design, load_design_from, with_line_feeds,
+};
 pub use design_parser::{is_name, is_site_name, parse_design};
 pub use error::{ParseError, ValidationError};
 pub use model::{Address, Annotation, Line, SetFeature, Value, ValueFormat};

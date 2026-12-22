@@ -1,7 +1,11 @@
-use fasm::{Design, FileId, IncludePlace, Item, LoadError, LoadFault, load_design, parse_design};
+use fasm::{
+    Design, FileId, Files, IncludePlace, Item, LoadError, LoadFault, load_design, load_design_from,
+    parse_design,
+};
 use rstest::rstest;
-use std::fs;
-use std::path::PathBuf;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::{fs, io};
 use tempfile::TempDir;
 
 const V2: &str = "fasmpp 2\ndesign \"d\" part \"p\"\n";
@@ -311,6 +315,7 @@ fn cycle_through_folders_is_a_fault() {
     let place = IncludePlace {
         file: folder.path("top/../lib/b.fasmpp"),
         line: 3,
+        bytes: 29..54,
     };
     assert_eq!(error.included_by.as_deref(), Some(&place));
     let LoadFault::Cycle(files) = error.fault else {
@@ -347,4 +352,49 @@ fn every_line_end_is_read(#[case] end: &str) {
     let folder = Folder::new(&[("a.fasmpp", &broken.replace('\n', end))]);
     let fault = format!("a.fasmpp: {}", parse_design(&broken).unwrap_err());
     assert_eq!(folder.fault(), fault);
+}
+
+/// The disk, with the text that an editor has for some files.
+struct Open(HashMap<PathBuf, &'static str>);
+
+impl Files for Open {
+    fn identity(&mut self, path: &Path) -> io::Result<PathBuf> {
+        let folder = path.parent().unwrap().canonicalize()?;
+        Ok(folder.join(path.file_name().unwrap()))
+    }
+
+    fn text(&mut self, path: &Path) -> io::Result<impl AsRef<str>> {
+        let identity = self.identity(path)?;
+        let open = self.0.get(&identity).map(|text| v2(text));
+        open.map_or_else(|| fs::read_to_string(path), Ok)
+    }
+}
+
+#[rstest]
+#[case::main_file("lib/top.fasmpp", "MAIN\n", "\nMAIN\n")]
+#[case::included_file("lib/b.fasmpp", "OPEN\n", "\nTOP\nOPEN\n")]
+#[case::include_that_only_the_open_text_has("lib/b.fasmpp", "include \"c.fasmpp\"\n", "\nTOP\nC\n")]
+fn open_text_wins_over_the_disk(
+    #[case] open: &str,
+    #[case] text: &'static str,
+    #[case] items: &str,
+) {
+    let folder = Folder::new(&[
+        ("lib/top.fasmpp", &v2("TOP\ninclude \"../lib/b.fasmpp\"\n")),
+        ("lib/b.fasmpp", &v2("DISK\n")),
+        ("lib/c.fasmpp", &v2("C\n")),
+    ]);
+    let root = folder.root.path().canonicalize().unwrap();
+    let source = Open(HashMap::from([(root.join(open), text)]));
+    let design = load_design_from(&folder.main, source).unwrap();
+    assert_eq!(written_out(&design), v2(items));
+}
+
+#[test]
+fn file_that_is_only_open_is_included() {
+    let folder = Folder::new(&[("top.fasmpp", &v2("include \"new.fasmpp\"\n"))]);
+    let root = folder.root.path().canonicalize().unwrap();
+    let source = Open(HashMap::from([(root.join("new.fasmpp"), "NEW\n")]));
+    let design = load_design_from(&folder.main, source).unwrap();
+    assert_eq!(written_out(&design), v2("\nNEW\n"));
 }

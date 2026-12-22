@@ -6,9 +6,41 @@ use crate::design_parser::parse_file;
 use crate::error::ParseError;
 use std::collections::HashSet;
 use std::fmt::{self, Display, Formatter};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 use thiserror::Error;
+
+/// Where [`load_design_from`] gets its files.
+pub trait Files {
+    /// The path that is the same for every name of one file.
+    fn identity(&mut self, path: &Path) -> io::Result<PathBuf>;
+
+    /// The text of the file at `path`, whose only line end is `\n`.
+    fn text(&mut self, path: &Path) -> io::Result<impl AsRef<str>>;
+}
+
+/// The files on the disk.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Disk;
+
+impl Files for Disk {
+    fn identity(&mut self, path: &Path) -> io::Result<PathBuf> {
+        path.canonicalize()
+    }
+
+    fn text(&mut self, path: &Path) -> io::Result<impl AsRef<str>> {
+        fs::read_to_string(path).map(with_line_feeds)
+    }
+}
+
+/// `text` with a `\n` for each `\r\n` and each `\r`.
+pub fn with_line_feeds(text: String) -> String {
+    if !text.contains('\r') {
+        return text;
+    }
+    text.replace("\r\n", "\n").replace('\r', "\n")
+}
 
 /// Why [`load_design`] cannot take a file.
 #[derive(Debug, Error)]
@@ -36,11 +68,12 @@ pub struct LoadError {
     pub included_by: Option<Box<IncludePlace>>,
 }
 
-/// The file and the line of an `include`.
+/// The file, the line and the bytes of an `include`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IncludePlace {
     pub file: PathBuf,
     pub line: u32,
+    pub bytes: Range<u32>,
 }
 
 fn chained(files: &[PathBuf]) -> String {
@@ -55,21 +88,12 @@ impl Display for LoadError {
         write!(f, "{}: {}", self.file.display(), self.fault)?;
         match &self.included_by {
             Some(place) => {
-                let IncludePlace { file, line } = &**place;
+                let IncludePlace { file, line, .. } = &**place;
                 write!(f, ". {} includes it on line {line}", file.display())
             }
             None => Ok(()),
         }
     }
-}
-
-/// Text with the line ends that a file opened as text has in Python.
-fn read_text(path: &Path) -> io::Result<String> {
-    let text = fs::read_to_string(path)?;
-    if !text.contains('\r') {
-        return Ok(text);
-    }
-    Ok(text.replace("\r\n", "\n").replace('\r', "\n"))
 }
 
 /// A path as the design writes it. `identity` is the one without links, which a pipe does not
@@ -80,8 +104,8 @@ struct File {
     header: Option<Header>,
 }
 
-#[derive(Default)]
-struct Loader {
+struct Loader<F> {
+    source: F,
     /// Each file by its [`FileId`]. One that is included twice is there once.
     files: Vec<File>,
     /// The file that is read now and those that lead to it.
@@ -90,7 +114,7 @@ struct Loader {
     read: HashSet<(FileId, String)>,
 }
 
-impl Loader {
+impl<F: Files> Loader<F> {
     /// The design in the file at `path`, whose `include` statements are not read. It has no
     /// items if they are already there with the same `prefix`.
     fn parse(
@@ -99,7 +123,7 @@ impl Loader {
         prefix: &str,
         is_included: bool,
     ) -> Result<(FileId, Design), LoadFault> {
-        let identity = match path.canonicalize() {
+        let identity = match self.source.identity(path) {
             Ok(identity) => Some(identity),
             Err(error) if is_included => return Err(error.into()),
             Err(_) => None,
@@ -118,7 +142,7 @@ impl Loader {
             let items = Design::default();
             return Ok((file, Design { header, ..items }));
         }
-        let design = parse_file(&read_text(path)?, file)?;
+        let design = parse_file(self.source.text(path)?.as_ref(), file)?;
         let version = design.version();
         if is_included && version != Version::V2 {
             return Err(LoadFault::IncludedVersion { version });
@@ -168,6 +192,7 @@ impl Loader {
         let place = IncludePlace {
             file: from.to_owned(),
             line: span.line,
+            bytes: (span.bytes.clone()).expect("a parsed statement has its bytes"),
         };
         let prefix = (include.prefix.as_ref()).map_or_else(String::new, |name| format!("{name}/"));
         let full = format!("{outer}{prefix}");
@@ -258,7 +283,17 @@ fn each_name_of_net(net: &mut Net, rename: &mut impl FnMut(&mut String)) {
 /// of that file. Names inside a macro stay. A file that is included again with the same prefix
 /// adds nothing.
 pub fn load_design(path: &Path) -> Result<Design, LoadError> {
-    let mut loader = Loader::default();
+    load_design_from(path, Disk)
+}
+
+/// Does the work of [`load_design`] on the files of `source`, such as those open in an editor.
+pub fn load_design_from(path: &Path, source: impl Files) -> Result<Design, LoadError> {
+    let mut loader = Loader {
+        source,
+        files: Vec::new(),
+        open: Vec::new(),
+        read: HashSet::new(),
+    };
     let (_, design) = loader.read(path, "", None)?;
     Ok(Design {
         files: loader.files.into_iter().map(|file| file.path).collect(),
