@@ -1,10 +1,9 @@
 use crate::compile::check;
-use crate::elaborate::{Alone, Elaborated, Need, write_macro};
+use crate::elaborate::{Alone, Library, Need};
 use crate::relocation::Relocation;
 use crate::{DesignError, Device, PinDirection, PipId, SiteId, TileId, WireId};
 use fasm::{Design, Item, Version};
 use indexmap::IndexSet;
-use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 
 /// A port of a macro, at the wire where a net outside joins it.
@@ -63,26 +62,33 @@ impl Need {
     }
 }
 
-/// The sites where the macro `name` can be placed, sorted. Each site, wire and port that its
-/// text names, and those of the macros in it, is there when its anchor is at one of them.
+/// The sites where the macro `name` can be placed, sorted. Everything that its text states
+/// holds when its anchor is at one of them, but a gap or an open chain may have no path.
 ///
-/// The PIPs of its routes are not compared, so [`footprint`] can still find a fault at a site.
 /// Fails if the macro has a fault where it is written.
 pub fn anchors(name: &str, design: &Design, device: &Device) -> Result<Vec<SiteId>, DesignError> {
-    let Alone { anchor, needs, .. } = write_macro(name, None, design, device)?;
+    let library = Library::read(design, device)?;
+    let source = library.get(name)?;
+    let written = library.write(source, None)?;
+    check(&written.parts, device, Version::V2, drop)?;
     let mut by_tile: BTreeMap<TileId, TileNeeds> = BTreeMap::new();
-    for need in needs {
+    for need in written.needs {
         let tile = by_tile.entry(need.tile(device)).or_default();
         tile.needs.push(need);
     }
-    let (_, index) = device.site_place(anchor);
-    let sites = (device.tiles()).filter_map(|tile| device.site_in(tile, index));
-    Ok(sites
-        .filter(|&site| {
-            Relocation::between(anchor, site, device).is_ok_and(|relocation| {
-                (by_tile.iter_mut()).all(|(&tile, needs)| needs.fit(tile, relocation, device))
-            })
+    let mut has_names = |site| {
+        Relocation::between(written.anchor, site, device).is_ok_and(|relocation| {
+            (by_tile.iter_mut()).all(|(&tile, needs)| needs.fit(tile, relocation, device))
         })
+    };
+    let holds = |site| {
+        let copy = library.write(source, Some(site));
+        copy.is_ok_and(|copy| check(&copy.parts, device, Version::V2, drop).is_ok())
+    };
+    let (_, index) = device.site_place(written.anchor);
+    Ok((device.tiles())
+        .filter_map(|tile| device.site_in(tile, index))
+        .filter(|&site| has_names(site) && holds(site))
         .collect())
 }
 
@@ -96,12 +102,10 @@ pub fn footprint(
     design: &Design,
     device: &Device,
 ) -> Result<Footprint, DesignError> {
-    let Alone { design, ports, .. } = write_macro(name, Some(anchor), design, device)?;
-    let elaborated = Elaborated {
-        design: Cow::Owned(design),
-        unplaced: Vec::new(),
-    };
-    let checked = check(&elaborated, device, Version::V2, drop)?;
+    let library = Library::read(design, device)?;
+    let Alone { parts, ports, .. } = library.write(library.get(name)?, Some(anchor))?;
+    let elaborated = parts.closed()?;
+    let checked = check(&elaborated, device, Version::V2, drop)?.closed()?;
     let pips: Vec<_> = (checked.nets.iter())
         .flat_map(|net| net.arcs.iter().map(|arc| arc.pip.part))
         .collect();

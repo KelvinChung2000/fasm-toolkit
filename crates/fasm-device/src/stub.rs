@@ -1,4 +1,4 @@
-use crate::elaborate::{Alone, write_macros};
+use crate::elaborate::{Alone, Library};
 use crate::fault::{Faults, Sources, settled};
 use crate::macros::ports_of;
 use crate::{DesignError, Device, Fault, PinDirection, hdl_words};
@@ -190,7 +190,7 @@ impl Hdl {
 /// Fails with the faults of [`elaborate`](crate::elaborate), or if a macro cannot be a black
 /// box, such as one with a bus that lacks a bit.
 pub fn stub(design: &Design, device: &Device, hdl: Hdl) -> Result<String, DesignError> {
-    let macros = write_macros(design, device)?;
+    let macros = Library::read(design, device)?.write_all()?;
     let mut faults = Faults::new(Sources::of(design));
     if macros.is_empty() {
         faults.report(Fault::NoMacros, None);

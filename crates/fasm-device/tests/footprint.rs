@@ -1,4 +1,4 @@
-use fasm_device::{DesignError, PinDirection, anchors, elaborate, footprint};
+use fasm_device::{DesignError, PinDirection, anchors, compile, footprint};
 use rstest::rstest;
 
 mod common;
@@ -7,21 +7,23 @@ use common::names::{CELL, COLUMN, Names, ROW, anchored, codes};
 /// Every site of the grid that has a name in both fabrics.
 const SITES: &str = "MIX0 MIX1 PAD1 MIX2 PAD2 MIX3 PAD3 MIX4 PAD4 LAST_SITE";
 
-/// The faults of a copy that is at a site where its macro does not fit.
-const MISFITS: [&str; 6] = [
-    "outside-grid",
-    "moved-site-missing",
-    "moved-site-type",
-    "anchor-site",
-    "moved-wire-missing",
-    "unknown-pin",
-];
+/// The faults of a copy that fits, but is not connected yet.
+const OPEN: [&str; 3] = ["open-gap", "open-chain", "unconnected-port"];
 
 /// A macro `m` that places `inner`, which is a macro anchored at a `MIX` in the first inner tile.
 fn around(inner: &str, place: &str) -> String {
     let inner = anchored(inner).replace("\"m\"", "\"inner\"");
     let outer = "macro \"m\" anchor \"hub\" {\ninst \"hub\" PAD at PAD1 {\n}\n";
     format!("{inner}{outer}place \"inner\" as \"c\" at {place}\n}}\n")
+}
+
+/// A macro `m` with two copies that nothing joins yet.
+fn open_chain() -> String {
+    let ends = "net \"i\" port \"i\" at \"a\" I0 {\n}\nnet \"o\" port \"o\" at \"a\" O {\n}";
+    let parts = "inst \"p\" PAD at PAD3 {\n}\nplace \"end\" as \"c\" at MIX2, MIX4\n\
+                 net \"in\" {\nroute \"p\" Z ~> port \"c[0]\" \"i\"\n}\nchain \"c\" o -> i";
+    let ends = anchored(ends).replace("\"m\"", "\"end\"");
+    ends + &anchored(parts).replace("MIX at MIX1", "MIX at MIX3")
 }
 
 impl Names {
@@ -36,9 +38,9 @@ impl Names {
 
     fn fits(&self, source: &str, site: &str) -> bool {
         let items = format!("{source}place \"m\" as \"u\" at {site}\n");
-        match elaborate(&self.design(&items), &self.device()) {
+        match compile(&self.design(&items), &self.device()) {
             Ok(_) => true,
-            Err(error) => !codes(&error).iter().any(|code| MISFITS.contains(code)),
+            Err(error) => codes(&error).iter().all(|code| OPEN.contains(code)),
         }
     }
 }
@@ -53,33 +55,57 @@ impl Names {
 #[case::site_in_another_tile(anchored("inst \"b\" PAD at PAD3 {\n}"), "MIX0 MIX1 MIX2")]
 #[case::site_of_another_type(anchored("inst \"b\" MIX at MIX2 {\n}"), "MIX0 MIX1 MIX2 MIX3")]
 #[case::wire_of_a_route(
-    anchored("net \"n\" {\nroute TILE1 TWIN0 -> TILE2 TAP\n}"),
+    anchored("inst \"p\" PAD at PAD2 {\n}\nnet \"n\" {\nroute \"p\" Z -> TILE2 TWIN0 -> TAP\n}"),
     "MIX0 MIX1 MIX2 MIX3"
 )]
 #[case::wire_of_a_pip(
-    anchored("net \"n\" {\npip TILE2 TWIN0 -> TAP\n}"),
+    anchored(
+        "inst \"p\" PAD at PAD2 {\n}\nnet \"n\" {\noutpin \"p\" Z\npip TILE2 PAD_OUT -> TWIN0\npip TILE2 TWIN0 -> TAP\n}"
+    ),
     "MIX0 MIX1 MIX2 MIX3"
 )]
 #[case::wire_after_a_gap(
     anchored("net \"n\" {\nroute \"a\" O ~> TILE2 TAP\n}"),
-    "MIX0 MIX1 MIX2 MIX3"
+    "MIX1 MIX2 MIX3"
 )]
 #[case::wire_that_tiles_of_two_types_have(
-    anchored("net \"n\" {\npip TILE2 TWIN0 -> MEET\n}"),
-    "MIX0 MIX1 MIX2 MIX3 MIX4"
+    anchored("net \"n\" port \"p\" at TILE2 MEET {\noutpin \"a\" O\n}"),
+    "MIX1 MIX2 MIX3 MIX4"
 )]
 #[case::wire_of_a_port(
     anchored("net \"n\" port \"p\" at TILE2 TAP {\noutpin \"a\" O\n}"),
-    "MIX0 MIX1 MIX2 MIX3"
+    "MIX1 MIX2 MIX3"
 )]
 #[case::site_of_a_through_step(
-    anchored("net \"n\" {\nroute TILE2 TWIN0 -> TILE2 TAP -> through MIX2 I O\n}"),
+    anchored(
+        "inst \"p\" PAD at PAD2 {\n}\nnet \"n\" {\nroute \"p\" Z -> TILE2 TWIN0 -> TAP -> through MIX2 I O\n}"
+    ),
     "MIX0 MIX1 MIX2 MIX3"
 )]
 #[case::tile_before_the_anchor(
-    anchored("net \"n\" {\npip TILE1 TWIN0 -> TAP\n}").replace("MIX1", "MIX2"),
-    "MIX1 MIX2 MIX3 MIX4"
+    anchored("inst \"p\" PAD at PAD1 {\n}\nnet \"n\" {\nroute \"p\" Z -> TILE1 TWIN0 -> TAP\n}").replace("MIX1", "MIX2"),
+    "MIX2 MIX3 MIX4"
 )]
+#[case::route_whose_wire_leads_elsewhere(
+    anchored(
+        "inst \"b\" MIX at MIX2 {\n}\nnet \"n\" {\nroute \"a\" O -> TILE1 TAP_OUT -> \"b\" I1\n}"
+    ),
+    "MIX1"
+)]
+#[case::route_whose_wire_leads_to_the_next_tile(
+    anchored(
+        "inst \"p\" PAD at PAD1 {\n}\ninst \"b\" MIX at MIX2 {\n}\n\
+              net \"n\" {\nroute \"p\" Z -> TILE1 TWIN0 -> MEET -> \"b\" I0\n}"
+    ),
+    "MIX1 MIX2 MIX3"
+)]
+#[case::route_after_a_gap(
+    anchored(
+        "inst \"b\" MIX at MIX2 {\n}\nnet \"n\" {\nroute \"a\" O ~> TILE1 TWIN0 -> MEET -> \"b\" I0\n}"
+    ),
+    "MIX1 MIX2 MIX3"
+)]
+#[case::open_chain_in_the_macro(open_chain(), "MIX2 MIX3")]
 #[case::site_of_a_nested_copy(around("", "MIX2"), "PAD1 PAD2 PAD3")]
 #[case::wire_of_a_port_of_a_nested_copy(
     around("net \"n\" port \"p\" at TILE2 TAP {\noutpin \"a\" O\n}", "MIX1"),
@@ -118,6 +144,11 @@ fn anchors_are_the_sites_where_a_copy_fits(
     anchored("inst \"b\" MIX at PAD1 {\n}"),
     "line 6: site PAD1 is a PAD, not a MIX",
     "wrong-site-type"
+)]
+#[case::route_without_a_path(
+    anchored("net \"n\" {\nroute \"a\" O -> TILE1 TWIN0\n}"),
+    "line 7: no PIP leads from TILE1 TAP_OUT to TILE1 TWIN0. Write the steps to one of the PIPs that drive TILE1 TWIN0: TILE1 PAD_OUT -> TWIN0",
+    "no-pip-for-step"
 )]
 #[case::nested_copy_that_does_not_fit(
     around("inst \"b\" PAD at PAD3 {\n}", "MIX4"),
@@ -261,8 +292,8 @@ fn port_has_its_wire_and_its_direction(
 #[case::open_route(
     "net \"n\" {\nroute \"a\" O ~> TILE1 TWIN0\n}",
     "MIX2",
-    "line 7: `~>` cannot be compiled yet. Remove it, or write out what it stands for",
-    "unsupported-statement"
+    "line 7: the route from \"m/a\" O to TILE2 TWIN0 is open. Run `route` to fill it, or write its steps",
+    "open-gap"
 )]
 fn footprint_of_a_faulty_copy(
     #[values(COLUMN, ROW)] fabric: Names,

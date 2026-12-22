@@ -31,7 +31,10 @@ pub fn upgrade(design: &Design, device: &Device) -> Result<Design, DesignError> 
     }
     settled(faults.found)?;
     let elaborated = expand(design, device)?;
-    let Checked { placement, nets } = check(&elaborated, device, Version::V2, drop)?;
+    let checked = check(&elaborated, device, Version::V2, drop)?.closed()?;
+    let Checked {
+        placement, nets, ..
+    } = checked;
     let upgrader = Upgrader {
         device,
         placement,

@@ -87,7 +87,8 @@ pub(crate) struct FlatNet<'a> {
     pub(crate) pips: Vec<Placed<'a, PipId>>,
     /// The start wires of routes that have neither a PIP nor a sink.
     pub(crate) loose_wires: Vec<StartWire<'a>>,
-    /// Whether a fault in version 2 left out a part, so that no check of the paths helps.
+    /// Whether a gap or a fault in version 2 left out a part, so that no check of the paths
+    /// helps.
     pub(crate) incomplete: bool,
 }
 
@@ -139,6 +140,8 @@ struct NetParts<'a> {
     known: HashSet<PipId>,
     starts: Vec<StartWire<'a>>,
     loose_wires: Vec<StartWire<'a>>,
+    /// The gaps of the last route.
+    gaps: Vec<Fault>,
 }
 
 impl<'a> NetParts<'a> {
@@ -154,6 +157,16 @@ const ELABORATED: &str = "an elaborated design has no macros and no ports of cop
 
 fn unsupported(statement: &'static str) -> Box<Fault> {
     Fault::UnsupportedStatement { statement }.into()
+}
+
+/// The names of the start of a route, for a fault.
+fn start_name(start: &RouteStart) -> String {
+    match start {
+        RouteStart::Pin(pin) => pin.to_string(),
+        RouteStart::Wire(wire) => wire.to_string(),
+        RouteStart::Constant(constant) => constant.to_string(),
+        RouteStart::Port(port) => port.to_string(),
+    }
 }
 
 /// The names of a step, for a fault.
@@ -380,6 +393,7 @@ impl<'a> Flattener<'a, '_> {
             known: HashSet::new(),
             starts: Vec::new(),
             loose_wires: Vec::new(),
+            gaps: Vec::new(),
         };
         let start = match driver.part {
             Driver::Pin { wire, .. } | Driver::Port { wire, .. } => wire.map(Position::Wire),
@@ -407,6 +421,11 @@ impl<'a> Flattener<'a, '_> {
                 Some(NetStatementKind::Route(_)) if self.version == Version::V1 => {}
                 Some(NetStatementKind::Route(route)) => {
                     let read = self.route(route, start, span, &mut parts);
+                    let gaps = std::mem::take(&mut parts.gaps);
+                    incomplete |= !gaps.is_empty();
+                    for gap in gaps {
+                        self.faults.report(gap, span);
+                    }
                     incomplete |= self.faults.reporting(span, read).is_none();
                 }
             }
@@ -529,11 +548,19 @@ impl<'a> Flattener<'a, '_> {
             return Ok(());
         };
         let mut is_loose = true;
+        let mut from = None;
         for fasm::Hop { link, step } in &route.hops {
-            if *link == Link::Gap {
-                return Err(unsupported("~>"));
-            }
             let hop = self.hop(step, &mut tile)?;
+            let before = from.replace((step, tile));
+            if *link == Link::Gap {
+                let from = before.map_or_else(
+                    || start_name(&route.start),
+                    |(step, tile)| step_name(step, tile),
+                );
+                let to = step_name(step, tile);
+                net.gaps.push(Fault::OpenGap { from, to });
+                position = Position::Wire(hop.entry(self.device));
+            }
             let reached = read_step(self.device, position, hop)
                 .map_err(|blocked| self.blocked(blocked, position, step_name(step, tile)))?;
             is_loose &= reached.pips.is_empty();

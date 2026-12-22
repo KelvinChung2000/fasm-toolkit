@@ -62,7 +62,12 @@ impl Names {
     fn assert_every_command_fails(&self, design: &Design, error: &DesignError) {
         let device = self.device();
         assert_eq!(&compile(design, &device).unwrap_err(), error);
-        assert_eq!(&occupy(design, &device).err().unwrap(), error);
+        let found = occupy(design, &device).err();
+        if codes(error) == ["open-chain"] {
+            assert!(found.is_none_or(|found| !codes(&found).contains(&"open-chain")));
+        } else {
+            assert_eq!(found.as_ref(), Some(error));
+        }
     }
 
     /// The faults that only `compile` finds, because they are in the parts themselves.
@@ -336,8 +341,8 @@ fn gap_in_a_macro_moves_but_does_not_compile(#[values(COLUMN, ROW)] fabric: Name
     assert!(flat.contains(&gap), "{flat}");
     fabric.assert_part_fault(
         &items,
-        "line 7 (via place \"u\" on line 10): `~>` cannot be compiled yet. Remove it, or write out what it stands for",
-        &["unsupported-statement"],
+        "line 7 (via place \"u\" on line 10): the route from \"u/a\" O to TILE2 TAP is open. Run `route` to fill it, or write its steps",
+        &["open-gap"],
     );
 }
 

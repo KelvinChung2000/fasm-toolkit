@@ -29,6 +29,16 @@ pub(crate) enum Hop {
     Through(PipId),
 }
 
+impl Hop {
+    /// The wire where the path to the step ends.
+    pub(crate) fn entry(self, device: &Device) -> WireId {
+        match self {
+            Self::Wire(wire) | Self::Pin(wire) => wire,
+            Self::Through(pip) => device.endpoints(pip).0,
+        }
+    }
+}
+
 /// The PIPs that a step stands for, in order, and where the route is after it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Reached {

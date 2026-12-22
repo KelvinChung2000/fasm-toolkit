@@ -1,5 +1,5 @@
 use crate::compile::check_site_type;
-use crate::fault::{Faults, Location, Sources, settled, sorted};
+use crate::fault::{Faults, Location, Sources, settled, settled_but_open, sorted};
 use crate::macros::{
     Macros, Part, anchor_of, copy_names, macro_statement, parts_of_macro, ports_of,
 };
@@ -20,6 +20,19 @@ pub(crate) struct Elaborated<'a> {
     /// A design for each macro that nothing places, at the place where it is written. Its nets
     /// keep the ports that need a driver.
     pub(crate) unplaced: Vec<Design>,
+    /// The faults of the chains that are not closed.
+    pub(crate) open: Vec<Diagnostic>,
+}
+
+impl Elaborated<'_> {
+    /// Fails if a chain is not closed.
+    pub(crate) fn closed(self) -> Result<Self, DesignError> {
+        settled(self.open)?;
+        Ok(Self {
+            open: Vec::new(),
+            ..self
+        })
+    }
 }
 
 /// `design` with the parts of each copy in the place of its `place` statement. The result has
@@ -28,10 +41,11 @@ pub(crate) struct Elaborated<'a> {
 /// Fails with every name, site and wire that a copy cannot have, and every port or chain that
 /// is not connected. [`compile`](crate::compile) finds the faults of the parts themselves.
 pub fn elaborate<'a>(design: &'a Design, device: &Device) -> Result<Cow<'a, Design>, DesignError> {
-    Ok(expand(design, device)?.design)
+    Ok(expand(design, device)?.closed()?.design)
 }
 
-/// Does the work of [`elaborate`]. Every tool that needs a flat design starts here.
+/// Does the work of [`elaborate`], but takes a chain that is not closed. Every tool that needs
+/// a flat design starts here.
 pub(crate) fn expand<'a>(
     design: &'a Design,
     device: &Device,
@@ -41,6 +55,7 @@ pub(crate) fn expand<'a>(
         return Ok(Elaborated {
             design: Cow::Borrowed(design),
             unplaced: Vec::new(),
+            open: Vec::new(),
         });
     }
     let (macros, found) = read_macros(design)?;
@@ -49,9 +64,10 @@ pub(crate) fn expand<'a>(
     let unplaced = (macros.unplaced.iter())
         .map(|parts| elaborator.design(parts, Some(Relocation::NONE)))
         .collect();
-    settled(elaborator.found)?;
+    let open = settled_but_open(elaborator.found)?;
     Ok(Elaborated {
         unplaced,
+        open,
         design: Cow::Owned(Design {
             included: design.included.clone(),
             ..flat
@@ -90,7 +106,7 @@ pub(crate) enum Need {
 /// A macro that is written out alone. Its parts have its name before theirs.
 pub(crate) struct Alone<'a> {
     pub(crate) source: &'a Macro,
-    pub(crate) design: Design,
+    pub(crate) parts: Elaborated<'a>,
     /// The site that the text gives the anchor.
     pub(crate) anchor: SiteId,
     pub(crate) needs: Vec<Need>,
@@ -98,35 +114,62 @@ pub(crate) struct Alone<'a> {
     pub(crate) ports: Vec<PortWire>,
 }
 
-/// The macro `name`, written out alone at `site`, or where its text puts it.
-pub(crate) fn write_macro<'a>(
-    name: &str,
-    site: Option<SiteId>,
+/// The macros of a design, to write out alone.
+pub(crate) struct Library<'a> {
     design: &'a Design,
-    device: &Device,
-) -> Result<Alone<'a>, DesignError> {
-    check_parts(design, device)?;
-    let (macros, found) = read_macros(design)?;
-    let source = macros.get(name).ok_or_else(|| macros.unknown(name))?;
-    let mut elaborator = Elaborator::new(design, device, &macros, found);
-    let alone = elaborator.alone(source, site);
-    settled(elaborator.found)?;
-    Ok(alone.expect("a macro without a fault is written out"))
+    device: &'a Device,
+    macros: Macros<'a>,
+    /// The faults of the names that the design states.
+    found: Vec<Diagnostic>,
 }
 
-/// Every macro of `design`, written out alone where its text puts it.
-pub(crate) fn write_macros<'a>(
-    design: &'a Design,
-    device: &Device,
-) -> Result<Vec<Alone<'a>>, DesignError> {
-    check_parts(design, device)?;
-    let (macros, found) = read_macros(design)?;
-    let mut elaborator = Elaborator::new(design, device, &macros, found);
-    let alone = (macros.sources.iter())
-        .filter_map(|source| elaborator.alone(source, None))
-        .collect();
-    settled(elaborator.found)?;
-    Ok(alone)
+impl<'a> Library<'a> {
+    pub(crate) fn read(design: &'a Design, device: &'a Device) -> Result<Self, DesignError> {
+        check_parts(design, device)?;
+        let (macros, found) = read_macros(design)?;
+        Ok(Self {
+            design,
+            device,
+            macros,
+            found,
+        })
+    }
+
+    pub(crate) fn get(&self, name: &str) -> Result<&'a Macro, DesignError> {
+        let source = self.macros.get(name);
+        Ok(source.ok_or_else(|| self.macros.unknown(name))?)
+    }
+
+    fn elaborator(&self) -> Elaborator<'a, '_> {
+        Elaborator::new(self.design, self.device, &self.macros, self.found.clone())
+    }
+
+    /// `source` at `site`, or where its text puts it.
+    pub(crate) fn write(
+        &self,
+        source: &'a Macro,
+        site: Option<SiteId>,
+    ) -> Result<Alone<'a>, DesignError> {
+        let mut elaborator = self.elaborator();
+        let alone = elaborator.alone(source, site);
+        let open = settled_but_open(elaborator.found)?;
+        let alone = alone.expect("a macro without a fault is written out");
+        let parts = Elaborated {
+            open,
+            ..alone.parts
+        };
+        Ok(Alone { parts, ..alone })
+    }
+
+    /// Every macro where its text puts it.
+    pub(crate) fn write_all(&self) -> Result<Vec<Alone<'a>>, DesignError> {
+        let mut elaborator = self.elaborator();
+        let alone = (self.macros.sources.iter())
+            .filter_map(|source| elaborator.alone(source, None))
+            .collect();
+        settled(elaborator.found)?;
+        Ok(alone)
+    }
 }
 
 /// Fails if the device does not serve the part of the design or of a file that it includes.
@@ -490,7 +533,11 @@ impl<'a, 'm> Elaborator<'a, 'm> {
             source,
             anchor,
             ports: ports.collect(),
-            design: self.written(slots),
+            parts: Elaborated {
+                design: Cow::Owned(self.written(slots)),
+                unplaced: Vec::new(),
+                open: Vec::new(),
+            },
             needs: std::mem::take(&mut self.needs),
         })
     }

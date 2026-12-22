@@ -1,6 +1,6 @@
 use crate::device::FeatureId;
 use crate::elaborate::{Elaborated, expand};
-use crate::fault::{Faults, Sources, settled};
+use crate::fault::{Faults, Sources, settled, settled_but_open};
 use crate::flat::{Driver, FlatItem, FlatNet, InstancePart, Placed, Placement, StartWire, flatten};
 use crate::words::{Claim, Words};
 use crate::{
@@ -63,12 +63,26 @@ pub(crate) struct RoutedNet<'a> {
     loose_wires: Vec<StartWire<'a>>,
     roots: HashSet<NodeId>,
     pub(crate) arcs: Vec<Arc<'a>>,
+    /// Whether a part is a fault or a gap, so that no check of the paths helps.
+    incomplete: bool,
 }
 
-/// A design without faults. It has one net for each net of the design.
+/// A design without faults other than gaps. It has one net for each net of the design.
 pub(crate) struct Checked<'a> {
     pub(crate) placement: Placement<'a>,
     pub(crate) nets: Vec<RoutedNet<'a>>,
+    open: Vec<Diagnostic>,
+}
+
+impl Checked<'_> {
+    /// Fails if there is a gap.
+    pub(crate) fn closed(self) -> Result<Self, DesignError> {
+        settled(self.open)?;
+        Ok(Self {
+            open: Vec::new(),
+            ..self
+        })
+    }
 }
 
 /// A feature that sets a bit of a tile, and the value that it gives the bit.
@@ -366,16 +380,15 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
                 }
             }
         }
-        if !net.incomplete {
-            self.nets.push(RoutedNet {
-                net: net.name,
-                driver,
-                sinks: net.sinks,
-                loose_wires: net.loose_wires,
-                roots,
-                arcs,
-            });
-        }
+        self.nets.push(RoutedNet {
+            net: net.name,
+            driver,
+            sinks: net.sinks,
+            loose_wires: net.loose_wires,
+            roots,
+            arcs,
+            incomplete: net.incomplete,
+        });
         lines
     }
 
@@ -501,16 +514,17 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
 /// Fails with every fault, such as an unknown name, a site used twice or a pin that its net
 /// does not reach. A macro that nothing places is checked where it is written.
 pub fn compile(design: &Design, device: &Device) -> Result<Vec<Line>, DesignError> {
-    let elaborated = expand(design, device)?;
+    let elaborated = expand(design, device)?.closed()?;
     let mut lines = Vec::new();
     check(&elaborated, device, design.version(), |line| {
         lines.push(line);
-    })?;
+    })?
+    .closed()?;
     Ok(lines)
 }
 
-/// Fails with the faults that [`compile`] finds by the rules of version `checks`. Gives each
-/// line of the FASM to `write`.
+/// Fails with the faults that [`compile`] finds by the rules of version `checks`, unless they
+/// are all gaps. Gives each line of the FASM to `write`.
 pub(crate) fn check<'a>(
     elaborated: &'a Elaborated<'a>,
     device: &'a Device,
@@ -520,18 +534,21 @@ pub(crate) fn check<'a>(
     let checked = |design, checks, write: &mut dyn FnMut(Line)| {
         let mut compiler = Compiler::start(design, device, checks, write);
         let nets = std::mem::take(&mut compiler.nets);
-        for net in &nets {
+        for net in nets.iter().filter(|net| !net.incomplete) {
             compiler.check_routing(net);
         }
-        let placement = compiler.placement;
-        (Checked { placement, nets }, compiler.faults)
+        (compiler.placement, nets, compiler.faults.found)
     };
     let mut write = write;
-    let (design, faults) = checked(&elaborated.design, checks, &mut write);
-    let of_unplaced = (elaborated.unplaced.iter())
-        .flat_map(|source| checked(source, Version::V2, &mut drop).1.found);
-    settled(faults.found.into_iter().chain(of_unplaced).collect())?;
-    Ok(design)
+    let (placement, nets, found) = checked(&elaborated.design, checks, &mut write);
+    let of_unplaced =
+        (elaborated.unplaced.iter()).flat_map(|source| checked(source, Version::V2, &mut drop).2);
+    let open = settled_but_open(found.into_iter().chain(of_unplaced).collect())?;
+    Ok(Checked {
+        placement,
+        nets,
+        open,
+    })
 }
 
 /// What `design` uses of `device`. Its nets may be incomplete, but every other fault
@@ -550,7 +567,7 @@ pub fn occupy<'d>(design: &Design, device: &'d Device) -> Result<Occupancy<'d>, 
         .into_iter()
         .chain(of_unplaced)
         .collect();
-    settled(found)?;
+    settled_but_open(found)?;
     let mut occupancy = compiler.occupancy;
     for net in &compiler.nets {
         if let Driver::Pin {

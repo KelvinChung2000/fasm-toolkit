@@ -240,6 +240,8 @@ pub enum Fault {
          out what it stands for"
     )]
     NeedsElaboration { statement: &'static str },
+    #[error("the route from {from} to {to} is open. Run `route` to fill it, or write its steps")]
+    OpenGap { from: String, to: String },
     #[error("the file {} is not read. Read the design with `load_design`", Repr(.path))]
     UnreadInclude { path: String },
     #[error("{kind} {} is there twice. The other one is{}. Rename one of them", Repr(.name), located(.other))]
@@ -566,6 +568,7 @@ impl Fault {
             Self::NeedsVersion2 { .. } => "needs-version-2",
             Self::UnsupportedStatement { .. } => "unsupported-statement",
             Self::NeedsElaboration { .. } => "needs-elaboration",
+            Self::OpenGap { .. } => "open-gap",
             Self::UnreadInclude { .. } => "unread-include",
             Self::DeclaredTwice { .. } => "declared-twice",
             Self::UnknownMacro { .. } => "unknown-macro",
@@ -641,6 +644,11 @@ pub struct Diagnostic {
 impl Diagnostic {
     pub fn line(&self) -> Option<u32> {
         self.location.as_ref().and_then(|location| location.line)
+    }
+
+    /// Whether `route` can add what is missing.
+    fn is_open(&self) -> bool {
+        matches!(self.fault, Fault::OpenGap { .. } | Fault::OpenChain { .. })
     }
 
     fn is_unsupported(&self) -> bool {
@@ -729,6 +737,14 @@ impl<'a> Faults<'a> {
 pub(crate) fn settled(found: Vec<Diagnostic>) -> Result<(), DesignError> {
     if found.is_empty() {
         return Ok(());
+    }
+    Err(sorted(found))
+}
+
+/// Fails if there is a fault other than a gap or a chain that is open. Returns the open ones.
+pub(crate) fn settled_but_open(found: Vec<Diagnostic>) -> Result<Vec<Diagnostic>, DesignError> {
+    if found.iter().all(Diagnostic::is_open) {
+        return Ok(found);
     }
     Err(sorted(found))
 }

@@ -4,7 +4,7 @@ use rstest::rstest;
 use std::collections::{HashMap, HashSet};
 
 mod common;
-use common::names::{Names, SOURCE_FIRST, TWO_TILE, mix, net};
+use common::names::{Names, SOURCE_FIRST, TWO_TILE, codes, mix, net};
 
 impl Names {
     /// The FASM of a design with `statements`, or its faults and their codes.
@@ -504,7 +504,6 @@ fn step_without_a_tile_is_a_fault(#[values(TWO_TILE, SOURCE_FIRST)] fabric: Name
 
 #[rstest]
 #[case::reserve("reserve MIX_SITE\nreserve TILE TAP", &[(3, "reserve"), (4, "reserve")])]
-#[case::gap(&net("route \"pad\" Z ~> TILE TAP"), &[(6, "~>")])]
 fn statement_that_needs_a_route_search_is_refused(
     #[case] items: &str,
     #[case] refused: &[(u32, &str)],
@@ -524,6 +523,56 @@ fn statement_that_needs_a_route_search_is_refused(
         let codes = (error.diagnostics.iter()).map(|found| found.fault.code());
         assert!(codes.eq(refused.iter().map(|_| "unsupported-statement")));
     }
+}
+
+#[rstest]
+#[case::whole_route(
+    "route \"pad\" Z ~> TILE TAP",
+    "line 6: the route from \"pad\" Z to TILE TAP is open. FILL"
+)]
+#[case::to_a_pin(
+    "route \"pad\" Z -> TILE TWIN0 ~> \"pad\" D",
+    "line 6: the route from TILE TWIN0 to \"pad\" D is open. FILL"
+)]
+#[case::to_a_path_through_a_site(
+    "route \"pad\" Z ~> through MIX_SITE I O",
+    "line 6: the route from \"pad\" Z to MIX_SITE I is open. FILL"
+)]
+#[case::two_gaps(
+    "route TILE TWIN1 ~> TAP ~> MEET\noutpin \"pad\" Z",
+    "line 6: the route from TILE TWIN1 to TILE TAP is open. FILL\n\
+     line 6: the route from TILE TAP to TILE MEET is open. FILL"
+)]
+fn gap_is_a_fault(
+    #[values(TWO_TILE, SOURCE_FIRST)] fabric: Names,
+    #[case] statements: &str,
+    #[case] faults: &str,
+) {
+    let (design, device) = (fabric.design(&net(statements)), fabric.device());
+    let faults = fabric.fill(faults);
+    let faults = faults.replace("FILL", "Run `route` to fill it, or write its steps");
+    for error in [
+        compile(&design, &device).unwrap_err(),
+        upgrade(&design, &device).unwrap_err(),
+    ] {
+        assert_eq!(error.to_string(), faults);
+        assert_eq!(codes(&error), vec!["open-gap"; faults.lines().count()]);
+    }
+}
+
+#[rstest]
+fn step_after_a_gap_is_read(#[values(TWO_TILE, SOURCE_FIRST)] fabric: Names) {
+    let design = fabric.design(&net("route \"pad\" Z ~> TILE TAP -> MEET"));
+    let error = compile(&design, &fabric.device()).unwrap_err();
+    assert_eq!(codes(&error), ["open-gap", "no-pip-for-step"]);
+}
+
+#[rstest]
+fn net_with_a_gap_still_uses_its_wires(#[values(TWO_TILE, SOURCE_FIRST)] fabric: Names) {
+    let device = fabric.device();
+    let design = fabric.design(&net("route \"pad\" Z -> TILE TWIN0 ~> \"pad\" D"));
+    let used = occupy(&design, &device).unwrap().drivers;
+    assert_eq!(used.len(), 2);
 }
 
 #[rstest]

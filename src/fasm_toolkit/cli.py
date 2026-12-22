@@ -321,8 +321,8 @@ def anchors_command(
 ) -> None:
     """List the sites where a macro can be placed, one on each line.
 
-    The sites and wires that the macro names are there. PIPs are not compared, so
-    compile can still find a route that does not fit.
+    Everything that the macro states holds there, its routes included. A gap or an
+    open chain does not leave a site out.
     """
     with _exit_on_faults(file, as_json=False):
         device = Device.open(chipdb)

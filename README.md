@@ -180,7 +180,7 @@ a step before it. A `pip` may not pass through a site. Write a `through` step in
 ### Macros and other files
 
 A macro is a part of a design that you place as often as you need. `compile` and
-`query route --design` write out its copies first. They still refuse `reserve` and `~>`.
+`query route --design` write out its copies first. They still refuse `reserve`.
 
 ```
 fasmpp 2
@@ -223,7 +223,7 @@ net "clk" fixed {
   with `port "seg[0]" "en"`, and ends at the port of every copy with `port "seg[*]" "en"`.
 - `chain` joins ports of each copy to ports of the next copy. Both sides have the same number
   of ports. The two ports are on one node, or a net outside joins them.
-- `~>` in a route is a gap, a part whose path is not known yet.
+- `~>` in a route is a gap, a part whose path is not known yet. `compile` reports each gap.
 - `reserve` keeps nets and instances out of a site, a wire, or the tiles between two corners.
   The wires after `except` stay free.
 - `fixed` tells place and route to keep a net or a copy as it is.
@@ -284,9 +284,8 @@ for port in used.ports:
     print(port.name, port.direction.name)
 ```
 
-`anchors` compares the sites, wires and ports that the macro names, but not the PIPs of its
-routes. A route can have no path at such a site, where wires reach other tiles. `footprint` and
-`compile` then raise an error that names the step.
+Everything that the macro states holds at such a site, its routes included. A gap (`~>`) or an
+open pair of a `chain` has no path yet, so it does not leave a site out.
 
 ### Version 1
 
