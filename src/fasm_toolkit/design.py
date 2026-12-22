@@ -251,8 +251,8 @@ class Port:
 class Net:
     """A routed net. ``constant`` is set when tie-off sites drive it.
 
-    Only a net of a macro has a ``port``. Place and route keeps a ``fixed`` net as it
-    is. ``closing_comment`` is the comment after the ``}``.
+    Only a net of a macro has a ``port``. ``closing_comment`` is the comment after
+    the ``}``.
     """
 
     name: str
@@ -262,7 +262,6 @@ class Net:
     closing_comment: str | None = None
     line: int | None = field(default=None, compare=False)
     port: Port | None = None
-    fixed: bool = False
     file: int = field(default=0, compare=False)
 
     @property
@@ -314,15 +313,11 @@ class Include:
 
 @dataclass(frozen=True, slots=True)
 class Placement:
-    """``place MACRO as NAME at SITE, SITE``, one copy of a macro for each site.
-
-    Place and route keeps ``fixed`` copies as they are.
-    """
+    """``place MACRO as NAME at SITE, SITE``, one copy of a macro for each site."""
 
     macro_name: str
     name: str
     sites: tuple[str, ...]
-    fixed: bool = False
     comment: str | None = None
     line: int | None = field(default=None, compare=False)
     file: int = field(default=0, compare=False)

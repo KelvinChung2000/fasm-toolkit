@@ -229,13 +229,12 @@ pub struct PipName {
 }
 
 /// A routed net. `constant` is set when tie-off sites drive it. Only a net of a macro has a
-/// `port`. Place and route keeps a `fixed` net as it is. Version 1 has neither.
+/// `port`.
 #[derive(Debug, Clone)]
 pub struct Net {
     pub name: String,
     pub constant: Option<Constant>,
     pub port: Option<Port>,
-    pub fixed: bool,
     pub comment: Option<String>,
     pub statements: Vec<NetStatement>,
     pub closing_comment: Option<String>,
@@ -371,14 +370,12 @@ pub struct Comment {
     pub span: Option<Span>,
 }
 
-/// `place MACRO as NAME at SITE, SITE`, with one copy of the macro for each site. Place and
-/// route keeps `fixed` copies as they are.
+/// `place MACRO as NAME at SITE, SITE`, with one copy of the macro for each site.
 #[derive(Debug, Clone)]
 pub struct Placement {
     pub macro_name: String,
     pub name: String,
     pub sites: Vec<String>,
-    pub fixed: bool,
     pub comment: Option<String>,
     pub span: Option<Span>,
 }
@@ -552,12 +549,12 @@ equality_without_place! {
     Instance { name, site_type, site, comment, statements, closing_comment } span;
     Setting { name, value, annotations, comment } span;
     Lut { name, output, function, annotations, comment } span;
-    Net { name, constant, port, fixed, comment, statements, closing_comment } span;
+    Net { name, constant, port, comment, statements, closing_comment } span;
     NetStatement { kind, comment } span;
     Include { path, prefix, comment, included } span;
     Macro { name, anchor, comment, items, closing_comment } span;
     Comment { text } span;
-    Placement { macro_name, name, sites, fixed, comment } span;
+    Placement { macro_name, name, sites, comment } span;
     Chain { array, from, to, comment } span;
     Reserve { kind, comment } span;
     Design { header, items } files copies;

@@ -62,7 +62,7 @@ fn v2(items: &str) -> String {
 #[rstest]
 #[case::fasm("A.B = 1\n# c\n")]
 #[case::version_1("fasmpp 1\ndesign \"d\" part \"p\"\n\nnet \"n\" gnd {\n}\n")]
-#[case::version_2("fasmpp 2\ndesign \"d\" part \"p\"\n\nnet \"n\" fixed {\n}\n")]
+#[case::version_2("fasmpp 2\ndesign \"d\" part \"p\"\n\nnet \"n\" {\n}\n")]
 fn file_without_an_include_is_its_text(#[case] text: &str) {
     let folder = Folder::new(&[("top.fasmpp", text)]);
     let design = folder.load().unwrap();

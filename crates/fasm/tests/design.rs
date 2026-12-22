@@ -131,7 +131,7 @@ fn fasm_is_fasmpp(#[case] text: &str) {
 fn keywords_stay_usable_as_feature_names(
     #[values(
         "net", "inst", "design", "fasmpp", "pip", "inpin", "outpin", "gnd", "attr", "lut", "route",
-        "include", "macro", "place", "chain", "reserve", "port", "fixed"
+        "include", "macro", "place", "chain", "reserve", "port"
     )]
     word: &str,
     #[values("", " = 1", ".A", "[3]", " # c", " { a = \"b\" }")] suffix: &str,
@@ -186,7 +186,6 @@ fn statements_become_typed_items() {
                 name: "zero".into(),
                 constant: Some(Constant::Gnd),
                 port: None,
-                fixed: false,
                 comment: None,
                 statements: vec![
                     statement(NetStatementKind::Inpin(pin("a\"b", "A1"))),
@@ -252,7 +251,6 @@ fn version_2_statements_become_typed_items() {
                 name: "n".into(),
                 constant: None,
                 port: None,
-                fixed: false,
                 comment: None,
                 statements: vec![
                     statement(NetStatementKind::Route(Route {
@@ -476,13 +474,13 @@ macro "segment" anchor "l0" { # b
     # e
     attr A = B
   } # f
-  net "en" port "en" at INT_L_X8Y20 BYP_ALT0 fixed { # g
+  net "en" port "en" at INT_L_X8Y20 BYP_ALT0 { # g
     # h
     route INT_L_X8Y20 BYP_ALT0 -> "l0" A1 # i
   } # j
   net "q" port "q[0]" at "l0" AQ {
   }
-  net "z" gnd port "z" at INT_L_X8Y20 GFAN0 fixed {
+  net "z" gnd port "z" at INT_L_X8Y20 GFAN0 {
   }
   place "adder" as "add" at SLICE_X12Y20 # k
   chain "add" co -> ci # l
@@ -490,7 +488,7 @@ macro "segment" anchor "l0" { # b
 } # n
 
 # o
-place "segment" as "seg" at SLICE_X33Y82, X1Y2.A fixed # p
+place "segment" as "seg" at SLICE_X33Y82, X1Y2.A # p
 chain "seg" count_out[3:1] -> count_in[0:2] # q
 chain "seg" a -> b[4]
 reserve SLICE_X10Y20
@@ -499,12 +497,12 @@ reserve INT_L_X2Y80 LH0 # r
 reserve INT_L_X2Y80 to INT_R_X17Y90
 reserve INT_L_X2Y80 to INT_R_X17Y90 except LH0, LV0 # s
 
-net "clk" fixed {
+net "clk" {
   route "src" AQ -> INT_L_X8Y20 SE2BEG0 ~> port "seg[*]" "en" # t
   route port "seg[0]" "q[0]" ~> INT_L_X8Y20 LH0 -> LV0
 }
 
-net "z" gnd fixed {
+net "z" gnd {
 }
 "#
 )]
@@ -539,11 +537,11 @@ fn written_text_is_unchanged(#[case] text: &str) {
 )]
 #[case::macros(
     "fasmpp 2\ndesign \"d\" part \"p\"\ninclude \"f\"as\"x\"\n\nmacro \"m\"anchor\"i\"{\n\n\
-     inst \"i\"S at X{\n}\nnet \"n\"port\"a\"at\"i\"Q fixed{\nroute\"i\"Q~>port\"u\"\"b\"\n}\n\n#c\n}\n\
-     place \"m\"as\"u\"at X ,Y fixed\n\nchain \"u\"a[ 3 : 3 ]->b\nreserve T  to  U except A ,B",
+     inst \"i\"S at X{\n}\nnet \"n\"port\"a\"at\"i\"Q{\nroute\"i\"Q~>port\"u\"\"b\"\n}\n\n#c\n}\n\
+     place \"m\"as\"u\"at X ,Y\n\nchain \"u\"a[ 3 : 3 ]->b\nreserve T  to  U except A ,B",
     "fasmpp 2\ndesign \"d\" part \"p\"\n\ninclude \"f\" as \"x\"\n\nmacro \"m\" anchor \"i\" {\n  \
-     inst \"i\" S at X {\n  }\n  net \"n\" port \"a\" at \"i\" Q fixed {\n    \
-     route \"i\" Q ~> port \"u\" \"b\"\n  }\n  #c\n}\n\nplace \"m\" as \"u\" at X, Y fixed\n\
+     inst \"i\" S at X {\n  }\n  net \"n\" port \"a\" at \"i\" Q {\n    \
+     route \"i\" Q ~> port \"u\" \"b\"\n  }\n  #c\n}\n\nplace \"m\" as \"u\" at X, Y\n\
      chain \"u\" a[3] -> b\nreserve T to U except A, B\n"
 )]
 fn other_spellings_are_normalised(#[case] text: &str, #[case] written: &str) {
@@ -871,12 +869,11 @@ fn slice(name: &str, range: Option<(u32, u32)>) -> PortSlice {
     }
 }
 
-fn placement(macro_name: &str, name: &str, sites: &[&str], fixed: bool) -> Placement {
+fn placement(macro_name: &str, name: &str, sites: &[&str]) -> Placement {
     Placement {
         macro_name: macro_name.into(),
         name: name.into(),
         sites: sites.iter().map(|&site| site.into()).collect(),
-        fixed,
         comment: None,
         span: None,
     }
@@ -921,14 +918,10 @@ fn region(from: &str, to: &str, except: &[&str]) -> Item {
 #[rstest]
 #[case::include("include \"a/b.fasmpp\"", include("a/b.fasmpp", None))]
 #[case::include_as("include \"b.fasmpp\" as \"cpu\"", include("b.fasmpp", Some("cpu")))]
-#[case::place("place \"m\" as \"u\" at X", Item::Place(placement("m", "u", &["X"], false)))]
+#[case::place("place \"m\" as \"u\" at X", Item::Place(placement("m", "u", &["X"])))]
 #[case::place_array(
-    "place \"m\" as \"u\" at X, X1Y2.A fixed",
-    Item::Place(placement("m", "u", &["X", "X1Y2.A"], true))
-)]
-#[case::place_at_a_site_called_fixed(
-    "place \"m\" as \"u\" at fixed",
-    Item::Place(placement("m", "u", &["fixed"], false))
+    "place \"m\" as \"u\" at X, X1Y2.A",
+    Item::Place(placement("m", "u", &["X", "X1Y2.A"]))
 )]
 #[case::chain(
     "chain \"u\" co -> ci",
@@ -964,12 +957,11 @@ fn statement_becomes_an_item(
     assert_eq!(only_item(&format!("{text}{end}")), expected);
 }
 
-fn macro_net(name: &str, port: Port, fixed: bool) -> MacroItem {
+fn macro_net(name: &str, port: Port) -> MacroItem {
     MacroItem::Net(Net {
         name: name.into(),
         constant: None,
         port: Some(port),
-        fixed,
         comment: None,
         statements: vec![],
         closing_comment: None,
@@ -980,7 +972,7 @@ fn macro_net(name: &str, port: Port, fixed: bool) -> MacroItem {
 #[test]
 fn macro_holds_typed_items() {
     let text = "macro \"m\" anchor \"i\" { # a\n  inst \"i\" S at X {\n  }\n  \
-                net \"n\" port \"a[0]\" at T W {\n  }\n  net \"q\" port \"q\" at \"i\" Q fixed {\n  }\n  \
+                net \"n\" port \"a[0]\" at T W {\n  }\n  net \"q\" port \"q\" at \"i\" Q {\n  }\n  \
                 place \"o\" as \"p\" at Y\n  chain \"p\" a -> b\n  # c\n} # b\n";
     let expected = Macro {
         name: "m".into(),
@@ -1002,7 +994,6 @@ fn macro_holds_typed_items() {
                     name: "a[0]".into(),
                     at: PortPlace::Wire(wire_name("T", "W")),
                 },
-                false,
             ),
             macro_net(
                 "q",
@@ -1010,9 +1001,8 @@ fn macro_holds_typed_items() {
                     name: "q".into(),
                     at: PortPlace::Pin(pin("i", "Q")),
                 },
-                true,
             ),
-            MacroItem::Place(placement("o", "p", &["Y"], false)),
+            MacroItem::Place(placement("o", "p", &["Y"])),
             MacroItem::Chain(chain("p", slice("a", None), slice("b", None))),
             MacroItem::Comment(Comment {
                 text: " c".into(),
@@ -1052,11 +1042,6 @@ const IN_MACRO: &str = "expected `inst`, `net`, `place`, `chain` or `}`, because
     "net \"n\" gnd port \"a\" at T W {\n}",
     "'p' at line 4, column 13, expected {, because only a net in a macro has a port"
 )]
-#[case::fixed_before_the_constant(
-    "net \"n\" fixed gnd {\n}",
-    "'g' at line 4, column 15, expected {"
-)]
-#[case::fixed_joined_to_a_name("net \"n\" fixedly {\n}", "'f' at line 4, column 9, expected {")]
 #[case::port_without_a_place(
     "macro \"m\" anchor \"i\" {\nnet \"n\" port \"a\" {\n}\n}",
     "'{' at line 5, column 18, expected at"

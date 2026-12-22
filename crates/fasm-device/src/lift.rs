@@ -298,7 +298,6 @@ impl Lifter<'_> {
                 name: net_name,
                 constant,
                 port: None,
-                fixed: false,
                 comment: None,
                 statements,
                 closing_comment: None,

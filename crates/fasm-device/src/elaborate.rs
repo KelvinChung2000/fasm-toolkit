@@ -417,7 +417,6 @@ struct Scope {
     copy: Option<CopyId>,
     /// `None` outside a macro, where every place stays as it is written.
     relocation: Option<Relocation>,
-    is_fixed: bool,
 }
 
 impl Scope {
@@ -741,7 +740,6 @@ impl<'a, 'm> Elaborator<'a, 'm> {
             path: String::new(),
             copy: None,
             relocation,
-            is_fixed: false,
         };
         self.start();
         let slots = self.body(parts, &scope).slots;
@@ -758,7 +756,6 @@ impl<'a, 'm> Elaborator<'a, 'm> {
             relocation: Some(self.reporting(source.span.as_ref(), relocation)?),
             path: source.name.clone(),
             copy: None,
-            is_fixed: false,
         };
         self.start();
         let Body { slots, ports } = self.body(&parts_of_macro(source), &scope);
@@ -989,7 +986,6 @@ impl<'a, 'm> Elaborator<'a, 'm> {
             relocation: Some(self.reporting(span.as_ref(), relocation)?),
             path: name.clone(),
             copy: Some(id),
-            is_fixed: outer.is_fixed || place.fixed,
         };
         let Body { slots, ports } = self.body(&parts_of_macro(source), &scope);
         let copy = MacroCopy {
@@ -1156,7 +1152,6 @@ impl<'a, 'm> Elaborator<'a, 'm> {
                 name: scope.name(&net.name),
                 constant: net.constant,
                 port: net.port.clone(),
-                fixed: net.fixed || scope.is_fixed,
                 comment: net.comment.clone(),
                 statements,
                 closing_comment: net.closing_comment.clone(),

@@ -212,8 +212,7 @@ impl Display for Placement {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         let (source, name) = (Quoted(&self.macro_name), Quoted(&self.name));
         let sites = self.sites.join(", ");
-        let fixed = if self.fixed { " fixed" } else { "" };
-        write!(f, "place {source} as {name} at {sites}{fixed}")
+        write!(f, "place {source} as {name} at {sites}")
     }
 }
 
@@ -391,9 +390,6 @@ fn write_net(f: &mut Formatter<'_>, net: &Net, version: Version, indent: &str) -
     }
     if let Some(port) = &net.port {
         write!(f, "{port} ")?;
-    }
-    if net.fixed {
-        f.write_str("fixed ")?;
     }
     writeln!(f, "{{{}", after(&net.comment))?;
     let statements = match version {

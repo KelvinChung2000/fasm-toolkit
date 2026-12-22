@@ -641,21 +641,12 @@ fn net_with_a_gap_still_uses_its_wires(#[values(TWO_TILE, SOURCE_FIRST)] fabric:
 }
 
 #[rstest]
-fn fixed_net_compiles_as_any_other(#[values(TWO_TILE, SOURCE_FIRST)] fabric: Names) {
-    let free = net("route \"pad\" Z -> TILE TAP");
-    let fixed = free.replace("net \"n\" {", "net \"n\" fixed {");
-    assert_eq!(fabric.compile(&fixed), fabric.compile(&free));
-    let upgraded = upgrade(&fabric.design(&fixed), &fabric.device()).unwrap();
-    assert!(upgraded.to_string().contains("net \"n\" fixed {"));
-}
-
-#[rstest]
 fn new_statement_in_version_1_is_a_fault(#[values(TWO_TILE, SOURCE_FIRST)] fabric: Names) {
-    let mut design = fabric.design("net \"z\" gnd fixed {\n}\nreserve MIX_SITE\n");
+    let mut design = fabric.design("net \"z\" gnd {\n}\nreserve MIX_SITE\n");
     design.header.as_mut().unwrap().version = Version::V1;
     let needed = "needs FASM++ 2. Give the design a header with that version";
     assert_eq!(
         compile(&design, &fabric.device()).unwrap_err().to_string(),
-        format!("line 3: `fixed` {needed}\nline 5: `reserve` {needed}")
+        format!("line 5: `reserve` {needed}")
     );
 }

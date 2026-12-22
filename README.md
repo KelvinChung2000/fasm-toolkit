@@ -215,11 +215,11 @@ macro "segment" anchor "l0" {
   place "adder" as "add" at SLICE_X12Y20
 }
 
-place "segment" as "seg" at SLICE_X33Y82, SLICE_X29Y82 fixed
+place "segment" as "seg" at SLICE_X33Y82, SLICE_X29Y82
 chain "seg" count_out[3:1] -> count_in[2:0]
 reserve INT_L_X2Y80 to INT_R_X17Y90 except LH0, LV0
 
-net "clk" fixed {
+net "clk" {
   route "src" AQ -> INT_L_X8Y20 SE2BEG0 ~> port "seg[*]" "en"
 }
 ```
@@ -245,7 +245,6 @@ net "clk" fixed {
   A wire that is on one node with a reserved wire is reserved too. The wires after `except` stay
   free. `compile` holds the nets and instances of the same file to it, but not plain FASM lines.
   The parts of a placed macro may be in a reserved place, and a net may go to its ports there.
-- `fixed` tells place and route to keep a net or a copy as it is.
 
 `elaborate` writes one file without these statements. It has the parts of every copy and the
 items of every included file in their place:

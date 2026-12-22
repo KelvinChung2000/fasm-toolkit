@@ -234,7 +234,6 @@ impl<'py> DesignTypes<'py> {
             &place.macro_name,
             &place.name,
             PyTuple::new(self.placement.py(), &place.sites)?,
-            place.fixed,
             &place.comment,
             line,
             file,
@@ -361,7 +360,6 @@ impl<'py> DesignTypes<'py> {
             &net.closing_comment,
             line,
             port,
-            net.fixed,
             file,
         ))
     }
@@ -684,7 +682,6 @@ impl<'py> DesignTypes<'py> {
             name: source.getattr(intern!(py, "name"))?.extract()?,
             constant,
             port: port.map(|port| self.read_port(&port)).transpose()?,
-            fixed: source.getattr(intern!(py, "fixed"))?.extract()?,
             comment: source.getattr(intern!(py, "comment"))?.extract()?,
             statements: read_all(source, intern!(py, "statements"), |statement| {
                 self.read_net_statement(statement)
@@ -844,7 +841,6 @@ fn read_placement(source: &Bound<'_, PyAny>) -> PyResult<Placement> {
         macro_name: source.getattr(intern!(py, "macro_name"))?.extract()?,
         name: source.getattr(intern!(py, "name"))?.extract()?,
         sites: source.getattr(intern!(py, "sites"))?.extract()?,
-        fixed: source.getattr(intern!(py, "fixed"))?.extract()?,
         comment: source.getattr(intern!(py, "comment"))?.extract()?,
         span: read_span(source)?,
     })

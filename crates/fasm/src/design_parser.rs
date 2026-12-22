@@ -617,7 +617,7 @@ pub(crate) fn constant(input: &mut &str) -> ModalResult<Constant> {
     alt(("gnd".value(Constant::Gnd), "vcc".value(Constant::Vcc))).parse_next(input)
 }
 
-/// Where a net is. Version 1 has no ports and nothing that is `fixed`.
+/// Where a net is. Version 1 has no ports.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Scope {
     Design(Version),
@@ -637,7 +637,6 @@ struct NetHead {
     name: String,
     constant: Option<Constant>,
     port: Option<Port>,
-    fixed: bool,
 }
 
 fn port(input: &mut &str) -> ModalResult<Port> {
@@ -663,12 +662,6 @@ fn port(input: &mut &str) -> ModalResult<Port> {
     .parse_next(input)
 }
 
-fn fixed(input: &mut &str) -> ModalResult<bool> {
-    opt(preceded(space0, reserved("fixed")))
-        .map(|fixed| fixed.is_some())
-        .parse_next(input)
-}
-
 fn net_statement(scope: Scope) -> impl FnMut(&mut &str) -> ModalResult<NetHead> {
     move |input| {
         let (name, constant) = preceded(("net", space1), (string, preceded(space0, opt(constant))))
@@ -684,13 +677,11 @@ fn net_statement(scope: Scope) -> impl FnMut(&mut &str) -> ModalResult<NetHead> 
                 None
             }
         };
-        let fixed = scope.version() == Version::V2 && fixed.parse_next(input)?;
         preceded(space0, keyword("{")).parse_next(input)?;
         Ok(NetHead {
             name,
             constant,
             port,
-            fixed,
         })
     }
 }
@@ -707,13 +698,12 @@ fn macro_statement(input: &mut &str) -> ModalResult<(String, String)> {
 }
 
 fn placement(input: &mut &str) -> ModalResult<Placement> {
-    let (macro_name, name, sites, fixed) = preceded(
+    let (macro_name, name, sites) = preceded(
         (PLACE, space1),
         (
             string,
             preceded((space0, keyword("as"), space0), string),
             preceded((space0, keyword("at"), space0), list(site_name)),
-            fixed,
         ),
     )
     .parse_next(input)?;
@@ -721,7 +711,6 @@ fn placement(input: &mut &str) -> ModalResult<Placement> {
         macro_name,
         name,
         sites,
-        fixed,
         comment: None,
         span: None,
     })
@@ -906,7 +895,6 @@ fn parse_net(
         name,
         constant,
         port,
-        fixed,
     } = opened.value;
     let mut statements = Vec::new();
     if version == Version::V1 && constant.is_none() {
@@ -921,7 +909,6 @@ fn parse_net(
                 name,
                 constant,
                 port,
-                fixed,
                 comment: opened.comment,
                 statements,
                 closing_comment: closed.comment,

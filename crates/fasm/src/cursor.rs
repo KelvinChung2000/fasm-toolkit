@@ -309,7 +309,6 @@ impl<'s> Tokenizer<'s> {
                 line.take(Role::Copy, quoted);
                 line.take(Role::Keyword, "at");
                 line.list(Role::Site);
-                line.take(Role::Keyword, reserved("fixed"));
             }),
             (CHAIN, |line| {
                 line.take(Role::Copy, quoted);
@@ -364,7 +363,6 @@ impl<'s> Tokenizer<'s> {
             self.take(Role::Keyword, "at");
             self.stop(false);
         }
-        self.take(Role::Keyword, reserved("fixed"));
     }
 
     /// A pin, a port or a wire. The first wire of a route needs its tile, so a name alone is a

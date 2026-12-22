@@ -289,19 +289,19 @@ macro "m" anchor "i" { # logic
   }
   net "a" port "a[0]" at T W {
   }
-  net "q" port "q" at "i" Q fixed {
+  net "q" port "q" at "i" Q {
   }
   place "o" as "p" at Y
   chain "p" co -> ci
 } # end
 
-place "m" as "u" at X, Y fixed # two
+place "m" as "u" at X, Y # two
 chain "u" a[3:1] -> b[2:0]
 reserve X # site
 reserve T W
 reserve T to U except A, B
 
-net "n" fixed {
+net "n" {
   route port "u[0]" "q" ~> T A -> port "u[*]" "a[0]"
 }
 """
@@ -323,7 +323,7 @@ def _macro_items() -> tuple[Item, ...]:
             Comment(" own line"),
             Instance(name="i", site_type="S", site="X", statements=()),
             Net("a", None, statements=(), port=Port("a[0]", WireName("T", "W"))),
-            Net("q", None, statements=(), port=Port("q", Pin("i", "Q")), fixed=True),
+            Net("q", None, statements=(), port=Port("q", Pin("i", "Q"))),
             Placement(macro_name="o", name="p", sites=("Y",)),
             Chain("p", source=PortSlice("co"), destination=PortSlice("ci")),
         ),
@@ -334,12 +334,12 @@ def _macro_items() -> tuple[Item, ...]:
         Include("a.fasmpp", comment=" library"),
         Include("cpu.fasmpp", prefix="cpu"),
         source,
-        Placement("m", "u", sites=("X", "Y"), fixed=True, comment=" two"),
+        Placement("m", "u", sites=("X", "Y"), comment=" two"),
         Chain("u", source=PortSlice("a", (3, 1)), destination=PortSlice("b", (2, 0))),
         Reserve("X", comment=" site"),
         Reserve(WireName("T", "W")),
         Reserve(Region("T", "U", except_wires=("A", "B"))),
-        Net("n", None, statements=(NetStatement(route),), fixed=True),
+        Net("n", None, statements=(NetStatement(route),)),
     )
 
 

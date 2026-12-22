@@ -272,7 +272,6 @@ impl Upgrader<'_> {
                 Driver::Pin { .. } | Driver::Port { .. } => None,
             },
             port: None,
-            fixed: net.fixed,
             comment: net.comment.clone(),
             statements,
             closing_comment: net.closing_comment.clone(),

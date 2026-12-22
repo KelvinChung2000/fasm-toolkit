@@ -520,9 +520,6 @@ impl<'a> Flattener<'a, '_> {
     }
 
     fn net(&mut self, net: &'a Net) -> Option<FlatNet<'a>> {
-        if net.fixed {
-            self.has("fixed", net.span.as_ref());
-        }
         for statement in &net.statements {
             if let Some(NetStatementKind::Route(_)) = &statement.kind {
                 let span = statement.span.as_ref();

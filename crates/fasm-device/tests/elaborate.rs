@@ -84,7 +84,7 @@ impl Names {
 
 #[rstest]
 #[case::no_items("")]
-#[case::no_macros("inst \"mix\" MIX at MIX1 {\n}\nnet \"n\" fixed {\n}\n")]
+#[case::no_macros("inst \"mix\" MIX at MIX1 {\n}\nnet \"n\" {\n}\n")]
 #[case::reservation("reserve MIX1\n")]
 fn design_without_the_new_items_passes_through(
     #[values(COLUMN, ROW)] fabric: Names,
@@ -288,30 +288,6 @@ fn nested_copy_moves_with_the_macro_around_it(#[values(COLUMN, ROW)] fabric: Nam
          route TILE4 MIX_I1 -> \"p/c/mix\" I1\n}\n",
     ];
     fabric.assert_parts(&items.concat(), &parts.concat());
-}
-
-#[rstest]
-fn fixed_copy_has_fixed_nets(#[values(COLUMN, ROW)] fabric: Names) {
-    let items = [
-        CELL,
-        PAIR,
-        SOURCE,
-        "place \"pair\" as \"p\" at PAD2 fixed\n",
-        "net \"on\" {\nroute \"src\" O -> TILE1 TAP_OUT -> port \"p\" \"in\"\n}\n",
-    ];
-    let flat = fabric.elaborated(&items.concat());
-    let nets: Vec<_> = flat
-        .lines()
-        .filter(|line| line.starts_with("net"))
-        .collect();
-    assert_eq!(
-        nets,
-        [
-            "net \"p/link\" fixed {",
-            "net \"p/out\" fixed {",
-            "net \"on\" {"
-        ]
-    );
 }
 
 #[rstest]

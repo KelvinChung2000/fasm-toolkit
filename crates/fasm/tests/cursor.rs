@@ -116,7 +116,7 @@ fn a_line_opens_an_instance(#[case] line: &str, #[case] expected: Option<(&str, 
         (Role::Site, "X0.M"),
     ]
 )]
-#[case::net("net \"n\" gnd fixed {", &[(Role::Keyword, "net"), (Role::Net, "\"n\""), (Role::Constant, "gnd"), (Role::Keyword, "fixed")])]
+#[case::net("net \"n\" gnd {", &[(Role::Keyword, "net"), (Role::Net, "\"n\""), (Role::Constant, "gnd")])]
 #[case::port_at_a_pin(
     "net \"n\" port \"p\" at \"a\" I {",
     &[
@@ -130,7 +130,7 @@ fn a_line_opens_an_instance(#[case] line: &str, #[case] expected: Option<(&str, 
     ]
 )]
 #[case::port_at_a_wire(
-    "net \"n\" vcc port \"p\" at T W fixed {",
+    "net \"n\" vcc port \"p\" at T W {",
     &[
         (Role::Keyword, "net"),
         (Role::Net, "\"n\""),
@@ -140,7 +140,6 @@ fn a_line_opens_an_instance(#[case] line: &str, #[case] expected: Option<(&str, 
         (Role::Keyword, "at"),
         (Role::Tile, "T"),
         (Role::Wire, "W"),
-        (Role::Keyword, "fixed"),
     ]
 )]
 #[case::macro_statement(
@@ -148,7 +147,7 @@ fn a_line_opens_an_instance(#[case] line: &str, #[case] expected: Option<(&str, 
     &[(Role::Keyword, "macro"), (Role::Macro, "\"m\""), (Role::Keyword, "anchor"), (Role::Instance, "\"a\"")]
 )]
 #[case::place(
-    "place \"m\" as \"u\" at X, Y.A fixed",
+    "place \"m\" as \"u\" at X, Y.A",
     &[
         (Role::Keyword, "place"),
         (Role::Macro, "\"m\""),
@@ -157,7 +156,6 @@ fn a_line_opens_an_instance(#[case] line: &str, #[case] expected: Option<(&str, 
         (Role::Keyword, "at"),
         (Role::Site, "X"),
         (Role::Site, "Y.A"),
-        (Role::Keyword, "fixed"),
     ]
 )]
 #[case::chain(

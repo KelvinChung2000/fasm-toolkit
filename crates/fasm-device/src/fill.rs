@@ -281,7 +281,6 @@ fn write_gaps(design: &Design, elaborated: &Elaborated<'_>, options: &RouteOptio
                     name: new_name(from, &mut names),
                     constant: None,
                     port: None,
-                    fixed: false,
                     comment: None,
                     statements: vec![statement],
                     closing_comment: None,
