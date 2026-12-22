@@ -85,7 +85,7 @@ def test_pip_that_needs_other_tiles_is_not_searched(source_first: Device) -> Non
     assert source_first.needs_other_tiles(
         source_first.pip(source=source, destination=sink)
     )
-    with pytest.raises(UnroutableError, match="outside the clock network"):
+    with pytest.raises(UnroutableError, match="need features in other tiles"):
         find_routes(
             source=source_first.node(source),
             sink=source_first.node(sink),

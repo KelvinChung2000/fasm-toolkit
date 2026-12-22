@@ -242,7 +242,8 @@ def route(
     """List routes with the fewest PIPs from an output pin to an input pin.
 
     With --design, a route starts anywhere that the net already reaches. Without it,
-    the device is empty. Delays are not known. The clock network is not searched.
+    the device is empty. Delays are not known. PIPs that need features in other tiles,
+    such as those of a clock network, are not searched.
     """
     with _exit_on_fasm_error():
         device = Device.open(chipdb)

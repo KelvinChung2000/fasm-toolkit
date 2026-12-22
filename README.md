@@ -139,8 +139,9 @@ fasm-toolkit query route SLICE_X64Y54 AQ SLICE_X65Y51 B2 \
 
 It avoids the wires and sites that the design uses and starts anywhere that the net
 already reaches. To move a route, delete its PIPs first. Leave out `--design` to search
-an empty device. Fewest PIPs does not mean lowest delay. The clock network and routes
-through LUTs are not searched.
+an empty device. Fewest PIPs does not mean lowest delay. Routes through LUTs are not
+searched, nor are PIPs that need features in other tiles, such as those of a clock
+network.
 
 - Feature names inside `inst` leave out the tile and site prefix.
 - A `gnd` or `vcc` net, such as `net "zero" gnd {`, starts at tie-off sites and has

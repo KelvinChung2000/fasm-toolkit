@@ -62,9 +62,9 @@ fn routes_with_the_fewest_pips(
 }
 
 #[rstest]
-#[case::too_long("", ("LUT_OUT", "SPINE"), 2, "no route outside the clock network has 2 PIPs or fewer")]
-#[case::no_way("", ("SPINE", "A"), 10, "no route outside the clock network has 10 PIPs or fewer")]
-#[case::occupied_site(BUFFER, ("LUT_OUT", "SPINE"), 10, "no route outside the clock network has 10 PIPs or fewer")]
+#[case::too_long("", ("LUT_OUT", "SPINE"), 2, "no route has 2 PIPs or fewer. PIPs that need features in other tiles are not searched")]
+#[case::no_way("", ("SPINE", "A"), 10, "no route has 10 PIPs or fewer. PIPs that need features in other tiles are not searched")]
+#[case::occupied_site(BUFFER, ("LUT_OUT", "SPINE"), 10, "no route has 10 PIPs or fewer. PIPs that need features in other tiles are not searched")]
 #[case::already_reached(&format!("{INSTANCES}{NET}"), ("A", "B"), 10, "the net already reaches the sink")]
 #[case::driven_sink("INT_X0Y0.B.GND\n", ("A", "B"), 10, "INT_X0Y0.B.GND already drives the sink")]
 fn unroutable_sink_is_rejected(
