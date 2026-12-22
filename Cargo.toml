@@ -12,6 +12,8 @@ repository = "https://github.com/KelvinChung2000/fasm-toolkit"
 fasm = { package = "fasm-toolkit", path = "crates/fasm" }
 fasm-device = { path = "crates/fasm-device" }
 fasm-prjxray = { path = "crates/fasm-prjxray" }
+hashbrown = { version = "0.17.2", default-features = false }
+himbaechel-chipdb = { path = "crates/himbaechel-chipdb" }
 indexmap = { version = "2.15.0", features = ["serde"] }
 memmap2 = "0.9.12"
 num-bigint = "0.4.6"

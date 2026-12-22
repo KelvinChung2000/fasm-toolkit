@@ -108,8 +108,12 @@ name = "fasm-device"
 version = "0.1.3"
 dependencies = [
  "fasm-toolkit",
+ "hashbrown",
+ "himbaechel-chipdb",
  "indexmap",
  "rstest",
+ "rustc-hash",
+ "tempfile",
  "thiserror",
 ]
 
