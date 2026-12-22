@@ -43,6 +43,11 @@ pub enum ValidationError {
         Version::V2
     )]
     UnsupportedVersion { version: String },
+    #[error(
+        "the text has {bytes} bytes, but a FASM++ file has at most {}. Split it with `include`",
+        u32::MAX
+    )]
+    TextTooLong { bytes: usize },
 }
 
 /// The first fault in a FASM text. Lines and columns count from one, columns in characters.

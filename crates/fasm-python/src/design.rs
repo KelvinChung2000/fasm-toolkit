@@ -1,9 +1,11 @@
 use crate::FasmValidationError;
 use crate::convert::{LineTypes, read_line};
 use fasm::{
-    Constant, Design, Expression, Header, Instance, InstanceStatement, Item, LineStatement, Lut,
-    Net, NetStatement, NetStatementKind, Number, Pin, PipName, Route, RouteStart, Setting,
-    SettingValue, Span, Step, Value, Version, WireName,
+    Chain, Comment, Constant, CopyRef, Design, Expression, FileId, Header, Hop, Include, Included,
+    Instance, InstanceStatement, Item, LineStatement, Link, Lut, Macro, MacroItem, Net,
+    NetStatement, NetStatementKind, Number, Pin, PipName, Placement, Port, PortPlace, PortRef,
+    PortSlice, Reserve, ReserveKind, Route, RouteStart, Setting, SettingValue, Span, Step, Value,
+    Version, WireName,
 };
 use pyo3::exceptions::PyTypeError;
 use pyo3::intern;
@@ -33,10 +35,25 @@ pub struct DesignTypes<'py> {
     wire_name: Bound<'py, PyAny>,
     wire_step: Bound<'py, PyAny>,
     through: Bound<'py, PyAny>,
+    include: Bound<'py, PyAny>,
+    macro_class: Bound<'py, PyAny>,
+    comment: Bound<'py, PyAny>,
+    placement: Bound<'py, PyAny>,
+    chain: Bound<'py, PyAny>,
+    port_slice: Bound<'py, PyAny>,
+    reserve: Bound<'py, PyAny>,
+    region: Bound<'py, PyAny>,
+    port: Bound<'py, PyAny>,
+    hop: Bound<'py, PyAny>,
+    port_ref: Bound<'py, PyAny>,
+    all_copies: Bound<'py, PyAny>,
+    included: Bound<'py, PyAny>,
     design: Bound<'py, PyAny>,
     versions: [(Version, Bound<'py, PyAny>); 2],
     gnd: Bound<'py, PyAny>,
     vcc: Bound<'py, PyAny>,
+    path_link: Bound<'py, PyAny>,
+    gap_link: Bound<'py, PyAny>,
 }
 
 enum ExpressionPart {
@@ -45,8 +62,10 @@ enum ExpressionPart {
     Join(fn(Box<Expression>, Box<Expression>) -> Expression),
 }
 
-fn line_of(span: &Option<Span>) -> Option<usize> {
-    span.as_ref().map(|span| span.line)
+/// The line and the file of a statement. One that was built in code has no line.
+fn place_of(span: &Option<Span>) -> (Option<u32>, u32) {
+    let file = span.as_ref().map(|span| span.file).unwrap_or_default();
+    (span.as_ref().map(|span| span.line), file.0)
 }
 
 fn unexpected(source: &Bound<'_, PyAny>, wanted: &str) -> PyErr {
@@ -59,6 +78,7 @@ impl<'py> DesignTypes<'py> {
         let device = py.import(intern!(py, "fasm_toolkit.device"))?;
         let constant = device.getattr(intern!(py, "Constant"))?;
         let version = design.getattr(intern!(py, "Version"))?;
+        let link = design.getattr(intern!(py, "Link"))?;
         Ok(Self {
             lines: LineTypes::load(py)?,
             header: design.getattr(intern!(py, "Header"))?,
@@ -81,6 +101,19 @@ impl<'py> DesignTypes<'py> {
             wire_name: design.getattr(intern!(py, "WireName"))?,
             wire_step: design.getattr(intern!(py, "WireStep"))?,
             through: design.getattr(intern!(py, "Through"))?,
+            include: design.getattr(intern!(py, "Include"))?,
+            macro_class: design.getattr(intern!(py, "Macro"))?,
+            comment: design.getattr(intern!(py, "Comment"))?,
+            placement: design.getattr(intern!(py, "Placement"))?,
+            chain: design.getattr(intern!(py, "Chain"))?,
+            port_slice: design.getattr(intern!(py, "PortSlice"))?,
+            reserve: design.getattr(intern!(py, "Reserve"))?,
+            region: design.getattr(intern!(py, "Region"))?,
+            port: design.getattr(intern!(py, "Port"))?,
+            hop: design.getattr(intern!(py, "Hop"))?,
+            port_ref: design.getattr(intern!(py, "PortRef"))?,
+            all_copies: design.getattr(intern!(py, "AllCopies"))?,
+            included: design.getattr(intern!(py, "Included"))?,
             design: design.getattr(intern!(py, "Design"))?,
             versions: [
                 (Version::V1, version.getattr(intern!(py, "V1"))?),
@@ -88,6 +121,8 @@ impl<'py> DesignTypes<'py> {
             ],
             gnd: constant.getattr(intern!(py, "GND"))?,
             vcc: constant.getattr(intern!(py, "VCC"))?,
+            path_link: link.getattr(intern!(py, "PATH"))?,
+            gap_link: link.getattr(intern!(py, "GAP"))?,
         })
     }
 
@@ -114,38 +149,123 @@ impl<'py> DesignTypes<'py> {
     }
 
     pub fn design(&self, design: &Design) -> PyResult<Bound<'py, PyAny>> {
-        let header = (design.header.as_ref())
-            .map(|header| {
-                let version = self.version(header.version);
-                self.header.call1((
-                    version,
-                    &header.name,
-                    &header.part,
-                    &header.version_comment,
-                    &header.design_comment,
-                ))
-            })
-            .transpose()?;
-        let items = self.tuple(&design.items, |item| match item {
+        let header = design.header.as_ref();
+        let header = header.map(|header| self.header(header)).transpose()?;
+        let items = self.tuple(&design.items, |item| self.item(item))?;
+        let files = PyTuple::new(self.design.py(), &design.files)?;
+        let included = self.tuple(&design.included, |included| {
+            let header = self.header(&included.header)?;
+            self.included.call1((header, included.file.0))
+        })?;
+        self.design.call1((header, items, files, included))
+    }
+
+    fn header(&self, header: &Header) -> PyResult<Bound<'py, PyAny>> {
+        self.header.call1((
+            self.version(header.version),
+            &header.name,
+            &header.part,
+            &header.version_comment,
+            &header.design_comment,
+        ))
+    }
+
+    fn item(&self, item: &Item) -> PyResult<Bound<'py, PyAny>> {
+        match item {
             Item::Line(statement) => self.lines.line(&statement.line),
             Item::Instance(instance) => self.instance(instance),
             Item::Net(net) => self.net(net),
-        })?;
-        self.design.call1((header, items))
+            Item::Include(include) => {
+                let (line, file) = place_of(&include.span);
+                let (path, prefix) = (&include.path, &include.prefix);
+                (self.include).call1((path, prefix, &include.comment, line, file))
+            }
+            Item::Macro(source) => {
+                let items = self.tuple(&source.items, |item| self.macro_item(item))?;
+                let (line, file) = place_of(&source.span);
+                self.macro_class.call1((
+                    &source.name,
+                    &source.anchor,
+                    items,
+                    &source.comment,
+                    &source.closing_comment,
+                    line,
+                    file,
+                ))
+            }
+            Item::Place(place) => self.placement(place),
+            Item::Chain(chain) => self.chain(chain),
+            Item::Reserve(reserve) => {
+                let kind = match &reserve.kind {
+                    ReserveKind::Site(site) => PyString::new(self.reserve.py(), site).into_any(),
+                    ReserveKind::Wire(wire) => self.wire_name(wire)?,
+                    ReserveKind::Region { from, to, except } => {
+                        let except = PyTuple::new(self.region.py(), except)?;
+                        self.region.call1((from, to, except))?
+                    }
+                };
+                let (line, file) = place_of(&reserve.span);
+                self.reserve.call1((kind, &reserve.comment, line, file))
+            }
+        }
+    }
+
+    fn macro_item(&self, item: &MacroItem) -> PyResult<Bound<'py, PyAny>> {
+        match item {
+            MacroItem::Instance(instance) => self.instance(instance),
+            MacroItem::Net(net) => self.net(net),
+            MacroItem::Place(place) => self.placement(place),
+            MacroItem::Chain(chain) => self.chain(chain),
+            MacroItem::Comment(comment) => {
+                let (line, file) = place_of(&comment.span);
+                self.comment.call1((&comment.text, line, file))
+            }
+        }
+    }
+
+    fn placement(&self, place: &Placement) -> PyResult<Bound<'py, PyAny>> {
+        let (line, file) = place_of(&place.span);
+        self.placement.call1((
+            &place.macro_name,
+            &place.name,
+            PyTuple::new(self.placement.py(), &place.sites)?,
+            place.fixed,
+            &place.comment,
+            line,
+            file,
+        ))
+    }
+
+    fn chain(&self, chain: &Chain) -> PyResult<Bound<'py, PyAny>> {
+        let slice = |ports: &PortSlice| self.port_slice.call1((&ports.name, ports.range));
+        let (from, to) = (slice(&chain.from)?, slice(&chain.to)?);
+        let (line, file) = place_of(&chain.span);
+        (self.chain).call1((&chain.array, from, to, &chain.comment, line, file))
+    }
+
+    fn wire_name(&self, wire: &WireName) -> PyResult<Bound<'py, PyAny>> {
+        self.wire_name.call1((&wire.tile, &wire.wire))
+    }
+
+    fn port_ref(&self, port: &PortRef) -> PyResult<Bound<'py, PyAny>> {
+        let copy = match &port.placement {
+            CopyRef::One(copy) => PyString::new(self.port_ref.py(), copy).into_any(),
+            CopyRef::All(array) => self.all_copies.call1((array,))?,
+        };
+        self.port_ref.call1((copy, &port.port))
     }
 
     fn instance(&self, instance: &Instance) -> PyResult<Bound<'py, PyAny>> {
         let statements = self.tuple(&instance.statements, |statement| match statement {
             InstanceStatement::Line(statement) => self.lines.line(&statement.line),
             InstanceStatement::Setting(setting) => self.setting(setting),
-            InstanceStatement::Lut(lut) => self.lut.call1((
-                &lut.name,
-                &lut.output,
-                self.expression(&lut.function)?,
-                &lut.comment,
-                line_of(&lut.span),
-            )),
+            InstanceStatement::Lut(lut) => {
+                let function = self.expression(&lut.function)?;
+                let (line, file) = place_of(&lut.span);
+                (self.lut).call1((&lut.name, &lut.output, function, &lut.comment, line, file))
+            }
         })?;
+        let (line, file) = place_of(&instance.span);
         self.instance.call1((
             &instance.name,
             &instance.site_type,
@@ -153,7 +273,8 @@ impl<'py> DesignTypes<'py> {
             statements,
             &instance.comment,
             &instance.closing_comment,
-            line_of(&instance.span),
+            line,
+            file,
         ))
     }
 
@@ -166,9 +287,9 @@ impl<'py> DesignTypes<'py> {
                 self.number.call1((&value.bits, format, number.width()))?
             }
         };
-        let line = line_of(&setting.span);
+        let (line, file) = place_of(&setting.span);
         self.setting
-            .call1((&setting.name, value, &setting.comment, line))
+            .call1((&setting.name, value, &setting.comment, line, file))
     }
 
     fn expression(&self, function: &Expression) -> PyResult<Bound<'py, PyAny>> {
@@ -200,16 +321,29 @@ impl<'py> DesignTypes<'py> {
             let kind = (statement.kind.as_ref())
                 .map(|kind| self.net_statement_kind(kind))
                 .transpose()?;
-            let line = line_of(&statement.span);
-            self.net_statement.call1((kind, &statement.comment, line))
+            let (line, file) = place_of(&statement.span);
+            (self.net_statement).call1((kind, &statement.comment, line, file))
         })?;
+        let port = (net.port.as_ref())
+            .map(|port| {
+                let at = match &port.at {
+                    PortPlace::Wire(wire) => self.wire_name(wire)?,
+                    PortPlace::Pin(pin) => self.pin(pin)?,
+                };
+                self.port.call1((&port.name, at))
+            })
+            .transpose()?;
+        let (line, file) = place_of(&net.span);
         self.net.call1((
             &net.name,
             net.constant.map(|constant| self.constant(constant)),
             statements,
             &net.comment,
             &net.closing_comment,
-            line_of(&net.span),
+            line,
+            port,
+            net.fixed,
+            file,
         ))
     }
 
@@ -224,15 +358,22 @@ impl<'py> DesignTypes<'py> {
             NetStatementKind::Route(route) => {
                 let start = match &route.start {
                     RouteStart::Pin(pin) => self.pin(pin)?,
-                    RouteStart::Wire(wire) => self.wire_name.call1((&wire.tile, &wire.wire))?,
+                    RouteStart::Wire(wire) => self.wire_name(wire)?,
                     RouteStart::Constant(constant) => self.constant(*constant).clone(),
+                    RouteStart::Port(port) => self.port_ref(port)?,
                 };
-                let steps = self.tuple(&route.steps, |step| match step {
-                    Step::Pin(pin) => self.pin(pin),
-                    Step::Wire { tile, wire } => self.wire_step.call1((tile, wire)),
-                    Step::Through { site, entry, exit } => self.through.call1((site, entry, exit)),
+                let hops = self.tuple(&route.hops, |Hop { link, step }| {
+                    let step = match step {
+                        Step::Pin(pin) => self.pin(pin)?,
+                        Step::Wire { tile, wire } => self.wire_step.call1((tile, wire))?,
+                        Step::Through { site, entry, exit } => {
+                            self.through.call1((site, entry, exit))?
+                        }
+                        Step::Port(port) => self.port_ref(port)?,
+                    };
+                    self.hop.call1((step, self.link(*link)))
                 })?;
-                self.route.call1((start, steps))
+                self.route.call1((start, hops))
             }
         }
     }
@@ -241,12 +382,26 @@ impl<'py> DesignTypes<'py> {
         self.pin.call1((&pin.instance, &pin.name))
     }
 
+    fn link(&self, link: Link) -> &Bound<'py, PyAny> {
+        match link {
+            Link::Path => &self.path_link,
+            Link::Gap => &self.gap_link,
+        }
+    }
+
     pub fn read_design(&self, source: &Bound<'py, PyAny>) -> PyResult<Design> {
         let py = source.py();
         let header: Option<Bound<'py, PyAny>> = source.getattr(intern!(py, "header"))?.extract()?;
         Ok(Design {
             header: header.map(|header| self.read_header(&header)).transpose()?,
             items: read_all(source, intern!(py, "items"), |item| self.read_item(item))?,
+            files: source.getattr(intern!(py, "files"))?.extract()?,
+            included: read_all(source, intern!(py, "included"), |included| {
+                Ok(Included {
+                    header: self.read_header(&included.getattr(intern!(py, "header"))?)?,
+                    file: read_file(included)?,
+                })
+            })?,
         })
     }
 
@@ -274,7 +429,88 @@ impl<'py> DesignTypes<'py> {
         if source.is_instance(&self.net)? {
             return Ok(Item::Net(self.read_net(source)?));
         }
+        if source.is_instance(&self.include)? {
+            let py = source.py();
+            return Ok(Item::Include(Include {
+                path: source.getattr(intern!(py, "path"))?.extract()?,
+                prefix: source.getattr(intern!(py, "prefix"))?.extract()?,
+                comment: source.getattr(intern!(py, "comment"))?.extract()?,
+                span: read_span(source)?,
+            }));
+        }
+        if source.is_instance(&self.macro_class)? {
+            return Ok(Item::Macro(self.read_macro(source)?));
+        }
+        if source.is_instance(&self.placement)? {
+            return Ok(Item::Place(read_placement(source)?));
+        }
+        if source.is_instance(&self.chain)? {
+            return Ok(Item::Chain(read_chain(source)?));
+        }
+        if source.is_instance(&self.reserve)? {
+            return Ok(Item::Reserve(self.read_reserve(source)?));
+        }
         Ok(Item::Line(self.read_line_statement(source)?))
+    }
+
+    fn read_macro(&self, source: &Bound<'py, PyAny>) -> PyResult<Macro> {
+        let py = source.py();
+        Ok(Macro {
+            name: source.getattr(intern!(py, "name"))?.extract()?,
+            anchor: source.getattr(intern!(py, "anchor"))?.extract()?,
+            comment: source.getattr(intern!(py, "comment"))?.extract()?,
+            items: read_all(source, intern!(py, "items"), |item| {
+                self.read_macro_item(item)
+            })?,
+            closing_comment: source.getattr(intern!(py, "closing_comment"))?.extract()?,
+            span: read_span(source)?,
+        })
+    }
+
+    fn read_macro_item(&self, source: &Bound<'py, PyAny>) -> PyResult<MacroItem> {
+        if source.is_instance(&self.instance)? {
+            return Ok(MacroItem::Instance(self.read_instance(source)?));
+        }
+        if source.is_instance(&self.net)? {
+            return Ok(MacroItem::Net(self.read_net(source)?));
+        }
+        if source.is_instance(&self.placement)? {
+            return Ok(MacroItem::Place(read_placement(source)?));
+        }
+        if source.is_instance(&self.chain)? {
+            return Ok(MacroItem::Chain(read_chain(source)?));
+        }
+        if source.is_instance(&self.comment)? {
+            return Ok(MacroItem::Comment(Comment {
+                text: source.getattr(intern!(source.py(), "text"))?.extract()?,
+                span: read_span(source)?,
+            }));
+        }
+        let wanted = "an Instance, Net, Placement, Chain or Comment";
+        Err(unexpected(source, wanted))
+    }
+
+    fn read_reserve(&self, source: &Bound<'py, PyAny>) -> PyResult<Reserve> {
+        let py = source.py();
+        let kind = source.getattr(intern!(py, "kind"))?;
+        let kind = if let Ok(site) = kind.cast::<PyString>() {
+            ReserveKind::Site(site.extract()?)
+        } else if kind.is_instance(&self.wire_name)? {
+            ReserveKind::Wire(read_wire_name(&kind)?)
+        } else if kind.is_instance(&self.region)? {
+            ReserveKind::Region {
+                from: kind.getattr(intern!(py, "first"))?.extract()?,
+                to: kind.getattr(intern!(py, "last"))?.extract()?,
+                except: kind.getattr(intern!(py, "except_wires"))?.extract()?,
+            }
+        } else {
+            return Err(unexpected(&kind, "a str, WireName or Region"));
+        };
+        Ok(Reserve {
+            kind,
+            comment: source.getattr(intern!(py, "comment"))?.extract()?,
+            span: read_span(source)?,
+        })
     }
 
     fn read_line_statement(&self, source: &Bound<'py, PyAny>) -> PyResult<LineStatement> {
@@ -409,15 +645,34 @@ impl<'py> DesignTypes<'py> {
                     .ok_or_else(|| unexpected(&member, "a Constant"))
             })
             .transpose()?;
+        let port: Option<Bound<'py, PyAny>> = source.getattr(intern!(py, "port"))?.extract()?;
         Ok(Net {
             name: source.getattr(intern!(py, "name"))?.extract()?,
             constant,
+            port: port.map(|port| self.read_port(&port)).transpose()?,
+            fixed: source.getattr(intern!(py, "fixed"))?.extract()?,
             comment: source.getattr(intern!(py, "comment"))?.extract()?,
             statements: read_all(source, intern!(py, "statements"), |statement| {
                 self.read_net_statement(statement)
             })?,
             closing_comment: source.getattr(intern!(py, "closing_comment"))?.extract()?,
             span: read_span(source)?,
+        })
+    }
+
+    fn read_port(&self, source: &Bound<'py, PyAny>) -> PyResult<Port> {
+        let py = source.py();
+        let at = source.getattr(intern!(py, "at"))?;
+        let at = if at.is_instance(&self.wire_name)? {
+            PortPlace::Wire(read_wire_name(&at)?)
+        } else if at.is_instance(&self.pin)? {
+            PortPlace::Pin(read_pin(&at)?)
+        } else {
+            return Err(unexpected(&at, "a WireName or Pin"));
+        };
+        Ok(Port {
+            name: source.getattr(intern!(py, "name"))?.extract()?,
+            at,
         })
     }
 
@@ -452,14 +707,13 @@ impl<'py> DesignTypes<'py> {
         if source.is_instance(&self.route)? {
             return Ok(NetStatementKind::Route(Route {
                 start: self.read_route_start(&source.getattr(intern!(py, "start"))?)?,
-                steps: read_all(source, intern!(py, "steps"), |step| self.read_step(step))?,
+                hops: read_all(source, intern!(py, "hops"), |hop| self.read_hop(hop))?,
             }));
         }
         Err(unexpected(source, "an Outpin, Inpin, PipName or Route"))
     }
 
     fn read_route_start(&self, source: &Bound<'py, PyAny>) -> PyResult<RouteStart> {
-        let py = source.py();
         if let Some(constant) = self.read_constant(source) {
             return Ok(RouteStart::Constant(constant));
         }
@@ -467,12 +721,36 @@ impl<'py> DesignTypes<'py> {
             return Ok(RouteStart::Pin(read_pin(source)?));
         }
         if source.is_instance(&self.wire_name)? {
-            return Ok(RouteStart::Wire(WireName {
-                tile: source.getattr(intern!(py, "tile"))?.extract()?,
-                wire: source.getattr(intern!(py, "wire"))?.extract()?,
-            }));
+            return Ok(RouteStart::Wire(read_wire_name(source)?));
         }
-        Err(unexpected(source, "a Pin, WireName or Constant"))
+        if source.is_instance(&self.port_ref)? {
+            return Ok(RouteStart::Port(self.read_port_ref(source)?));
+        }
+        Err(unexpected(source, "a Pin, WireName, Constant or PortRef"))
+    }
+
+    fn read_port_ref(&self, source: &Bound<'py, PyAny>) -> PyResult<PortRef> {
+        let py = source.py();
+        let copy = source.getattr(intern!(py, "placement"))?;
+        let placement = if copy.is_instance(&self.all_copies)? {
+            CopyRef::All(copy.getattr(intern!(py, "array"))?.extract()?)
+        } else {
+            CopyRef::One(copy.extract()?)
+        };
+        Ok(PortRef {
+            placement,
+            port: source.getattr(intern!(py, "port"))?.extract()?,
+        })
+    }
+
+    fn read_hop(&self, source: &Bound<'py, PyAny>) -> PyResult<Hop> {
+        let py = source.py();
+        let member = source.getattr(intern!(py, "link"))?;
+        let link = ([Link::Path, Link::Gap].into_iter())
+            .find(|&link| self.link(link).is(&member))
+            .ok_or_else(|| unexpected(&member, "a Link"))?;
+        let step = self.read_step(&source.getattr(intern!(py, "step"))?)?;
+        Ok(Hop { link, step })
     }
 
     fn read_step(&self, source: &Bound<'py, PyAny>) -> PyResult<Step> {
@@ -493,7 +771,10 @@ impl<'py> DesignTypes<'py> {
                 exit: source.getattr(intern!(py, "exit"))?.extract()?,
             });
         }
-        Err(unexpected(source, "a Pin, WireStep or Through"))
+        if source.is_instance(&self.port_ref)? {
+            return Ok(Step::Port(self.read_port_ref(source)?));
+        }
+        Err(unexpected(source, "a Pin, WireStep, Through or PortRef"))
     }
 }
 
@@ -515,7 +796,56 @@ fn read_pin(source: &Bound<'_, PyAny>) -> PyResult<Pin> {
     })
 }
 
+fn read_wire_name(source: &Bound<'_, PyAny>) -> PyResult<WireName> {
+    let py = source.py();
+    Ok(WireName {
+        tile: source.getattr(intern!(py, "tile"))?.extract()?,
+        wire: source.getattr(intern!(py, "wire"))?.extract()?,
+    })
+}
+
+fn read_placement(source: &Bound<'_, PyAny>) -> PyResult<Placement> {
+    let py = source.py();
+    Ok(Placement {
+        macro_name: source.getattr(intern!(py, "macro_name"))?.extract()?,
+        name: source.getattr(intern!(py, "name"))?.extract()?,
+        sites: source.getattr(intern!(py, "sites"))?.extract()?,
+        fixed: source.getattr(intern!(py, "fixed"))?.extract()?,
+        comment: source.getattr(intern!(py, "comment"))?.extract()?,
+        span: read_span(source)?,
+    })
+}
+
+fn read_chain(source: &Bound<'_, PyAny>) -> PyResult<Chain> {
+    let py = source.py();
+    let read_slice = |ports: Bound<'_, PyAny>| -> PyResult<PortSlice> {
+        Ok(PortSlice {
+            name: ports.getattr(intern!(py, "name"))?.extract()?,
+            range: ports.getattr(intern!(py, "range"))?.extract()?,
+        })
+    };
+    Ok(Chain {
+        array: source.getattr(intern!(py, "array"))?.extract()?,
+        from: read_slice(source.getattr(intern!(py, "source"))?)?,
+        to: read_slice(source.getattr(intern!(py, "destination"))?)?,
+        comment: source.getattr(intern!(py, "comment"))?.extract()?,
+        span: read_span(source)?,
+    })
+}
+
+fn read_file(source: &Bound<'_, PyAny>) -> PyResult<FileId> {
+    let file = source.getattr(intern!(source.py(), "file"))?.extract()?;
+    Ok(FileId(file))
+}
+
 fn read_span(source: &Bound<'_, PyAny>) -> PyResult<Option<Span>> {
-    let line: Option<usize> = source.getattr(intern!(source.py(), "line"))?.extract()?;
-    Ok(line.map(|line| Span { line, bytes: None }))
+    let line: Option<u32> = source.getattr(intern!(source.py(), "line"))?.extract()?;
+    line.map(|line| {
+        Ok(Span {
+            line,
+            bytes: None,
+            file: read_file(source)?,
+        })
+    })
+    .transpose()
 }

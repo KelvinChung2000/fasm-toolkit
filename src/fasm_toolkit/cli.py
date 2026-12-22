@@ -12,7 +12,7 @@ from typing import Annotated
 import typer
 from loguru import logger
 
-from fasm_toolkit._native import Device, compile_text
+from fasm_toolkit._native import Device, compile_file
 from fasm_toolkit.compiler import (
     DesignError,
     Diagnostic,
@@ -20,11 +20,12 @@ from fasm_toolkit.compiler import (
     occupy,
     upgrade_design,
 )
-from fasm_toolkit.design import Version, parse_design_file
+from fasm_toolkit.design import Version, load_design, parse_design_file
 from fasm_toolkit.device import NodeId, PinDirection, PipId, PipKind
 from fasm_toolkit.errors import (
     DeviceDatabaseError,
     FasmError,
+    FasmLoadError,
     FasmSyntaxError,
     FasmValidationError,
 )
@@ -71,6 +72,7 @@ WireArg = Annotated[str, typer.Argument(help="Wire in the tile, such as IMUX1.")
 
 _INPUT_CODES: dict[type[FasmError], str] = {
     DeviceDatabaseError: "device-database",
+    FasmLoadError: "load",
     FasmSyntaxError: "syntax",
     FasmValidationError: "invalid-text",
 }
@@ -192,7 +194,7 @@ def compile_command(
     """Compile a FASM++ design to FASM, or list every fault in it."""
     with _exit_on_faults(file, as_json=as_json):
         device = Device.open(chipdb)
-        text = compile_text(file.read_text(encoding="utf-8"), device=device)
+        text = compile_file(file, device=device)
     typer.echo(text, nl=False)
 
 
@@ -201,7 +203,7 @@ def upgrade(file: DesignArg, chipdb: ChipdbOpt) -> None:
     """Rewrite a FASM++ design as version 2, with routes and settings."""
     with _exit_on_faults(file, as_json=False):
         device = Device.open(chipdb)
-        text = upgrade_design(parse_design_file(file), device=device).to_string()
+        text = upgrade_design(load_design(file), device=device).to_string()
     typer.echo(text, nl=False)
 
 
@@ -312,7 +314,7 @@ def route(
         if design is None:
             occupancy = Occupancy(device)
         else:
-            occupancy = occupy(parse_design_file(design), device=device)
+            occupancy = occupy(load_design(design), device=device)
         source = _pin_node(
             device, site=source_site, pin=source_pin, direction=PinDirection.OUTPUT
         )

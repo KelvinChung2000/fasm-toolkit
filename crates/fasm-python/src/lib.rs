@@ -8,19 +8,38 @@ mod tools;
 
 use convert::{LineTypes, read_annotation, read_feature, read_line};
 use design::DesignTypes;
-use fasm::{Line, ParseError, Value};
+use fasm::{Line, LoadError, LoadFault, ParseError, Value};
 use num_bigint::BigUint;
 use pyo3::prelude::*;
 use pyo3::types::PyTuple;
+use std::path::PathBuf;
 
+pyo3::import_exception!(fasm_toolkit.errors, FasmLoadError);
 pyo3::import_exception!(fasm_toolkit.errors, FasmSyntaxError);
 pyo3::import_exception!(fasm_toolkit.errors, FasmValidationError);
 
 fn parse_error(error: ParseError) -> PyErr {
-    let message = format!("Parse error - {error}");
+    let text = error.to_string();
+    parse_error_with(&error, &text)
+}
+
+fn parse_error_with(error: &ParseError, text: &str) -> PyErr {
+    let message = format!("Parse error - {text}");
     match error {
         ParseError::Syntax { .. } => FasmSyntaxError::new_err(message),
         ParseError::Invalid { .. } => FasmValidationError::new_err(message),
+    }
+}
+
+/// A fault in the text of the main file has the same message as that of [`parse_design`].
+fn load_error(error: LoadError) -> PyErr {
+    let text = error.to_string();
+    match error.fault {
+        LoadFault::Parse(fault) if error.included_by.is_none() => parse_error(fault),
+        LoadFault::Parse(fault) => parse_error_with(&fault, &text),
+        LoadFault::Read(_) | LoadFault::Cycle(_) | LoadFault::IncludedVersion { .. } => {
+            FasmLoadError::new_err(text)
+        }
     }
 }
 
@@ -101,6 +120,13 @@ fn parse_design<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyAny>>
     DesignTypes::load(py)?.design(&design)
 }
 
+/// Read a FASM++ file and the files that it includes.
+#[pyfunction]
+fn load_design(py: Python<'_>, path: PathBuf) -> PyResult<Bound<'_, PyAny>> {
+    let design = py.detach(|| fasm::load_design(&path)).map_err(load_error)?;
+    DesignTypes::load(py)?.design(&design)
+}
+
 /// Write a design as FASM++ text.
 #[pyfunction]
 fn design_to_str(design: &Bound<'_, PyAny>) -> PyResult<String> {
@@ -117,6 +143,7 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(line_to_str, module)?)?;
     module.add_function(wrap_pyfunction!(lines_to_str, module)?)?;
     module.add_function(wrap_pyfunction!(parse_design, module)?)?;
+    module.add_function(wrap_pyfunction!(load_design, module)?)?;
     module.add_function(wrap_pyfunction!(design_to_str, module)?)?;
     module.add_function(wrap_pyfunction!(chipdb::add_fasm_names, module)?)?;
     tools::register(module)?;

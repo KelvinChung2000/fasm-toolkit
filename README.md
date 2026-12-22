@@ -177,9 +177,58 @@ always on if it is the only way in, and the default PIP of a wire. `compile` add
 several PIPs fit a step, `compile` lists them, and you write the source wire of one of them as
 a step before it. A `pip` may not pass through a site. Write a `through` step instead.
 
+### Macros and other files
+
+`format`, `parse_design` and `load_design` read these statements. `compile`, `upgrade` and
+`query route --design` refuse them until the toolkit can place a macro.
+
+```
+fasmpp 2
+design "bus" part "xc7a35tcsg324-1"
+
+include "adder.fasmpp"
+include "cpu.fasmpp" as "cpu"
+
+macro "segment" anchor "l0" {
+  inst "l0" SLICEL at SLICE_X10Y20 {
+  }
+  net "en" port "en" at INT_L_X8Y20 BYP_ALT0 {
+    route INT_L_X8Y20 BYP_ALT0 -> "l0" A1
+  }
+  net "q" port "q[0]" at "l0" AQ {
+  }
+  place "adder" as "add" at SLICE_X12Y20
+}
+
+place "segment" as "seg" at SLICE_X33Y82, SLICE_X29Y82 fixed
+chain "seg" count_out[3:1] -> count_in[2:0]
+reserve INT_L_X2Y80 to INT_R_X17Y90 except LH0, LV0
+
+net "clk" fixed {
+  route "src" AQ -> INT_L_X8Y20 SE2BEG0 ~> port "seg[*]" "en"
+}
+```
+
+- `include` puts the items of another version 2 file in its place. The path is relative to the
+  file with the statement. `as "cpu"` puts `cpu/` before the names of the instances, nets,
+  macros and copies of that file.
+- `macro` holds instances and nets as they are at one place of the device, and may place and
+  chain other macros. A copy moves by the distance from the site of the `anchor` instance.
+- `port NAME at` a wire or a pin lets nets outside join a net of the macro.
+- `place` makes one copy for each site. Two or more copies are called `seg[0]`, `seg[1]` and
+  so on. A route names a port of a copy with `port "seg[0]" "en"`, and the port of all
+  copies with `port "seg[*]" "en"`.
+- `chain` joins ports of each copy to ports of the next copy. Both sides have the same number
+  of ports.
+- `~>` in a route is a gap, a part whose path is not known yet.
+- `reserve` keeps nets and instances out of a site, a wire, or the tiles between two corners.
+  The wires after `except` stay free.
+- `fixed` tells place and route to keep a net or a copy as it is.
+
 ### Version 1
 
-A file that starts with `fasmpp 1` has no `attr`, `lut` and `route`. Its nets list each PIP:
+A file that starts with `fasmpp 1` has no `attr`, `lut` and `route`, and none of the statements
+for macros. Its nets list each PIP:
 
 ```
 fasmpp 1

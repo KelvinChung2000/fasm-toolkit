@@ -32,8 +32,17 @@ def _write(tmp_path: Path, text: str) -> Path:
             'fasmpp 2\ndesign "d" part "p"\n\ninst "i" S at X {\n  attr A = O6 # a\n'
             '  # b\n} # c\n\nnet "n" {\n  route "i" O -> T A -> B\n}\n',
         ),
+        (
+            'fasmpp 2\ndesign "d" part "p"\ninclude "no/such/file"as"x" # a\n\n'
+            'macro "m"anchor"i"{ # b\n# c\n\nplace "o"as "p"at X,Y # d\n} # e\n'
+            "reserve T to U except A,B # f\n",
+            'fasmpp 2\ndesign "d" part "p"\n\ninclude "no/such/file" as "x" # a\n\n'
+            'macro "m" anchor "i" { # b\n  # c\n'
+            '  place "o" as "p" at X, Y # d\n} # e\n\n'
+            "reserve T to U except A, B # f\n",
+        ),
     ],
-    ids=["FASM", "version 1", "version 2"],
+    ids=["FASM", "version 1", "version 2", "macros"],
 )
 def test_format_command(tmp_path: Path, text: str, formatted: str) -> None:
     file = _write(tmp_path, text)

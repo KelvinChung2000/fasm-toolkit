@@ -1,5 +1,7 @@
-use fasm::{Expression, InstanceStatement, Item, NetStatementKind, Step};
-use fasm_device::{compile, occupy};
+use fasm::{
+    Design, Expression, Header, Included, InstanceStatement, Item, NetStatementKind, Step, Version,
+};
+use fasm_device::{Device, compile, occupy, upgrade};
 use rstest::rstest;
 use std::collections::{HashMap, HashSet};
 
@@ -490,14 +492,89 @@ fn step_without_a_tile_is_a_fault(#[values(TWO_TILE, SOURCE_FIRST)] fabric: Name
     let Some(NetStatementKind::Route(route)) = &mut net.statements[0].kind else {
         panic!("{design}")
     };
-    route.steps = vec![Step::Wire {
+    route.hops[0].step = Step::Wire {
         tile: None,
         wire: "TAP".to_owned(),
-    }];
+    };
     let error = compile(&design, &fabric.device()).unwrap_err();
     assert_eq!(
         error.to_string(),
         "line 6: wire TAP of the route has no tile. Write its tile before it"
     );
     assert_eq!(error.diagnostics[0].fault.code(), "step-without-tile");
+}
+
+/// The faults of every command that reads a design, which are the same.
+fn refusal(design: &Design, device: &Device) -> (String, Vec<&'static str>) {
+    let refused = [
+        compile(design, device).unwrap_err(),
+        occupy(design, device).err().unwrap(),
+        upgrade(design, device).unwrap_err(),
+    ];
+    let [first, second, third] = &refused;
+    assert_eq!((first, second), (second, third));
+    let codes = (first.diagnostics.iter()).map(|found| found.fault.code());
+    (first.to_string(), codes.collect())
+}
+
+const WAY_OUT: &str = "cannot be compiled yet. Remove it, or write out what it stands for";
+
+#[rstest]
+#[case::include("include \"lib.fasmpp\"", &[(3, "include")])]
+#[case::macros("macro \"m\" anchor \"i\" {\ninst \"i\" MIX at NOWHERE {\n}\n}", &[(3, "macro")])]
+#[case::place(
+    "place \"m\" as \"u\" at MIX_SITE\nnet \"n\" {\nroute \"u/i\" Z -> TILE TAP\n}",
+    &[(3, "place")]
+)]
+#[case::chain("chain \"u\" a -> b", &[(3, "chain")])]
+#[case::reserve("reserve MIX_SITE\nreserve TILE TAP", &[(3, "reserve"), (4, "reserve")])]
+#[case::gap(&net("route \"pad\" Z ~> TILE TAP"), &[(6, "~>")])]
+#[case::port_at_the_start(&net("route port \"u\" \"q\" -> \"pad\" D"), &[(6, "port")])]
+#[case::port_at_the_end(&net("route \"pad\" Z -> port \"u[*]\" \"a\""), &[(6, "port")])]
+fn statement_that_needs_elaboration_is_refused(
+    #[case] items: &str,
+    #[case] refused: &[(u32, &str)],
+    #[values(TWO_TILE, SOURCE_FIRST)] fabric: Names,
+) {
+    let faults: Vec<_> = (refused.iter())
+        .map(|(line, statement)| format!("line {line}: `{statement}` {WAY_OUT}"))
+        .collect();
+    let codes = vec!["unsupported-statement"; refused.len()];
+    let refusal = refusal(&fabric.design(items), &fabric.device());
+    assert_eq!(refusal, (faults.join("\n"), codes));
+}
+
+#[rstest]
+fn design_with_an_included_file_is_refused(#[values(TWO_TILE, SOURCE_FIRST)] fabric: Names) {
+    let mut design = fabric.design(&mix(""));
+    design.included.push(Included {
+        header: Header {
+            part: "another".to_owned(),
+            ..design.header.clone().unwrap()
+        },
+        file: Default::default(),
+    });
+    let refusal = refusal(&design, &fabric.device());
+    let fault = format!("`include` {WAY_OUT}");
+    assert_eq!(refusal, (fault, vec!["unsupported-statement"]));
+}
+
+#[rstest]
+fn fixed_net_compiles_as_any_other(#[values(TWO_TILE, SOURCE_FIRST)] fabric: Names) {
+    let free = net("route \"pad\" Z -> TILE TAP");
+    let fixed = free.replace("net \"n\" {", "net \"n\" fixed {");
+    assert_eq!(fabric.compile(&fixed), fabric.compile(&free));
+    let upgraded = upgrade(&fabric.design(&fixed), &fabric.device()).unwrap();
+    assert!(upgraded.to_string().contains("net \"n\" fixed {"));
+}
+
+#[rstest]
+fn new_statement_in_version_1_is_a_fault(#[values(TWO_TILE, SOURCE_FIRST)] fabric: Names) {
+    let mut design = fabric.design("net \"z\" gnd fixed {\n}\nplace \"m\" as \"u\" at MIX_SITE\n");
+    design.header.as_mut().unwrap().version = Version::V1;
+    let needed = "needs FASM++ 2. Give the design a header with that version";
+    assert_eq!(
+        compile(&design, &fabric.device()).unwrap_err().to_string(),
+        format!("line 3: `fixed` {needed}\nline 5: `place` {needed}")
+    );
 }

@@ -297,6 +297,8 @@ impl Lifter<'_> {
             self.nets.push(Net {
                 name: net_name,
                 constant,
+                port: None,
+                fixed: false,
                 comment: None,
                 statements,
                 closing_comment: None,
@@ -420,6 +422,7 @@ pub fn lift(
             design_comment: None,
         }),
         items,
+        ..Design::default()
     };
     Ok(Lifted {
         design: match version {

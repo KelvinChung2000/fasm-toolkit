@@ -4,8 +4,8 @@ use crate::route_reader::{Blocked, Hop, Position, hidden_through, read_step, way
 use crate::words::{Claim, Words, table};
 use crate::{Constant, Device, DeviceError, Fault, PipId, SettingKind, SiteId, WireId};
 use fasm::{
-    Design, Instance, InstanceStatement, Item, Line, Lut, Net, NetStatementKind, Pin, PipName,
-    Route, RouteStart, Setting, SettingValue, Span, Step, Version, WireName,
+    Design, Instance, InstanceStatement, Item, Line, Link, Lut, Net, NetStatementKind, Pin,
+    PipName, Route, RouteStart, Setting, SettingValue, Span, Step, Version, WireName,
 };
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -103,6 +103,9 @@ pub(crate) fn flatten<'a>(
         words: Words::default(),
         features: HashSet::new(),
     };
+    if !design.included.is_empty() {
+        flattener.refuse("include", None);
+    }
     let items = (design.items.iter())
         .filter_map(|item| flattener.item(item))
         .collect();
@@ -140,28 +143,49 @@ impl<'a> NetParts<'a> {
     }
 }
 
+fn unsupported(statement: &'static str) -> Box<Fault> {
+    Fault::UnsupportedStatement { statement }.into()
+}
+
 /// The names of a step, for a fault.
 fn step_name(step: &Step, tile: Option<&str>) -> String {
     match step {
         Step::Pin(pin) => pin.to_string(),
         Step::Wire { wire, .. } => format!("{} {wire}", tile.unwrap_or_default()),
         Step::Through { site, entry, .. } => format!("{site} {entry}"),
+        Step::Port(port) => port.to_string(),
     }
 }
 
 impl<'a> Flattener<'a, '_> {
     fn item(&mut self, item: &'a Item) -> Option<FlatItem<'a>> {
-        Some(match item {
-            Item::Line(statement) => FlatItem::Line(Placed {
-                part: &statement.line,
-                span: match self.version {
-                    Version::V1 => None,
-                    Version::V2 => statement.span.as_ref(),
-                },
-            }),
-            Item::Instance(instance) => FlatItem::Instance(self.instance(instance)?),
-            Item::Net(net) => FlatItem::Net(self.net(net)?),
-        })
+        let (statement, span) = match item {
+            Item::Line(statement) => {
+                return Some(FlatItem::Line(Placed {
+                    part: &statement.line,
+                    span: match self.version {
+                        Version::V1 => None,
+                        Version::V2 => statement.span.as_ref(),
+                    },
+                }));
+            }
+            Item::Instance(instance) => return self.instance(instance).map(FlatItem::Instance),
+            Item::Net(net) => return self.net(net).map(FlatItem::Net),
+            Item::Include(include) => ("include", &include.span),
+            Item::Macro(source) => ("macro", &source.span),
+            Item::Place(place) => ("place", &place.span),
+            Item::Chain(chain) => ("chain", &chain.span),
+            Item::Reserve(reserve) => ("reserve", &reserve.span),
+        };
+        self.refuse(statement, span.as_ref());
+        None
+    }
+
+    fn refuse(&mut self, statement: &'static str, span: Option<&Span>) {
+        if self.has(statement, span) {
+            self.faults
+                .report(Fault::UnsupportedStatement { statement }, span);
+        }
     }
 
     /// Whether the version of the design has `statement`. Reports a fault if not.
@@ -336,9 +360,18 @@ impl<'a> Flattener<'a, '_> {
     }
 
     fn net(&mut self, net: &'a Net) -> Option<FlatNet<'a>> {
+        if net.port.is_some() {
+            self.refuse("port", net.span.as_ref());
+        }
+        if net.fixed {
+            self.has("fixed", net.span.as_ref());
+        }
         for statement in &net.statements {
-            if let Some(NetStatementKind::Route(_)) = &statement.kind {
-                self.has("route", statement.span.as_ref());
+            if let Some(NetStatementKind::Route(route)) = &statement.kind {
+                let span = statement.span.as_ref();
+                if self.has("route", span) && matches!(route.start, RouteStart::Port(_)) {
+                    self.refuse("port", span);
+                }
             }
         }
         let driver = self.driver(net)?;
@@ -403,7 +436,7 @@ impl<'a> Flattener<'a, '_> {
                     match &route.start {
                         RouteStart::Pin(pin) => DriverName::Pin(pin),
                         RouteStart::Constant(constant) => DriverName::Constant(*constant),
-                        RouteStart::Wire(_) => return None,
+                        RouteStart::Wire(_) | RouteStart::Port(_) => return None,
                     }
                 }
                 _ => return None,
@@ -479,6 +512,7 @@ impl<'a> Flattener<'a, '_> {
                 let part = (self.wire(&name.tile, &name.wire)?, name);
                 (Some(Placed { part, span }), Some(name.tile.as_str()))
             }
+            RouteStart::Port(_) => return Err(unsupported("port")),
         };
         net.starts.extend(start);
         let position = start.map(|start| Position::Wire(start.part.0));
@@ -486,7 +520,10 @@ impl<'a> Flattener<'a, '_> {
             return Ok(());
         };
         let mut is_loose = true;
-        for step in &route.steps {
+        for fasm::Hop { link, step } in &route.hops {
+            if *link == Link::Gap {
+                return Err(unsupported("~>"));
+            }
             let hop = self.hop(step, &mut tile)?;
             let reached = read_step(self.device, position, hop)
                 .map_err(|blocked| self.blocked(blocked, position, step_name(step, tile)))?;
@@ -507,6 +544,7 @@ impl<'a> Flattener<'a, '_> {
     /// The step with its names found in the device. A wire step moves `tile`.
     fn hop(&self, step: &'a Step, tile: &mut Option<&'a str>) -> Result<Hop, Box<Fault>> {
         Ok(match step {
+            Step::Port(_) => return Err(unsupported("port")),
             Step::Pin(pin) => Hop::Pin(self.placement.pin(pin, self.device)?),
             Step::Wire { tile: named, wire } => {
                 *tile = named.as_deref().or(*tile);

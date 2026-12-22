@@ -1,7 +1,8 @@
 use crate::design::{
-    Constant, Design, Expression, Instance, InstanceStatement, Item, Lut, Net, NetStatement,
-    NetStatementKind, Pin, PipName, Route, RouteStart, Setting, SettingValue, Step, Version,
-    WireName,
+    Chain, Constant, CopyRef, Design, Expression, Hop, Include, Instance, InstanceStatement, Item,
+    Link, Lut, Macro, MacroItem, Net, NetStatement, NetStatementKind, Pin, PipName, Placement,
+    Port, PortPlace, PortRef, PortSlice, ReserveKind, Route, RouteStart, Setting, SettingValue,
+    Step, Version, WireName,
 };
 use crate::design_parser::is_name;
 use std::fmt::{self, Display, Formatter};
@@ -149,12 +150,102 @@ impl Display for Expression {
     }
 }
 
+impl Display for Link {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Path => "->",
+            Self::Gap => "~>",
+        })
+    }
+}
+
+/// The name as it is between the quotes, such as `seg[*]`.
+impl Display for CopyRef {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::One(name) => f.write_str(name),
+            Self::All(array) => write!(f, "{array}[*]"),
+        }
+    }
+}
+
+impl Display for PortRef {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        let copy = self.placement.to_string();
+        write!(f, "port {} {}", Quoted(&copy), Quoted(&self.port))
+    }
+}
+
+impl Display for Port {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        write!(f, "port {} at ", Quoted(&self.name))?;
+        match &self.at {
+            PortPlace::Wire(wire) => wire.fmt(f),
+            PortPlace::Pin(pin) => pin.fmt(f),
+        }
+    }
+}
+
+impl Display for PortSlice {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.name)?;
+        match self.range {
+            None => Ok(()),
+            Some((first, last)) if first == last => write!(f, "[{first}]"),
+            Some((first, last)) => write!(f, "[{first}:{last}]"),
+        }
+    }
+}
+
+impl Display for Include {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        write!(f, "include {}", Quoted(&self.path))?;
+        match &self.prefix {
+            Some(prefix) => write!(f, " as {}", Quoted(prefix)),
+            None => Ok(()),
+        }
+    }
+}
+
+impl Display for Placement {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        let (source, name) = (Quoted(&self.macro_name), Quoted(&self.name));
+        let sites = self.sites.join(", ");
+        let fixed = if self.fixed { " fixed" } else { "" };
+        write!(f, "place {source} as {name} at {sites}{fixed}")
+    }
+}
+
+impl Display for Chain {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        let array = Quoted(&self.array);
+        write!(f, "chain {array} {} -> {}", self.from, self.to)
+    }
+}
+
+impl Display for ReserveKind {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Site(site) => write!(f, "reserve {site}"),
+            Self::Wire(wire) => write!(f, "reserve {wire}"),
+            Self::Region { from, to, except } => {
+                write!(f, "reserve {from} to {to}")?;
+                if !except.is_empty() {
+                    write!(f, " except {}", except.join(", "))?;
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
 impl Display for RouteStart {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {
             Self::Pin(pin) => pin.fmt(f),
             Self::Wire(wire) => wire.fmt(f),
             Self::Constant(constant) => constant.fmt(f),
+            Self::Port(port) => port.fmt(f),
         }
     }
 }
@@ -165,12 +256,13 @@ impl Display for Route {
         self.start.fmt(f)?;
         let mut current = match &self.start {
             RouteStart::Wire(start) => Some(&start.tile),
-            RouteStart::Pin(_) | RouteStart::Constant(_) => None,
+            RouteStart::Pin(_) | RouteStart::Constant(_) | RouteStart::Port(_) => None,
         };
-        for step in &self.steps {
-            f.write_str(" -> ")?;
+        for Hop { link, step } in &self.hops {
+            write!(f, " {link} ")?;
             match step {
                 Step::Pin(pin) => pin.fmt(f)?,
+                Step::Port(port) => port.fmt(f)?,
                 Step::Through { site, entry, exit } => write!(f, "through {site} {entry} {exit}")?,
                 Step::Wire { tile, wire } => {
                     if let Some(tile) = tile
@@ -256,25 +348,31 @@ fn grouped(statements: &[NetStatement]) -> Vec<&NetStatement> {
         .collect()
 }
 
-fn write_instance(f: &mut Formatter<'_>, instance: &Instance) -> fmt::Result {
+fn write_instance(f: &mut Formatter<'_>, instance: &Instance, indent: &str) -> fmt::Result {
     writeln!(
         f,
-        "inst {} {} at {} {{{}",
+        "{indent}inst {} {} at {} {{{}",
         Quoted(&instance.name),
         instance.site_type,
         instance.site,
         after(&instance.comment)
     )?;
     for statement in &instance.statements {
-        writeln!(f, "  {statement}")?;
+        writeln!(f, "{indent}  {statement}")?;
     }
-    writeln!(f, "}}{}", after(&instance.closing_comment))
+    writeln!(f, "{indent}}}{}", after(&instance.closing_comment))
 }
 
-fn write_net(f: &mut Formatter<'_>, net: &Net, version: Version) -> fmt::Result {
-    write!(f, "net {} ", Quoted(&net.name))?;
+fn write_net(f: &mut Formatter<'_>, net: &Net, version: Version, indent: &str) -> fmt::Result {
+    write!(f, "{indent}net {} ", Quoted(&net.name))?;
     if let Some(constant) = net.constant {
         write!(f, "{constant} ")?;
+    }
+    if let Some(port) = &net.port {
+        write!(f, "{port} ")?;
+    }
+    if net.fixed {
+        f.write_str("fixed ")?;
     }
     writeln!(f, "{{{}", after(&net.comment))?;
     let statements = match version {
@@ -282,14 +380,30 @@ fn write_net(f: &mut Formatter<'_>, net: &Net, version: Version) -> fmt::Result 
         Version::V2 => net.statements.iter().collect(),
     };
     for statement in statements {
-        writeln!(f, "  {statement}")?;
+        writeln!(f, "{indent}  {statement}")?;
     }
-    writeln!(f, "}}{}", after(&net.closing_comment))
+    writeln!(f, "{indent}}}{}", after(&net.closing_comment))
+}
+
+fn write_macro(f: &mut Formatter<'_>, source: &Macro) -> fmt::Result {
+    let (name, anchor) = (Quoted(&source.name), Quoted(&source.anchor));
+    let comment = after(&source.comment);
+    writeln!(f, "macro {name} anchor {anchor} {{{comment}")?;
+    for item in &source.items {
+        match item {
+            MacroItem::Instance(instance) => write_instance(f, instance, "  ")?,
+            MacroItem::Net(net) => write_net(f, net, Version::V2, "  ")?,
+            MacroItem::Place(place) => writeln!(f, "  {place}{}", after(&place.comment))?,
+            MacroItem::Chain(chain) => writeln!(f, "  {chain}{}", after(&chain.comment))?,
+            MacroItem::Comment(comment) => writeln!(f, "  #{}", comment.text)?,
+        }
+    }
+    writeln!(f, "}}{}", after(&source.closing_comment))
 }
 
 /// FASM++ text that parses to the same design. Version 1 writes the `inpin` statements of
 /// a net before its `pip` statements, and a route leaves out a tile that does not change.
-/// Items are apart by a blank line, but lines next to each other stay together.
+/// Items are apart by a blank line, but items of one line next to each other stay together.
 impl Display for Design {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         let mut written = false;
@@ -311,14 +425,21 @@ impl Display for Design {
         }
         let mut after_line = false;
         for item in &self.items {
-            let is_line = matches!(item, Item::Line(_));
+            let is_line = !matches!(item, Item::Instance(_) | Item::Net(_) | Item::Macro(_));
             if written && !(is_line && after_line) {
                 writeln!(f)?;
             }
             match item {
                 Item::Line(statement) => writeln!(f, "{}", statement.line)?,
-                Item::Instance(instance) => write_instance(f, instance)?,
-                Item::Net(net) => write_net(f, net, self.version())?,
+                Item::Instance(instance) => write_instance(f, instance, "")?,
+                Item::Net(net) => write_net(f, net, self.version(), "")?,
+                Item::Include(include) => writeln!(f, "{include}{}", after(&include.comment))?,
+                Item::Macro(source) => write_macro(f, source)?,
+                Item::Place(place) => writeln!(f, "{place}{}", after(&place.comment))?,
+                Item::Chain(chain) => writeln!(f, "{chain}{}", after(&chain.comment))?,
+                Item::Reserve(reserve) => {
+                    writeln!(f, "{}{}", reserve.kind, after(&reserve.comment))?;
+                }
             }
             written = true;
             after_line = is_line;

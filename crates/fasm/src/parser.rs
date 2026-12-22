@@ -254,7 +254,6 @@ pub(crate) fn syntax_error(
     line: usize,
     error: ErrMode<ContextError>,
 ) -> ParseError {
-    let read = &start[..start.len() - rest.len()];
     let expected = error
         .into_inner()
         .expect("a parser of complete text never asks for more")
@@ -265,6 +264,12 @@ pub(crate) fn syntax_error(
         })
         .collect::<Vec<_>>()
         .join(" or ");
+    unexpected(start, rest, line, expected)
+}
+
+/// The fault of a line that has `start` as its text, where the text `rest` is wrong.
+pub(crate) fn unexpected(start: &str, rest: &str, line: usize, expected: String) -> ParseError {
+    let read = &start[..start.len() - rest.len()];
     ParseError::Syntax {
         line,
         column: read.chars().count() + 1,

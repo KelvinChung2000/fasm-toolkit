@@ -12,6 +12,9 @@ from fasm_toolkit import (
     Design,
     DesignError,
     Device,
+    FasmError,
+    FasmLine,
+    FasmLoadError,
     FasmSyntaxError,
     FasmValidationError,
     Header,
@@ -22,22 +25,38 @@ from fasm_toolkit import (
     ValueFormat,
     Version,
     compile_design,
+    load_design,
     occupy,
     parse_design,
+    parse_design_file,
     parse_string,
 )
 from fasm_toolkit.cli import app
 from fasm_toolkit.design import (
+    AllCopies,
     And,
+    Chain,
+    Comment,
     Expression,
+    Hop,
+    Include,
     Inpin,
     Input,
+    Item,
+    Link,
     Lut,
+    Macro,
     NetStatement,
     Not,
     Number,
     Or,
     Outpin,
+    Placement,
+    Port,
+    PortRef,
+    PortSlice,
+    Region,
+    Reserve,
     Route,
     Setting,
     Through,
@@ -191,10 +210,10 @@ def test_version_2_statements_become_typed_items() -> None:
             NetStatement(
                 Route(
                     start=WireName(tile="INT_R_X41Y56", wire="LOGIC_OUTS4"),
-                    steps=(
-                        WireStep(tile=None, wire="SE6BEG0"),
-                        Through(site="OLOGIC_X1Y51", entry="D1", exit="OQ"),
-                        Pin(instance="io", name="O"),
+                    hops=(
+                        Hop(WireStep(tile=None, wire="SE6BEG0")),
+                        Hop(Through(site="OLOGIC_X1Y51", entry="D1", exit="OQ")),
+                        Hop(Pin(instance="io", name="O")),
                     ),
                 )
             ),
@@ -202,11 +221,11 @@ def test_version_2_statements_become_typed_items() -> None:
             NetStatement(Outpin(q), comment=" driver"),
             NetStatement(Inpin(a3)),
             NetStatement(pip),
-            NetStatement(Route(start=q, steps=(WireStep("INT_R_X41Y57", "A"),))),
+            NetStatement(Route(start=q, hops=(Hop(WireStep("INT_R_X41Y57", "A")),))),
         ),
         closing_comment=" end of n",
     )
-    zero = Route(start=Constant.GND, steps=(WireStep("INT_R_X41Y50", "GFAN1"),))
+    zero = Route(start=Constant.GND, hops=(Hop(WireStep("INT_R_X41Y50", "GFAN1")),))
     assert design == Design(
         header=Header(
             version=Version.V2,
@@ -232,6 +251,237 @@ def test_version_2_statements_keep_their_lines() -> None:
     settings = [s.line for s in instance.statements if isinstance(s, Setting | Lut)]
     assert (instance.line, settings) == (6, [7, 8, 9, 10, 11])
     assert (data.line, [s.line for s in data.statements]) == (16, [*range(17, 23)])
+
+
+_MACROS = """\
+fasmpp 2
+design "top" part "part-1"
+
+include "a.fasmpp" # library
+include "cpu.fasmpp" as "cpu"
+
+macro "m" anchor "i" { # logic
+  # own line
+  inst "i" S at X {
+  }
+  net "a" port "a[0]" at T W {
+  }
+  net "q" port "q" at "i" Q fixed {
+  }
+  place "o" as "p" at Y
+  chain "p" co -> ci
+} # end
+
+place "m" as "u" at X, Y fixed # two
+chain "u" a[3:1] -> b[2:0]
+reserve X # site
+reserve T W
+reserve T to U except A, B
+
+net "n" fixed {
+  route port "u[0]" "q" ~> T A -> port "u[*]" "a[0]"
+}
+"""
+
+
+def _macro_items() -> tuple[Item, ...]:
+    """The items of ``_MACROS``."""
+    route = Route(
+        start=PortRef("u[0]", "q"),
+        hops=(
+            Hop(WireStep("T", "A"), Link.GAP),
+            Hop(PortRef(AllCopies("u"), "a[0]")),
+        ),
+    )
+    source = Macro(
+        name="m",
+        anchor="i",
+        items=(
+            Comment(" own line"),
+            Instance(name="i", site_type="S", site="X", statements=()),
+            Net("a", None, statements=(), port=Port("a[0]", WireName("T", "W"))),
+            Net("q", None, statements=(), port=Port("q", Pin("i", "Q")), fixed=True),
+            Placement(macro_name="o", name="p", sites=("Y",)),
+            Chain("p", source=PortSlice("co"), destination=PortSlice("ci")),
+        ),
+        comment=" logic",
+        closing_comment=" end",
+    )
+    return (
+        Include("a.fasmpp", comment=" library"),
+        Include("cpu.fasmpp", prefix="cpu"),
+        source,
+        Placement("m", "u", sites=("X", "Y"), fixed=True, comment=" two"),
+        Chain("u", source=PortSlice("a", (3, 1)), destination=PortSlice("b", (2, 0))),
+        Reserve("X", comment=" site"),
+        Reserve(WireName("T", "W")),
+        Reserve(Region("T", "U", except_wires=("A", "B"))),
+        Net("n", None, statements=(NetStatement(route),), fixed=True),
+    )
+
+
+def test_macro_statements_become_typed_items() -> None:
+    design = parse_design(_MACROS)
+    built = Design(header=design.header, items=_macro_items())
+    assert design == built
+    assert design.to_string() == built.to_string() == _MACROS
+
+
+def test_macro_statements_keep_their_lines() -> None:
+    _, _, source, *items = parse_design(_MACROS).items
+    assert isinstance(source, Macro)
+    assert [item.line for item in source.items] == [8, 9, 11, 13, 15, 16]
+    assert [
+        source.line,
+        *(item.line for item in items if not isinstance(item, FasmLine)),
+    ] == [
+        7,
+        *(19, 20, 21, 22, 23, 25),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("item", "message"),
+    [
+        (Reserve(3), "is not a str, WireName or Region"),
+        (
+            Macro("m", "i", items=(Reserve("X"),)),
+            "is not an Instance, Net, Placement, Chain or Comment",
+        ),
+        (
+            Net("n", None, statements=(), port=Port("a", "T")),
+            "is not a WireName or Pin",
+        ),
+        (
+            Net(
+                "n",
+                None,
+                statements=(
+                    NetStatement(
+                        Route(Constant.GND, hops=(Hop(WireStep("T", "A"), "~>"),))
+                    ),
+                ),
+            ),
+            "is not a Link",
+        ),
+    ],
+)
+def test_item_that_no_text_gives_is_not_written(item: Item, message: str) -> None:
+    with pytest.raises(TypeError, match=message):
+        Design(header=None, items=(item,)).to_string()
+
+
+def _write_files(folder: Path, files: dict[str, str]) -> Path:
+    """Write version 2 files with these items. Return the path of the first."""
+    for name, items in files.items():
+        path = folder / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(f'fasmpp 2\ndesign "{name}" part "part-1"\n{items}')
+    return folder / next(iter(files))
+
+
+def test_load_design_puts_included_items_in_place(
+    device: Device, tmp_path: Path
+) -> None:
+    main = _write_files(
+        tmp_path,
+        {
+            "top.fasmpp": 'include "lib/a.fasmpp" as "x"\nplace "m" as "u" at X\n',
+            "lib/a.fasmpp": 'place "m" as "u" at Y\n',
+        },
+    )
+    design = load_design(main)
+    assert design.items == (
+        Placement(macro_name="x/m", name="x/u", sites=("Y",)),
+        Placement(macro_name="m", name="u", sites=("X",)),
+    )
+    first, second = design.items
+    assert isinstance(first, Placement)
+    assert isinstance(second, Placement)
+    assert design.files == (main, tmp_path / "lib/a.fasmpp")
+    assert (first.file, first.line, second.file, second.line) == (1, 3, 0, 4)
+    (included,) = design.included
+    assert (included.file, included.header.name) == (1, "lib/a.fasmpp")
+    assert parse_design_file(main).items[0] == Include("lib/a.fasmpp", prefix="x")
+    with pytest.raises(DesignError) as caught:
+        compile_design(design, device=device)
+    assert {fault.code for fault in caught.value.diagnostics} == {
+        "unsupported-statement"
+    }
+
+
+_FAULTY_FILES = [
+    pytest.param(
+        {"a.fasmpp": 'include "b.fasmpp"\n'},
+        FasmLoadError,
+        ["b.fasmpp: the file cannot be read", "a.fasmpp includes it on line 3"],
+        id="missing",
+    ),
+    pytest.param(
+        {"a.fasmpp": 'include "b.fasmpp"\n', "b.fasmpp": 'include "a.fasmpp"\n'},
+        FasmLoadError,
+        ["b.fasmpp -> ", "a.fasmpp: the file includes itself"],
+        id="cycle",
+    ),
+    pytest.param(
+        {"a.fasmpp": 'include "b.fasmpp"\n', "b.fasmpp": "reserve 5\n"},
+        FasmSyntaxError,
+        ["b.fasmpp: unexpected '5' at line 3", "a.fasmpp includes it on line 3"],
+        id="syntax",
+    ),
+    pytest.param(
+        {"a.fasmpp": 'include "b.fasmpp"\n', "b.fasmpp": "A = 2\n"},
+        FasmValidationError,
+        ["b.fasmpp: line 3: value 2", "a.fasmpp includes it on line 3"],
+        id="value",
+    ),
+]
+_CODES = {
+    FasmLoadError: "load",
+    FasmSyntaxError: "syntax",
+    FasmValidationError: "invalid-text",
+}
+
+
+@pytest.mark.parametrize(("files", "error", "parts"), _FAULTY_FILES)
+def test_faulty_include_names_the_files(
+    chipdb: Path,
+    tmp_path: Path,
+    files: dict[str, str],
+    error: type[FasmError],
+    parts: list[str],
+) -> None:
+    main = _write_files(tmp_path, files)
+    with pytest.raises(error) as caught:
+        load_design(main)
+    for part in parts:
+        assert part in str(caught.value)
+    command = ["compile", str(main), "--chipdb", str(chipdb), "--json"]
+    result = CliRunner().invoke(app, command)
+    (fault,) = json.loads(result.stderr)
+    assert (fault["message"], fault["code"]) == (str(caught.value), _CODES[error])
+
+
+def test_fault_of_the_main_file_is_that_of_its_text(tmp_path: Path) -> None:
+    main = _write_files(tmp_path, {"a.fasmpp": "reserve 5\n"})
+    with pytest.raises(FasmSyntaxError) as of_text:
+        parse_design_file(main)
+    with pytest.raises(FasmSyntaxError) as of_file:
+        load_design(main)
+    assert str(of_file.value) == str(of_text.value)
+
+
+@pytest.mark.parametrize(
+    "command", [["compile"], ["upgrade"]], ids=["compile", "upgrade"]
+)
+def test_cli_refuses_a_macro(chipdb: Path, tmp_path: Path, command: list[str]) -> None:
+    main = _write_files(tmp_path, {"a.fasmpp": 'macro "m" anchor "i" {\n}\n'})
+    result = CliRunner().invoke(app, [*command, str(main), "--chipdb", str(chipdb)])
+    assert (result.exit_code, result.stdout) == (1, "")
+    assert result.stderr == (
+        f"{main}:3: `macro` cannot be compiled yet. Remove it, or write out what it "
+        "stands for\n"
+    )
 
 
 def test_properties_pick_what_version_1_has() -> None:

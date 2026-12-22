@@ -1,9 +1,10 @@
 use fasm::Expression::{self, And, Not, Or, Xor};
 use fasm::{
-    Constant, Design, Header, Instance, InstanceStatement, Item, Lut, Net, NetStatement,
-    NetStatementKind, Number, ParseError, Pin, PipName, Route, RouteStart, Setting, SettingValue,
-    Span, Step, ValidationError, Value, ValueFormat, Version, WireName, is_name, is_site_name,
-    parse, parse_design,
+    Chain, Comment, Constant, CopyRef, Design, Header, Hop, Include, Instance, InstanceStatement,
+    Item, Link, Lut, Macro, MacroItem, Net, NetStatement, NetStatementKind, Number, ParseError,
+    Pin, PipName, Placement, Port, PortPlace, PortRef, PortSlice, Reserve, ReserveKind, Route,
+    RouteStart, Setting, SettingValue, Span, Step, ValidationError, Value, ValueFormat, Version,
+    WireName, is_name, is_site_name, parse, parse_design,
 };
 use rstest::rstest;
 
@@ -70,6 +71,44 @@ fn through(site: &str, entry: &str, exit: &str) -> Step {
     }
 }
 
+fn port(placement: CopyRef, port: &str) -> PortRef {
+    PortRef {
+        placement,
+        port: port.into(),
+    }
+}
+
+fn one(copy: &str) -> CopyRef {
+    CopyRef::One(copy.into())
+}
+
+fn all(array: &str) -> CopyRef {
+    CopyRef::All(array.into())
+}
+
+fn path(step: Step) -> Hop {
+    let link = Link::Path;
+    Hop { link, step }
+}
+
+fn gap(step: Step) -> Hop {
+    let link = Link::Gap;
+    Hop { link, step }
+}
+
+fn wire_name(tile: &str, wire: &str) -> WireName {
+    WireName {
+        tile: tile.into(),
+        wire: wire.into(),
+    }
+}
+
+fn only_item(statement: &str) -> Item {
+    let mut design = parse_design(&format!("{V2}{statement}")).unwrap();
+    assert_eq!(design.items.len(), 1);
+    design.items.remove(0)
+}
+
 fn statement(kind: NetStatementKind) -> NetStatement {
     NetStatement {
         kind: Some(kind),
@@ -91,10 +130,11 @@ fn fasm_is_fasmpp(#[case] text: &str) {
 #[rstest]
 fn keywords_stay_usable_as_feature_names(
     #[values(
-        "net", "inst", "design", "fasmpp", "pip", "inpin", "outpin", "gnd", "attr", "lut", "route"
+        "net", "inst", "design", "fasmpp", "pip", "inpin", "outpin", "gnd", "attr", "lut", "route",
+        "include", "macro", "place", "chain", "reserve", "port", "fixed"
     )]
     word: &str,
-    #[values("", " = 1", ".A", "[3]", " # c")] suffix: &str,
+    #[values("", " = 1", ".A", "[3]", " # c", " { a = \"b\" }")] suffix: &str,
     #[values(
         "{0}\n",
         "net \"n\" gnd {{\n}}\n{0}\n",
@@ -112,7 +152,7 @@ fn keywords_stay_usable_as_feature_names(
     let found = design.items.iter().any(|item| match item {
         Item::Line(parsed) => parsed.line == parse(&line).unwrap()[0],
         Item::Instance(instance) => instance.statements == instance_lines(&line),
-        Item::Net(_) => false,
+        _ => false,
     });
     assert!(found, "{line} in {context}");
 }
@@ -144,6 +184,8 @@ fn statements_become_typed_items() {
             Item::Net(Net {
                 name: "zero".into(),
                 constant: Some(Constant::Gnd),
+                port: None,
+                fixed: false,
                 comment: None,
                 statements: vec![
                     statement(NetStatementKind::Inpin(pin("a\"b", "A1"))),
@@ -157,6 +199,7 @@ fn statements_become_typed_items() {
                 span: None,
             }),
         ],
+        ..Design::default()
     };
     assert_eq!(design, expected);
 }
@@ -204,11 +247,13 @@ fn version_2_statements_become_typed_items() {
             Item::Net(Net {
                 name: "n".into(),
                 constant: None,
+                port: None,
+                fixed: false,
                 comment: None,
                 statements: vec![
                     statement(NetStatementKind::Route(Route {
                         start: RouteStart::Pin(pin("i", "AQ")),
-                        steps: vec![wire(Some("T"), "W")],
+                        hops: vec![path(wire(Some("T"), "W"))],
                     })),
                     statement(NetStatementKind::Outpin(pin("i", "AQ"))),
                 ],
@@ -216,30 +261,49 @@ fn version_2_statements_become_typed_items() {
                 span: None,
             }),
         ],
+        ..Design::default()
     };
     assert_eq!(parse_design(&text).unwrap(), expected);
 }
 
+fn instance_spans(instance: &Instance) -> Vec<&Option<Span>> {
+    let statements = instance.statements.iter().map(|statement| match statement {
+        InstanceStatement::Line(line) => &line.span,
+        InstanceStatement::Setting(setting) => &setting.span,
+        InstanceStatement::Lut(lut) => &lut.span,
+    });
+    [&instance.span].into_iter().chain(statements).collect()
+}
+
+fn net_spans(net: &Net) -> Vec<&Option<Span>> {
+    let statements = net.statements.iter().map(|statement| &statement.span);
+    [&net.span].into_iter().chain(statements).collect()
+}
+
+fn macro_spans(source: &Macro) -> Vec<&Option<Span>> {
+    let items = source.items.iter().flat_map(|item| match item {
+        MacroItem::Instance(instance) => instance_spans(instance),
+        MacroItem::Net(net) => net_spans(net),
+        MacroItem::Place(place) => vec![&place.span],
+        MacroItem::Chain(chain) => vec![&chain.span],
+        MacroItem::Comment(comment) => vec![&comment.span],
+    });
+    [&source.span].into_iter().chain(items).collect()
+}
+
 fn spans(design: &Design) -> Vec<&Option<Span>> {
-    let mut spans = Vec::new();
-    for item in &design.items {
-        match item {
-            Item::Line(line) => spans.push(&line.span),
-            Item::Instance(instance) => {
-                spans.push(&instance.span);
-                spans.extend(instance.statements.iter().map(|statement| match statement {
-                    InstanceStatement::Line(line) => &line.span,
-                    InstanceStatement::Setting(setting) => &setting.span,
-                    InstanceStatement::Lut(lut) => &lut.span,
-                }));
-            }
-            Item::Net(net) => {
-                spans.push(&net.span);
-                spans.extend(net.statements.iter().map(|statement| &statement.span));
-            }
-        }
-    }
-    spans
+    (design.items.iter())
+        .flat_map(|item| match item {
+            Item::Line(line) => vec![&line.span],
+            Item::Instance(instance) => instance_spans(instance),
+            Item::Net(net) => net_spans(net),
+            Item::Include(include) => vec![&include.span],
+            Item::Macro(source) => macro_spans(source),
+            Item::Place(place) => vec![&place.span],
+            Item::Chain(chain) => vec![&chain.span],
+            Item::Reserve(reserve) => vec![&reserve.span],
+        })
+        .collect()
 }
 
 #[rstest]
@@ -269,10 +333,35 @@ fn spans(design: &Design) -> Vec<&Option<Span>> {
         (8, "route T A -> B"),
     ]
 )]
-fn every_statement_keeps_its_span(#[case] text: &str, #[case] expected: &[(usize, &str)]) {
+#[case::macros(
+    "fasmpp 2\ndesign \"d\" part \"p\"\ninclude \"f\" as \"x\" # i\nmacro \"m\" anchor \"i\" {\n  \
+     # c\n  inst \"i\" S at X {\n    A\n  }\n  net \"n\" port \"n\" at T A {\n    route T A -> B\n  \
+     }\n  place \"o\" as \"p\" at X # p\n  chain \"p\" a -> b # q\n} # m\n\
+     place \"m\" as \"u\" at X, Y\nchain \"u\" a -> b\nreserve T to U except W # r\n",
+    &[
+        (3, "include \"f\" as \"x\""),
+        (
+            4,
+            "macro \"m\" anchor \"i\" {\n  # c\n  inst \"i\" S at X {\n    A\n  }\n  \
+             net \"n\" port \"n\" at T A {\n    route T A -> B\n  }\n  \
+             place \"o\" as \"p\" at X # p\n  chain \"p\" a -> b # q\n}"
+        ),
+        (5, "# c"),
+        (6, "inst \"i\" S at X {\n    A\n  }"),
+        (7, "A"),
+        (9, "net \"n\" port \"n\" at T A {\n    route T A -> B\n  }"),
+        (10, "route T A -> B"),
+        (12, "place \"o\" as \"p\" at X"),
+        (13, "chain \"p\" a -> b"),
+        (15, "place \"m\" as \"u\" at X, Y"),
+        (16, "chain \"u\" a -> b"),
+        (17, "reserve T to U except W"),
+    ]
+)]
+fn every_statement_keeps_its_span(#[case] text: &str, #[case] expected: &[(u32, &str)]) {
     let design = parse_design(text).unwrap();
     let found: Vec<_> = (spans(&design).into_iter().flatten())
-        .map(|span| (span.line, &text[span.bytes.clone().unwrap()]))
+        .map(|span| (span.line, span.of(text).unwrap()))
         .collect();
     assert_eq!(found, expected);
 }
@@ -289,6 +378,12 @@ fn every_statement_keeps_its_span(#[case] text: &str, #[case] expected: &[(usize
 #[case::setting_in_version_1("inst \"a\" S at X {\n  attr A = B\n}\n")]
 #[case::lut_in_version_1("inst \"a\" S at X {\n  lut A O = A1\n}\n")]
 #[case::route_in_version_1("net \"a\" gnd {\n  route gnd -> T A\n}\n")]
+#[case::include_in_version_1("include \"f\"\n")]
+#[case::macro_in_version_1("macro \"m\" anchor \"i\" {\n}\n")]
+#[case::place_in_version_1("place \"m\" as \"u\" at X\n")]
+#[case::chain_in_version_1("chain \"u\" a -> b\n")]
+#[case::reserve_in_version_1("reserve X\n")]
+#[case::unclosed_macro("fasmpp 2\ndesign \"d\" part \"p\"\nmacro \"m\" anchor \"i\" {\n")]
 fn malformed_statements_are_rejected(#[case] text: &str) {
     assert!(matches!(parse_design(text), Err(ParseError::Syntax { .. })));
 }
@@ -364,6 +459,51 @@ net "z" gnd {
     "fasmpp 2\ndesign \"d\" part \"p\"\n\nnet \"n\" {\n  pip T A -> B\n  # c\n  \
      inpin \"i\" I\n  route T A -> C\n  outpin \"i\" O\n}\n\nnet \"open\" {\n}\n"
 )]
+#[case::macros(
+    r#"fasmpp 2
+design "top" part "p"
+
+include "segment.fasmpp" # a
+include "cpu.fasmpp" as "cpu"
+
+macro "segment" anchor "l0" { # b
+  # c
+  inst "l0" SLICEL at SLICE_X10Y20 { # d
+    # e
+    attr A = B
+  } # f
+  net "en" port "en" at INT_L_X8Y20 BYP_ALT0 fixed { # g
+    # h
+    route INT_L_X8Y20 BYP_ALT0 -> "l0" A1 # i
+  } # j
+  net "q" port "q[0]" at "l0" AQ {
+  }
+  net "z" gnd port "z" at INT_L_X8Y20 GFAN0 fixed {
+  }
+  place "adder" as "add" at SLICE_X12Y20 # k
+  chain "add" co -> ci # l
+  # m
+} # n
+
+# o
+place "segment" as "seg" at SLICE_X33Y82, X1Y2.A fixed # p
+chain "seg" count_out[3:1] -> count_in[0:2] # q
+chain "seg" a -> b[4]
+reserve SLICE_X10Y20
+reserve X1Y2.A
+reserve INT_L_X2Y80 LH0 # r
+reserve INT_L_X2Y80 to INT_R_X17Y90
+reserve INT_L_X2Y80 to INT_R_X17Y90 except LH0, LV0 # s
+
+net "clk" fixed {
+  route "src" AQ -> INT_L_X8Y20 SE2BEG0 ~> port "seg[*]" "en" # t
+  route port "seg[0]" "q[0]" ~> INT_L_X8Y20 LH0 -> LV0
+}
+
+net "z" gnd fixed {
+}
+"#
+)]
 fn written_text_is_unchanged(#[case] text: &str) {
     let design = parse_design(text).unwrap();
     assert_eq!(design.to_string(), text);
@@ -392,6 +532,15 @@ fn written_text_is_unchanged(#[case] text: &str) {
      attr C=\"O6\"\n  lut A O=~ (A1)&(A2|A3)\n}\nnet \"n\"{\n  route\"i\"O->T A->T B->U C\n}",
     "fasmpp 2\ndesign \"d\" part \"p\"\n\ninst \"i\" S at X {\n  attr A.B = 4'b1 #c\n  \
      attr C = O6\n  lut A O = ~A1 & (A2 | A3)\n}\n\nnet \"n\" {\n  route \"i\" O -> T A -> B -> U C\n}\n"
+)]
+#[case::macros(
+    "fasmpp 2\ndesign \"d\" part \"p\"\ninclude \"f\"as\"x\"\n\nmacro \"m\"anchor\"i\"{\n\n\
+     inst \"i\"S at X{\n}\nnet \"n\"port\"a\"at\"i\"Q fixed{\nroute\"i\"Q~>port\"u\"\"b\"\n}\n\n#c\n}\n\
+     place \"m\"as\"u\"at X ,Y fixed\n\nchain \"u\"a[ 3 : 3 ]->b\nreserve T  to  U except A ,B",
+    "fasmpp 2\ndesign \"d\" part \"p\"\n\ninclude \"f\" as \"x\"\n\nmacro \"m\" anchor \"i\" {\n  \
+     inst \"i\" S at X {\n  }\n  net \"n\" port \"a\" at \"i\" Q fixed {\n    \
+     route \"i\" Q ~> port \"u\" \"b\"\n  }\n  #c\n}\n\nplace \"m\" as \"u\" at X, Y fixed\n\
+     chain \"u\" a[3] -> b\nreserve T to U except A, B\n"
 )]
 fn other_spellings_are_normalised(#[case] text: &str, #[case] written: &str) {
     assert_eq!(parse_design(text).unwrap().to_string(), written);
@@ -645,13 +794,308 @@ fn postorder_gives_operands_first() {
     RouteStart::Wire(WireName { tile: "gnd".into(), wire: "A".into() }),
     vec![wire(None, "gnd")]
 )]
+#[case::ports(
+    "route port \"u\" \"q\" -> T A -> port \"u[0]\" \"a[1]\"",
+    RouteStart::Port(port(one("u"), "q")),
+    vec![wire(Some("T"), "A"), Step::Port(port(one("u[0]"), "a[1]"))]
+)]
+#[case::port_of_all_copies(
+    "route \"i\" O -> port \"u[*]\" \"a\"",
+    RouteStart::Pin(pin("i", "O")),
+    vec![Step::Port(port(all("u"), "a"))]
+)]
+#[case::tile_called_port(
+    "route port A -> port B -> port",
+    RouteStart::Wire(WireName { tile: "port".into(), wire: "A".into() }),
+    vec![wire(Some("port"), "B"), wire(None, "port")]
+)]
 fn route_becomes_steps(
     #[case] text: &str,
     #[case] start: RouteStart,
     #[case] steps: Vec<Step>,
     #[values("", "   # c")] end: &str,
 ) {
-    assert_eq!(only_route(&format!("{text}{end}")), Route { start, steps });
+    let hops = steps.into_iter().map(path).collect();
+    assert_eq!(only_route(&format!("{text}{end}")), Route { start, hops });
+}
+
+#[test]
+fn gap_belongs_to_the_hop_after_it() {
+    let route = only_route("route T A ~> B -> through C ~> through X I O ~> \"i\" P");
+    let hops = vec![
+        gap(wire(None, "B")),
+        path(wire(Some("through"), "C")),
+        gap(through("X", "I", "O")),
+        gap(Step::Pin(pin("i", "P"))),
+    ];
+    assert_eq!(route.hops, hops);
+}
+
+fn slice(name: &str, range: Option<(u32, u32)>) -> PortSlice {
+    PortSlice {
+        name: name.into(),
+        range,
+    }
+}
+
+fn placement(macro_name: &str, name: &str, sites: &[&str], fixed: bool) -> Placement {
+    Placement {
+        macro_name: macro_name.into(),
+        name: name.into(),
+        sites: sites.iter().map(|&site| site.into()).collect(),
+        fixed,
+        comment: None,
+        span: None,
+    }
+}
+
+fn chain(array: &str, from: PortSlice, to: PortSlice) -> Chain {
+    Chain {
+        array: array.into(),
+        from,
+        to,
+        comment: None,
+        span: None,
+    }
+}
+
+fn include(path: &str, prefix: Option<&str>) -> Item {
+    Item::Include(Include {
+        path: path.into(),
+        prefix: prefix.map(Into::into),
+        comment: None,
+        span: None,
+    })
+}
+
+fn reserve(kind: ReserveKind) -> Item {
+    Item::Reserve(Reserve {
+        kind,
+        comment: None,
+        span: None,
+    })
+}
+
+fn region(from: &str, to: &str, except: &[&str]) -> Item {
+    reserve(ReserveKind::Region {
+        from: from.into(),
+        to: to.into(),
+        except: except.iter().map(|&wire| wire.into()).collect(),
+    })
+}
+
+#[rstest]
+#[case::include("include \"a/b.fasmpp\"", include("a/b.fasmpp", None))]
+#[case::include_as("include \"b.fasmpp\" as \"cpu\"", include("b.fasmpp", Some("cpu")))]
+#[case::place("place \"m\" as \"u\" at X", Item::Place(placement("m", "u", &["X"], false)))]
+#[case::place_array(
+    "place \"m\" as \"u\" at X, X1Y2.A fixed",
+    Item::Place(placement("m", "u", &["X", "X1Y2.A"], true))
+)]
+#[case::place_at_a_site_called_fixed(
+    "place \"m\" as \"u\" at fixed",
+    Item::Place(placement("m", "u", &["fixed"], false))
+)]
+#[case::chain(
+    "chain \"u\" co -> ci",
+    Item::Chain(chain("u", slice("co", None), slice("ci", None)))
+)]
+#[case::chain_slices(
+    "chain \"u\" a[3:1] -> b[0:2]",
+    Item::Chain(chain("u", slice("a", Some((3, 1))), slice("b", Some((0, 2)))))
+)]
+#[case::chain_one_bit(
+    "chain \"u\" a[3] -> b",
+    Item::Chain(chain("u", slice("a", Some((3, 3))), slice("b", None)))
+)]
+#[case::reserve_site("reserve X1Y2.A", reserve(ReserveKind::Site("X1Y2.A".into())))]
+#[case::reserve_wire("reserve T W", reserve(ReserveKind::Wire(wire_name("T", "W"))))]
+#[case::reserve_wire_called_to("reserve T to", reserve(ReserveKind::Wire(wire_name("T", "to"))))]
+#[case::reserve_region("reserve T to U", region("T", "U", &[]))]
+#[case::reserve_region_except("reserve T to U except A, B", region("T", "U", &["A", "B"]))]
+fn statement_becomes_an_item(
+    #[case] text: &str,
+    #[case] expected: Item,
+    #[values("", " # c")] end: &str,
+) {
+    let mut expected = expected;
+    let comment = match &mut expected {
+        Item::Include(include) => &mut include.comment,
+        Item::Place(place) => &mut place.comment,
+        Item::Chain(chain) => &mut chain.comment,
+        Item::Reserve(reserve) => &mut reserve.comment,
+        item => panic!("{item:?}"),
+    };
+    *comment = end.strip_prefix(" #").map(Into::into);
+    assert_eq!(only_item(&format!("{text}{end}")), expected);
+}
+
+fn macro_net(name: &str, port: Port, fixed: bool) -> MacroItem {
+    MacroItem::Net(Net {
+        name: name.into(),
+        constant: None,
+        port: Some(port),
+        fixed,
+        comment: None,
+        statements: vec![],
+        closing_comment: None,
+        span: None,
+    })
+}
+
+#[test]
+fn macro_holds_typed_items() {
+    let text = "macro \"m\" anchor \"i\" { # a\n  inst \"i\" S at X {\n  }\n  \
+                net \"n\" port \"a[0]\" at T W {\n  }\n  net \"q\" port \"q\" at \"i\" Q fixed {\n  }\n  \
+                place \"o\" as \"p\" at Y\n  chain \"p\" a -> b\n  # c\n} # b\n";
+    let expected = Macro {
+        name: "m".into(),
+        anchor: "i".into(),
+        comment: Some(" a".into()),
+        items: vec![
+            MacroItem::Instance(Instance {
+                name: "i".into(),
+                site_type: "S".into(),
+                site: "X".into(),
+                comment: None,
+                statements: vec![],
+                closing_comment: None,
+                span: None,
+            }),
+            macro_net(
+                "n",
+                Port {
+                    name: "a[0]".into(),
+                    at: PortPlace::Wire(wire_name("T", "W")),
+                },
+                false,
+            ),
+            macro_net(
+                "q",
+                Port {
+                    name: "q".into(),
+                    at: PortPlace::Pin(pin("i", "Q")),
+                },
+                true,
+            ),
+            MacroItem::Place(placement("o", "p", &["Y"], false)),
+            MacroItem::Chain(chain("p", slice("a", None), slice("b", None))),
+            MacroItem::Comment(Comment {
+                text: " c".into(),
+                span: None,
+            }),
+        ],
+        closing_comment: Some(" b".into()),
+        span: None,
+    };
+    assert_eq!(only_item(text), Item::Macro(expected));
+}
+
+#[rstest]
+#[case::scalar(slice("a", None), &["a"])]
+#[case::down(slice("a", Some((3, 1))), &["a[3]", "a[2]", "a[1]"])]
+#[case::up(slice("a", Some((0, 2))), &["a[0]", "a[1]", "a[2]"])]
+#[case::one_bit(slice("a", Some((4, 4))), &["a[4]"])]
+fn slice_names_its_ports(#[case] slice: PortSlice, #[case] ports: &[&str]) {
+    assert_eq!(slice.ports().collect::<Vec<_>>(), ports);
+    assert_eq!(slice.port_count(), ports.len() as u64);
+}
+
+#[test]
+fn port_count_of_the_widest_slice() {
+    assert_eq!(slice("a", Some((u32::MAX, 0))).port_count(), 1 << 32);
+}
+
+const IN_MACRO: &str = "expected `inst`, `net`, `place`, `chain` or `}`, because a macro has \
+                        nothing else";
+
+#[rstest]
+#[case::port_outside_a_macro(
+    "net \"n\" port \"a\" at T W {\n}",
+    "'p' at line 4, column 9, expected {, because only a net in a macro has a port"
+)]
+#[case::constant_port_outside_a_macro(
+    "net \"n\" gnd port \"a\" at T W {\n}",
+    "'p' at line 4, column 13, expected {, because only a net in a macro has a port"
+)]
+#[case::fixed_before_the_constant(
+    "net \"n\" fixed gnd {\n}",
+    "'g' at line 4, column 15, expected {"
+)]
+#[case::fixed_joined_to_a_name("net \"n\" fixedly {\n}", "'f' at line 4, column 9, expected {")]
+#[case::port_without_a_place(
+    "macro \"m\" anchor \"i\" {\nnet \"n\" port \"a\" {\n}\n}",
+    "'{' at line 5, column 18, expected at"
+)]
+#[case::port_at_a_tile(
+    "macro \"m\" anchor \"i\" {\nnet \"n\" port \"a\" at T {\n}\n}",
+    "'{' at line 5, column 23, expected a name"
+)]
+#[case::macro_without_an_anchor("macro \"m\" {\n}", "'{' at line 4, column 11, expected anchor")]
+#[case::line_in_a_macro(
+    "macro \"m\" anchor \"i\" {\n  A.B\n}",
+    &format!("'A' at line 5, column 3, {IN_MACRO}")
+)]
+#[case::include_in_a_macro(
+    "macro \"m\" anchor \"i\" {\n  include \"f\"\n}",
+    &format!("'i' at line 5, column 3, {IN_MACRO}")
+)]
+#[case::reserve_in_a_macro(
+    "macro \"m\" anchor \"i\" {\n  reserve X\n}",
+    &format!("'r' at line 5, column 3, {IN_MACRO}")
+)]
+#[case::macro_in_a_macro(
+    "macro \"m\" anchor \"i\" {\n  macro \"o\" anchor \"i\" {\n  }\n}",
+    &format!("'m' at line 5, column 3, {IN_MACRO}")
+)]
+#[case::include_without_a_name("include f", "'f' at line 4, column 9, expected a quoted name")]
+#[case::include_with_an_empty_as(
+    "include \"f\" as",
+    "end of line at line 4, column 15, expected a quoted name"
+)]
+#[case::place_without_a_name("place \"m\" at X", "'a' at line 4, column 11, expected as")]
+#[case::place_without_a_site(
+    "place \"m\" as \"u\" at",
+    "end of line at line 4, column 20, expected a site name"
+)]
+#[case::place_with_a_comma_at_the_end(
+    "place \"m\" as \"u\" at X,",
+    "end of line at line 4, column 23, expected a site name"
+)]
+#[case::sites_without_a_comma(
+    "place \"m\" as \"u\" at X Y",
+    "'Y' at line 4, column 23, expected the end of the line"
+)]
+#[case::chain_with_fewer_ports(
+    "chain \"u\" a[3:1] -> b[1:0]",
+    "'b' at line 4, column 21, expected as many ports as there are before the `->`"
+)]
+#[case::chain_of_a_bus_and_a_scalar(
+    "chain \"u\" a[1:0] -> b",
+    "'b' at line 4, column 21, expected as many ports as there are before the `->`"
+)]
+#[case::chain_with_a_gap("chain \"u\" a ~> b", "'~' at line 4, column 13, expected ->")]
+#[case::chain_with_an_open_slice(
+    "chain \"u\" a[3 -> b",
+    "'-' at line 4, column 15, expected `:` or `]`"
+)]
+#[case::chain_with_a_wide_index(
+    "chain \"u\" a[4294967296] -> b",
+    "'4' at line 4, column 13, expected the number of a port, up to 4294967295"
+)]
+#[case::reserve_without_a_name("reserve 5", "'5' at line 4, column 9, expected a site name")]
+#[case::reserve_with_an_empty_except(
+    "reserve T to U except",
+    "end of line at line 4, column 22, expected a name"
+)]
+#[case::wire_with_except(
+    "reserve T W except A",
+    "'e' at line 4, column 13, expected the end of the line"
+)]
+fn malformed_item_is_rejected(#[case] item: &str, #[case] fault: &str) {
+    let error = parse_design(&format!("{V2}{item}\n")).unwrap_err();
+    assert!(matches!(error, ParseError::Syntax { .. }), "{error}");
+    assert_eq!(error.to_string(), format!("unexpected {fault}"));
 }
 
 const NO_TILE: &str = "expected a wire name, because the first wire of a route needs its tile, \
@@ -663,6 +1107,18 @@ const NO_TILE: &str = "expected a wire name, because the first wire of a route n
 #[case::arrow_without_a_step(
     "route T A -> B ->",
     "end of line at line 5, column 20, expected a pin, a wire or `through`"
+)]
+#[case::gap_without_a_step(
+    "route T A ~>",
+    "end of line at line 5, column 15, expected a pin, a wire or `through`"
+)]
+#[case::two_gaps(
+    "route T A ~> ~> B",
+    "'~' at line 5, column 16, expected a pin, a wire or `through`"
+)]
+#[case::copy_without_a_port(
+    "route T A -> port \"u\"",
+    "end of line at line 5, column 24, expected a quoted name"
 )]
 #[case::start_without_a_tile("route A -> T B", &format!("'-' at line 5, column 11, {NO_TILE}"))]
 #[case::step_without_a_tile(

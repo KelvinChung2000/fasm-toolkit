@@ -110,6 +110,8 @@ pub enum Fault {
         Version::V2
     )]
     NeedsVersion2 { statement: &'static str },
+    #[error("`{statement}` cannot be compiled yet. Remove it, or write out what it stands for")]
+    UnsupportedStatement { statement: &'static str },
     #[error(
         "the design has no header. Start it with `fasmpp {}` and a `design` line, or lift it if \
          it is the FASM of nextpnr",
@@ -276,6 +278,7 @@ impl Fault {
     pub fn code(&self) -> &'static str {
         match self {
             Self::NeedsVersion2 { .. } => "needs-version-2",
+            Self::UnsupportedStatement { .. } => "unsupported-statement",
             Self::NoHeader => "no-header",
             Self::WrongPart { .. } => "wrong-part",
             Self::Device(error) => error.code(),
@@ -325,8 +328,12 @@ pub struct Diagnostic {
 }
 
 impl Diagnostic {
-    pub fn line(&self) -> Option<usize> {
+    pub fn line(&self) -> Option<u32> {
         self.span.as_ref().map(|span| span.line)
+    }
+
+    fn is_unsupported(&self) -> bool {
+        matches!(self.fault, Fault::UnsupportedStatement { .. })
     }
 }
 
@@ -397,9 +404,14 @@ impl Faults {
         result.map_err(|fault| self.report(fault, span)).ok()
     }
 
+    /// Fails if there is a fault. An unsupported statement hides the other faults, because the
+    /// parts that it stands for are not there.
     pub(crate) fn into_result(mut self) -> Result<(), DesignError> {
         if self.0.is_empty() {
             return Ok(());
+        }
+        if self.0.iter().any(Diagnostic::is_unsupported) {
+            self.0.retain(Diagnostic::is_unsupported);
         }
         self.0
             .sort_by_key(|diagnostic| diagnostic.line().unwrap_or(0));

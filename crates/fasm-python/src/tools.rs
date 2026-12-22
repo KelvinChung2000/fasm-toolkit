@@ -1,7 +1,7 @@
 use crate::convert::read_line;
 use crate::design::DesignTypes;
 use crate::device::{DeviceTypes, PyDevice, UnknownNameError, device_error};
-use crate::{FasmValidationError, parse_error};
+use crate::{FasmValidationError, load_error};
 use fasm::Design;
 use fasm_device::{
     DesignError, Device, LiftError, LiftWarning, NodeId, Occupancy, PipId, RouteSearch, Unroutable,
@@ -11,6 +11,7 @@ use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyTuple};
 use self_cell::self_cell;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 pyo3::import_exception!(fasm_toolkit.errors, UnroutableError);
@@ -74,14 +75,12 @@ pub fn compile_design<'py>(
     PyTuple::new(py, lines)
 }
 
-/// Compile FASM++ text, whose header names a part, to FASM text.
+/// Compile a FASM++ file, whose header names a part, to FASM text.
 #[pyfunction]
-#[pyo3(signature = (text, *, device))]
-pub fn compile_text(text: &str, device: &Bound<'_, PyDevice>) -> PyResult<String> {
+#[pyo3(signature = (path, *, device))]
+pub fn compile_file(path: PathBuf, device: &Bound<'_, PyDevice>) -> PyResult<String> {
     let py = device.py();
-    let design = py
-        .detach(|| fasm::parse_design(text))
-        .map_err(parse_error)?;
+    let design = py.detach(|| fasm::load_design(&path)).map_err(load_error)?;
     if design.header.is_none() {
         return Err(FasmValidationError::new_err(
             "no design statement names a part",
@@ -266,7 +265,7 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyOccupancy>()?;
     module.add_class::<PyRoutes>()?;
     module.add_function(wrap_pyfunction!(compile_design, module)?)?;
-    module.add_function(wrap_pyfunction!(compile_text, module)?)?;
+    module.add_function(wrap_pyfunction!(compile_file, module)?)?;
     module.add_function(wrap_pyfunction!(upgrade_design, module)?)?;
     module.add_function(wrap_pyfunction!(occupy_design, module)?)?;
     module.add_function(wrap_pyfunction!(find_routes, module)?)?;

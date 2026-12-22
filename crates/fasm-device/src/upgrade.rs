@@ -36,6 +36,11 @@ pub fn upgrade(design: &Design, device: &Device) -> Result<Design, DesignError> 
                 let routed = nets.next().expect("a design without faults has every net");
                 Item::Net(upgrader.net(net, routed))
             }
+            Item::Include(_)
+            | Item::Macro(_)
+            | Item::Place(_)
+            | Item::Chain(_)
+            | Item::Reserve(_) => unreachable!("`check` refuses these items"),
         })
         .collect();
     Ok(Design {
@@ -44,6 +49,7 @@ pub fn upgrade(design: &Design, device: &Device) -> Result<Design, DesignError> 
             ..header.clone()
         }),
         items,
+        ..Design::default()
     })
 }
 
@@ -83,7 +89,12 @@ fn uses(design: &Design, device: &Device) -> FxHashMap<FeatureId, usize> {
                     count(&full(feature, site, device));
                 }
             }
-            Item::Net(_) => {}
+            Item::Net(_)
+            | Item::Include(_)
+            | Item::Macro(_)
+            | Item::Place(_)
+            | Item::Chain(_)
+            | Item::Reserve(_) => {}
         }
     }
     uses
@@ -238,6 +249,8 @@ impl Upgrader<'_> {
                 Driver::Constant(constant) => Some(constant),
                 Driver::Pin { .. } => None,
             },
+            port: None,
+            fixed: net.fixed,
             comment: net.comment.clone(),
             statements,
             closing_comment: net.closing_comment.clone(),
@@ -304,7 +317,8 @@ impl Upgrader<'_> {
             NetStatementKind::Pip(pip) => return Some(at_wire(&pip.tile, &pip.destination)),
             NetStatementKind::Route(route) => route,
         };
-        Some(match route.steps.last()? {
+        Some(match &route.hops.last()?.step {
+            Step::Port(_) => unreachable!("`check` refuses a port"),
             Step::Pin(pin) => at_pin(pin),
             Step::Through { site, exit, .. } => End {
                 wire: (device.site(site).and_then(|site| device.pin(site, exit))).expect(CHECKED),
@@ -313,11 +327,11 @@ impl Upgrader<'_> {
             Step::Wire { wire, .. } => {
                 let first = match &route.start {
                     RouteStart::Wire(start) => Some(&start.tile),
-                    RouteStart::Pin(_) | RouteStart::Constant(_) => None,
+                    RouteStart::Pin(_) | RouteStart::Constant(_) | RouteStart::Port(_) => None,
                 };
-                let named = route.steps.iter().rev().find_map(|step| match step {
+                let named = route.hops.iter().rev().find_map(|hop| match &hop.step {
                     Step::Wire { tile, .. } => tile.as_ref(),
-                    Step::Pin(_) | Step::Through { .. } => None,
+                    Step::Pin(_) | Step::Through { .. } | Step::Port(_) => None,
                 });
                 at_wire(named.or(first).expect(CHECKED), wire)
             }

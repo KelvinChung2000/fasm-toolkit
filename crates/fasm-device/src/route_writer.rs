@@ -2,7 +2,7 @@ use crate::compile::RoutedNet;
 use crate::flat::Driver;
 use crate::route_reader::{Hop, Position, read_step};
 use crate::{Constant, Device, NodeId, PipId, PipKind, WireId};
-use fasm::{Pin, Route, RouteStart, Step};
+use fasm::{Link, Pin, Route, RouteStart, Step};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// A route, and what it adds to its net.
@@ -156,7 +156,7 @@ impl<'a, 'n> Tree<'a, 'n> {
             .into_iter();
         Route {
             start: start_name,
-            steps: steps
+            hops: steps
                 .map(|hop| match hop {
                     Hop::Pin(_) => {
                         let (pin, _) = sink.expect("only a sink ends a route at a pin");
@@ -182,6 +182,10 @@ impl<'a, 'n> Tree<'a, 'n> {
                             wire: name.wire,
                         }
                     }
+                })
+                .map(|step| fasm::Hop {
+                    link: Link::Path,
+                    step,
                 })
                 .collect(),
         }

@@ -45,7 +45,7 @@
 
 ```{eval-rst}
 .. automodule:: fasm_toolkit.design
-   :members: Design, Version, Header, Instance, Setting, Number, Lut, Input, Not, And, Xor, Or, Net, NetStatement, Outpin, Inpin, Pin, Route, WireName, WireStep, Through, parse_design, parse_design_file
+   :members: Design, Version, Header, Instance, Setting, Number, Lut, Input, Not, And, Xor, Or, Net, NetStatement, Outpin, Inpin, Pin, Route, Hop, Link, WireName, WireStep, Through, Include, Included, Macro, Comment, Port, Placement, PortRef, AllCopies, Chain, PortSlice, Reserve, Region, load_design, parse_design, parse_design_file
 
 .. autofunction:: fasm_toolkit.compile_design
 

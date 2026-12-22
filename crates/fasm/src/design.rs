@@ -1,6 +1,7 @@
 use crate::error::ValidationError;
 use crate::model::{Line, Value, ValueFormat};
 use std::ops::Range;
+use std::path::{Path, PathBuf};
 
 /// A version of the FASM++ language.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -9,12 +10,29 @@ pub enum Version {
     V2,
 }
 
+/// The place of a file in [`Design::files`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct FileId(pub u32);
+
+impl FileId {
+    /// The file that a design was read from, and not one that it includes.
+    pub const MAIN: Self = Self(0);
+}
+
 /// Where a statement sits in its text. `line` counts from one. `bytes` is known
 /// when the statement was parsed from that text.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Span {
-    pub line: usize,
-    pub bytes: Option<Range<usize>>,
+    pub line: u32,
+    pub bytes: Option<Range<u32>>,
+    pub file: FileId,
+}
+
+impl Span {
+    /// The part of `text` that the span covers, if its `bytes` are known.
+    pub fn of<'t>(&self, text: &'t str) -> Option<&'t str> {
+        (self.bytes.as_ref()).map(|bytes| &text[bytes.start as usize..bytes.end as usize])
+    }
 }
 
 /// A net that tie-off sites drive.
@@ -187,15 +205,31 @@ pub struct PipName {
     pub destination: String,
 }
 
-/// A routed net. `constant` is set when tie-off sites drive it.
+/// A routed net. `constant` is set when tie-off sites drive it. Only a net of a macro has a
+/// `port`. Place and route keeps a `fixed` net as it is. Version 1 has neither.
 #[derive(Debug, Clone)]
 pub struct Net {
     pub name: String,
     pub constant: Option<Constant>,
+    pub port: Option<Port>,
+    pub fixed: bool,
     pub comment: Option<String>,
     pub statements: Vec<NetStatement>,
     pub closing_comment: Option<String>,
     pub span: Option<Span>,
+}
+
+/// `port NAME at PLACE`, where nets outside a macro join a net of the macro.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Port {
+    pub name: String,
+    pub at: PortPlace,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum PortPlace {
+    Wire(WireName),
+    Pin(Pin),
 }
 
 /// A statement of a net. A comment on its own line has no `kind`.
@@ -215,11 +249,39 @@ pub enum NetStatementKind {
     Route(Route),
 }
 
-/// `route START -> STEP -> STEP`, a path through the fabric with at least one step.
+/// `route START -> STEP ~> STEP`, a path through the fabric with at least one hop.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Route {
     pub start: RouteStart,
-    pub steps: Vec<Step>,
+    pub hops: Vec<Hop>,
+}
+
+/// A step and how the route gets to it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Hop {
+    pub link: Link,
+    pub step: Step,
+}
+
+/// `->` is a path. `~>` is a gap, whose path is not known yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Link {
+    Path,
+    Gap,
+}
+
+/// `port COPY PORT`, a port of a placed macro.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct PortRef {
+    pub placement: CopyRef,
+    pub port: String,
+}
+
+/// The name of one copy, or of the array in `"NAME[*]"`, which means all its copies.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum CopyRef {
+    One(String),
+    All(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -227,6 +289,7 @@ pub enum RouteStart {
     Pin(Pin),
     Wire(WireName),
     Constant(Constant),
+    Port(PortRef),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -243,20 +306,146 @@ pub enum Step {
         entry: String,
         exit: String,
     },
+    Port(PortRef),
 }
 
+/// `include PATH as PREFIX`. `path` is relative to the file with the statement.
+#[derive(Debug, Clone)]
+pub struct Include {
+    pub path: String,
+    pub prefix: Option<String>,
+    pub comment: Option<String>,
+    pub span: Option<Span>,
+}
+
+/// Instances and nets that `place` copies. A copy moves by the distance between the site of
+/// the instance `anchor` and its new site.
+#[derive(Debug, Clone)]
+pub struct Macro {
+    pub name: String,
+    pub anchor: String,
+    pub comment: Option<String>,
+    pub items: Vec<MacroItem>,
+    pub closing_comment: Option<String>,
+    pub span: Option<Span>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MacroItem {
+    Instance(Instance),
+    Net(Net),
+    Place(Placement),
+    Chain(Chain),
+    Comment(Comment),
+}
+
+/// A comment on its own line. `text` is the part after the `#`.
+#[derive(Debug, Clone)]
+pub struct Comment {
+    pub text: String,
+    pub span: Option<Span>,
+}
+
+/// `place MACRO as NAME at SITE, SITE`, with one copy of the macro for each site. Place and
+/// route keeps `fixed` copies as they are.
+#[derive(Debug, Clone)]
+pub struct Placement {
+    pub macro_name: String,
+    pub name: String,
+    pub sites: Vec<String>,
+    pub fixed: bool,
+    pub comment: Option<String>,
+    pub span: Option<Span>,
+}
+
+/// `chain ARRAY FROM -> TO`. Joins the ports `from` of each copy to the ports `to` of the
+/// next copy. The text has the same number of ports on both sides.
+#[derive(Debug, Clone)]
+pub struct Chain {
+    pub array: String,
+    pub from: PortSlice,
+    pub to: PortSlice,
+    pub comment: Option<String>,
+    pub span: Option<Span>,
+}
+
+/// `NAME`, or `NAME[3:1]` for the ports `NAME[3]`, `NAME[2]` and `NAME[1]`. `range` has the
+/// first and the last index, and may count up or down.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct PortSlice {
+    pub name: String,
+    pub range: Option<(u32, u32)>,
+}
+
+impl PortSlice {
+    /// The names of the ports, in the order of the text.
+    pub fn ports(&self) -> impl Iterator<Item = String> {
+        let scalar = self.range.is_none().then(|| self.name.clone());
+        let bits = self.range.into_iter().flat_map(|(first, last)| {
+            (0..=first.abs_diff(last)).map(move |offset| match first <= last {
+                true => first + offset,
+                false => first - offset,
+            })
+        });
+        (scalar.into_iter()).chain(bits.map(|index| format!("{}[{index}]", self.name)))
+    }
+
+    pub fn port_count(&self) -> u64 {
+        (self.range).map_or(1, |(first, last)| u64::from(first.abs_diff(last)) + 1)
+    }
+}
+
+/// `reserve`, a part of the device that the nets and instances of its file stay out of.
+#[derive(Debug, Clone)]
+pub struct Reserve {
+    pub kind: ReserveKind,
+    pub comment: Option<String>,
+    pub span: Option<Span>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum ReserveKind {
+    Site(String),
+    Wire(WireName),
+    /// The tiles between two corners. The wires in `except` stay free in each of them.
+    Region {
+        from: String,
+        to: String,
+        except: Vec<String>,
+    },
+}
+
+/// Version 1 has only lines, instances and nets.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Item {
     Line(LineStatement),
     Instance(Instance),
     Net(Net),
+    Include(Include),
+    Macro(Macro),
+    Place(Placement),
+    Chain(Chain),
+    Reserve(Reserve),
 }
 
 /// A FASM++ file. A plain FASM file has no header and holds only lines.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+///
+/// `files` has the paths that spans refer to, the main file first. It is empty for a text
+/// without a path. Equality ignores it. `included` has the header of each file that
+/// [`load_design`](crate::load_design) put in the place of an `include`.
+#[derive(Debug, Clone, Default)]
 pub struct Design {
     pub header: Option<Header>,
     pub items: Vec<Item>,
+    pub files: Vec<PathBuf>,
+    pub included: Vec<Included>,
+}
+
+/// The header of an included file.
+#[derive(Debug, Clone)]
+pub struct Included {
+    pub header: Header,
+    pub file: FileId,
 }
 
 impl Design {
@@ -266,6 +455,11 @@ impl Design {
             .as_ref()
             .map_or(Version::V1, |header| header.version)
     }
+
+    /// The path of `file`, or `None` for a text without a path.
+    pub fn path(&self, file: FileId) -> Option<&Path> {
+        self.files.get(file.0 as usize).map(PathBuf::as_path)
+    }
 }
 
 impl From<Line> for LineStatement {
@@ -274,11 +468,11 @@ impl From<Line> for LineStatement {
     }
 }
 
-macro_rules! equality_without_span {
-    ($($type:ident { $($field:ident),+ })+) => {$(
+macro_rules! equality_without_place {
+    ($($type:ident { $($field:ident),+ } $place:ident)+) => {$(
         impl PartialEq for $type {
             fn eq(&self, other: &Self) -> bool {
-                let Self { $($field,)+ span: _ } = self;
+                let Self { $($field,)+ $place: _ } = self;
                 $(*$field == other.$field)&&+
             }
         }
@@ -287,11 +481,19 @@ macro_rules! equality_without_span {
     )+};
 }
 
-equality_without_span! {
-    LineStatement { line }
-    Instance { name, site_type, site, comment, statements, closing_comment }
-    Setting { name, value, comment }
-    Lut { name, output, function, comment }
-    Net { name, constant, comment, statements, closing_comment }
-    NetStatement { kind, comment }
+equality_without_place! {
+    LineStatement { line } span
+    Instance { name, site_type, site, comment, statements, closing_comment } span
+    Setting { name, value, comment } span
+    Lut { name, output, function, comment } span
+    Net { name, constant, port, fixed, comment, statements, closing_comment } span
+    NetStatement { kind, comment } span
+    Include { path, prefix, comment } span
+    Macro { name, anchor, comment, items, closing_comment } span
+    Comment { text } span
+    Placement { macro_name, name, sites, fixed, comment } span
+    Chain { array, from, to, comment } span
+    Reserve { kind, comment } span
+    Design { header, items, included } files
+    Included { header } file
 }

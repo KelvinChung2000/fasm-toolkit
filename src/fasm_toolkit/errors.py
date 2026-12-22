@@ -16,6 +16,13 @@ class FasmValidationError(FasmError, ValueError):
     """
 
 
+class FasmLoadError(FasmError):
+    """Raised when a FASM++ file, or one that it includes, cannot be loaded.
+
+    The file cannot be read, includes itself, or is included and is not version 2.
+    """
+
+
 class FasmMergeError(FasmError):
     """Raised when features cannot merge (e.g. a bit is both set and cleared)."""
 

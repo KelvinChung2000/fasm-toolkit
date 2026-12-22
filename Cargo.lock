@@ -79,6 +79,7 @@ version = "0.1.3"
 dependencies = [
  "num-bigint",
  "rstest",
+ "tempfile",
  "thiserror",
  "winnow",
 ]
