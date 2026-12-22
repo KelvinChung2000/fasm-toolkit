@@ -1,4 +1,5 @@
 use fasm_device::{Device, LiftError, LiftWarning, lift};
+use himbaechel_chipdb::chipdb::FormatVersion;
 use rstest::{fixture, rstest};
 
 mod common;
@@ -35,12 +36,14 @@ net "q" {
 "#;
 
 #[fixture]
-fn device() -> Device {
-    Device::from_bytes(&two_tile::file()).unwrap()
+fn device(#[default(FormatVersion::V6)] version: FormatVersion) -> Device {
+    Device::from_bytes(&two_tile::file(version)).unwrap()
 }
 
 #[rstest]
-fn nextpnr_fasm_becomes_instances_and_nets(device: Device) {
+fn nextpnr_fasm_becomes_instances_and_nets(
+    #[values(device(FormatVersion::V6), device(FormatVersion::V9))] device: Device,
+) {
     let lifted = lift(&fasm::parse(FASM).unwrap(), &device, "top", None).unwrap();
     assert_eq!(lifted.design.to_string(), FASMPP);
     assert_eq!(lifted.warnings, []);
@@ -83,7 +86,7 @@ fn nextpnr_fasm_becomes_instances_and_nets(device: Device) {
     2,
 )]
 fn routing_group(
-    device: Device,
+    #[values(device(FormatVersion::V6), device(FormatVersion::V9))] device: Device,
     #[case] features: &str,
     #[case] statements: &[&str],
     #[case] undriven_pips: usize,
@@ -122,16 +125,16 @@ fn fasm_without_net_comments_is_rejected(device: Device) {
 }
 
 #[rstest]
-#[case::the_only_part(two_tile::file(), None, Ok("part-1"))]
-#[case::first_of_two(source_first::file(), Some("part-a"), Ok("part-a"))]
-#[case::second_of_two(source_first::file(), Some("part-b"), Ok("part-b"))]
+#[case::the_only_part(two_tile::file(FormatVersion::V6), None, Ok("part-1"))]
+#[case::first_of_two(source_first::file(FormatVersion::V6), Some("part-a"), Ok("part-a"))]
+#[case::second_of_two(source_first::file(FormatVersion::V6), Some("part-b"), Ok("part-b"))]
 #[case::not_given(
-    source_first::file(),
+    source_first::file(FormatVersion::V6),
     None,
     Err("the device serves part-a, part-b. Pass one of them as the part")
 )]
 #[case::unknown(
-    two_tile::file(),
+    two_tile::file(FormatVersion::V6),
     Some("other"),
     Err("the device has no part 'other'. It serves part-1")
 )]
@@ -148,9 +151,11 @@ fn header_names_a_part_of_the_device(
     assert_eq!(written, expected.map(str::to_owned).map_err(str::to_owned));
 }
 
-#[test]
-fn nextpnr_fasm_of_a_source_first_fabric_becomes_a_design() {
-    let device = Device::from_bytes(&source_first::file()).unwrap();
+#[rstest]
+fn nextpnr_fasm_of_a_source_first_fabric_becomes_a_design(
+    #[values(FormatVersion::V6, FormatVersion::V9)] version: FormatVersion,
+) {
+    let device = Device::from_bytes(&source_first::file(version)).unwrap();
     let fasm = "\
 X0Y0.A.FF.ENABLE
 X1Y0.A.INIT[15:0] = 16'h8000

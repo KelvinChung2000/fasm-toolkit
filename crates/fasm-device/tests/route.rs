@@ -1,4 +1,5 @@
 use fasm_device::{DesignError, Device, RouteSearch, Unroutable, occupy};
+use himbaechel_chipdb::chipdb::FormatVersion;
 use rstest::{fixture, rstest};
 
 mod common;
@@ -10,8 +11,8 @@ const NET: &str = "net \"q\" {\n  outpin \"a\" AQ\n  pip INT_X0Y0 A -> B\n}\n";
 const BUFFER: &str = "inst \"buffer\" BUFHCE at BUFHCE_X1Y13 {\n}\n";
 
 #[fixture]
-fn device() -> Device {
-    Device::from_bytes(&two_tile::file()).unwrap()
+fn device(#[default(FormatVersion::V6)] version: FormatVersion) -> Device {
+    Device::from_bytes(&two_tile::file(version)).unwrap()
 }
 
 fn routes(
@@ -53,7 +54,7 @@ fn in_int<'n>((source, sink): (&'n str, &'n str)) -> ((&'n str, &'n str), (&'n s
     vec![vec!["INT_X0Y0 A -> C"], vec!["INT_X0Y0 B -> C"]],
 )]
 fn routes_with_the_fewest_pips(
-    device: Device,
+    #[values(device(FormatVersion::V6), device(FormatVersion::V9))] device: Device,
     #[case] design: &str,
     #[case] ends: (&str, &str),
     #[case] expected: Vec<Vec<&str>>,
@@ -68,7 +69,7 @@ fn routes_with_the_fewest_pips(
 #[case::already_reached(&format!("{INSTANCES}{NET}"), ("A", "B"), 10, "the net already reaches the sink")]
 #[case::driven_sink("INT_X0Y0.B.GND\n", ("A", "B"), 10, "INT_X0Y0.B.GND already drives the sink")]
 fn unroutable_sink_is_rejected(
-    device: Device,
+    #[values(device(FormatVersion::V6), device(FormatVersion::V9))] device: Device,
     #[case] design: &str,
     #[case] ends: (&str, &str),
     #[case] max_pips: usize,
@@ -82,9 +83,11 @@ fn unroutable_sink_is_rejected(
     );
 }
 
-#[test]
-fn pip_that_needs_other_tiles_is_not_searched() {
-    let device = Device::from_bytes(&source_first::file()).unwrap();
+#[rstest]
+fn pip_that_needs_other_tiles_is_not_searched(
+    #[values(FormatVersion::V6, FormatVersion::V9)] version: FormatVersion,
+) {
+    let device = Device::from_bytes(&source_first::file(version)).unwrap();
     let tile = device.tile("X0Y0").unwrap();
     let wire = |name| device.wire(tile, name).unwrap();
     let pip = device.pip(wire("SPINE"), wire("CLK")).unwrap();
@@ -93,9 +96,11 @@ fn pip_that_needs_other_tiles_is_not_searched() {
     assert_eq!(fault, Unroutable::TooLong { max_pips: 10 });
 }
 
-#[test]
-fn route_crosses_tiles_of_a_source_first_fabric() {
-    let device = Device::from_bytes(&source_first::file()).unwrap();
+#[rstest]
+fn route_crosses_tiles_of_a_source_first_fabric(
+    #[values(FormatVersion::V6, FormatVersion::V9)] version: FormatVersion,
+) {
+    let device = Device::from_bytes(&source_first::file(version)).unwrap();
     assert_eq!(
         routes(&device, "", (("X0Y0", "Q"), ("X1Y0", "I0")), 10).unwrap(),
         [["X0Y0 Q -> OUT", "X1Y0 IN -> I0"]]

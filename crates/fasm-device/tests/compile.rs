@@ -1,4 +1,5 @@
 use fasm_device::{DesignError, Device, compile};
+use himbaechel_chipdb::chipdb::FormatVersion;
 use rstest::{fixture, rstest};
 
 mod common;
@@ -40,8 +41,8 @@ INT_X0Y0.BUFHCE.BUFHCE_X1Y1.ZINV_CE
 ";
 
 #[fixture]
-fn device() -> Device {
-    Device::from_bytes(&two_tile::file()).unwrap()
+fn device(#[default(FormatVersion::V6)] version: FormatVersion) -> Device {
+    Device::from_bytes(&two_tile::file(version)).unwrap()
 }
 
 fn faults(device: &Device, text: &str) -> DesignError {
@@ -54,7 +55,9 @@ fn edited(old: &str, new: &str) -> String {
 }
 
 #[rstest]
-fn design_compiles_to_fasm(device: Device) {
+fn design_compiles_to_fasm(
+    #[values(device(FormatVersion::V6), device(FormatVersion::V9))] device: Device,
+) {
     let lines = compile(&fasm::parse_design(DESIGN).unwrap(), &device).unwrap();
     assert_eq!(fasm::to_text(lines), FASM);
 }
@@ -117,7 +120,7 @@ fn design_compiles_to_fasm(device: Device) {
     "line 18: PIP INT_X0Y0 LUT_IN -> LUT_OUT passes through the site of 'lut'"
 )]
 fn faulty_design_does_not_compile(
-    device: Device,
+    #[values(device(FormatVersion::V6), device(FormatVersion::V9))] device: Device,
     #[case] old: &str,
     #[case] new: &str,
     #[case] fault: &str,
@@ -134,7 +137,7 @@ fn faulty_design_does_not_compile(
     Some("the design targets other, but the device serves part-a, part-b")
 )]
 fn header_of_a_device_with_two_parts(#[case] part: &str, #[case] fault: Option<&str>) {
-    let device = Device::from_bytes(&source_first::file()).unwrap();
+    let device = Device::from_bytes(&source_first::file(FormatVersion::V6)).unwrap();
     let text = format!("fasmpp 1\ndesign \"top\" part \"{part}\"\n");
     let compiled = compile(&fasm::parse_design(&text).unwrap(), &device);
     assert_eq!(
@@ -164,7 +167,11 @@ fn every_fault_is_listed_by_line(device: Device) {
     "inst \"x\" SLICEL at SLICE_X3Y0 {\n}\nnet \"n\" vcc {\n  inpin \"x\" AX\n}\n",
     &[]
 )]
-fn suggestions_would_compile(device: Device, #[case] text: &str, #[case] suggestions: &[&str]) {
+fn suggestions_would_compile(
+    #[values(device(FormatVersion::V6), device(FormatVersion::V9))] device: Device,
+    #[case] text: &str,
+    #[case] suggestions: &[&str],
+) {
     let error = faults(&device, text);
     let found: Vec<_> = (error.diagnostics.iter())
         .flat_map(|diagnostic| diagnostic.fault.suggestions())
@@ -173,9 +180,11 @@ fn suggestions_would_compile(device: Device, #[case] text: &str, #[case] suggest
     assert_eq!(found, suggestions);
 }
 
-#[test]
-fn design_on_a_source_first_fabric_compiles_to_fasm() {
-    let device = Device::from_bytes(&source_first::file()).unwrap();
+#[rstest]
+fn design_on_a_source_first_fabric_compiles_to_fasm(
+    #[values(FormatVersion::V6, FormatVersion::V9)] version: FormatVersion,
+) {
+    let device = Device::from_bytes(&source_first::file(version)).unwrap();
     let design = r#"fasmpp 1
 design "demo" part "part-a"
 inst "ff" FF at X0Y0.A.FF {
