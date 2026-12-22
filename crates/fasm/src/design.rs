@@ -1,5 +1,6 @@
 use crate::error::ValidationError;
 use crate::model::{Line, Value, ValueFormat};
+use std::iter;
 use std::num::NonZeroU32;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -328,12 +329,14 @@ pub enum Step {
     Port(PortRef),
 }
 
-/// `include PATH as PREFIX`. `path` is relative to the file with the statement.
+/// `include PATH as PREFIX`. `path` is relative to the file with the statement. `included` is
+/// `None` until [`load_design`](crate::load_design) reads that file.
 #[derive(Debug, Clone)]
 pub struct Include {
     pub path: String,
     pub prefix: Option<String>,
     pub comment: Option<String>,
+    pub included: Option<Box<Included>>,
     pub span: Option<Span>,
 }
 
@@ -450,14 +453,12 @@ pub enum Item {
 /// A FASM++ file. A plain FASM file has no header and holds only lines.
 ///
 /// Spans refer to `files`, the main file first and empty for a text without a path, and to
-/// `copies`. Equality ignores both. `included` has the header of each file that
-/// [`load_design`](crate::load_design) put in the place of an `include`.
+/// `copies`. Equality ignores both. An item of an included file is in its [`Include`].
 #[derive(Debug, Clone, Default)]
 pub struct Design {
     pub header: Option<Header>,
     pub items: Vec<Item>,
     pub files: Vec<PathBuf>,
-    pub included: Vec<Included>,
     pub copies: Vec<PlacedCopy>,
 }
 
@@ -469,10 +470,12 @@ pub struct PlacedCopy {
     pub span: Option<Span>,
 }
 
-/// The header of an included file.
+/// What an `include` adds to a design. The names in `items` have the prefix. There are no items
+/// if the file is already there with the same prefix.
 #[derive(Debug, Clone)]
 pub struct Included {
     pub header: Header,
+    pub items: Vec<Item>,
     pub file: FileId,
 }
 
@@ -488,6 +491,37 @@ impl Design {
     pub fn path(&self, file: FileId) -> Option<&Path> {
         self.files.get(file.0 as usize).map(PathBuf::as_path)
     }
+
+    /// The items of the design and of every file that it includes, those of a file after its
+    /// `include`.
+    pub fn all_items(&self) -> impl Iterator<Item = &Item> {
+        all_items(&self.items)
+    }
+}
+
+impl Included {
+    /// The items of the file and of every file that it includes, those of a file after its
+    /// `include`.
+    pub fn all_items(&self) -> impl Iterator<Item = &Item> {
+        all_items(&self.items)
+    }
+}
+
+fn all_items(items: &[Item]) -> impl Iterator<Item = &Item> {
+    let mut open = vec![items.iter()];
+    iter::from_fn(move || {
+        while let Some(items) = open.last_mut() {
+            let Some(item) = items.next() else {
+                open.pop();
+                continue;
+            };
+            if let Item::Include(include) = item {
+                open.extend(include.included.iter().map(|file| file.items.iter()));
+            }
+            return Some(item);
+        }
+        None
+    })
 }
 
 impl From<Line> for LineStatement {
@@ -516,12 +550,12 @@ equality_without_place! {
     Lut { name, output, function, comment } span;
     Net { name, constant, port, fixed, comment, statements, closing_comment } span;
     NetStatement { kind, comment } span;
-    Include { path, prefix, comment } span;
+    Include { path, prefix, comment, included } span;
     Macro { name, anchor, comment, items, closing_comment } span;
     Comment { text } span;
     Placement { macro_name, name, sites, fixed, comment } span;
     Chain { array, from, to, comment } span;
     Reserve { kind, comment } span;
-    Design { header, items, included } files copies;
-    Included { header } file;
+    Design { header, items } files copies;
+    Included { header, items } file;
 }

@@ -44,7 +44,7 @@ pub(crate) enum Part<'a> {
 }
 
 fn parts_of_design(design: &Design) -> Vec<Part<'_>> {
-    let parts = design.items.iter().filter_map(|item| match item {
+    let parts = design.all_items().filter_map(|item| match item {
         Item::Line(_) | Item::Reserve(_) => Some(Part::Kept(item)),
         Item::Instance(instance) => Some(Part::Instance(instance)),
         Item::Net(net) => Some(Part::Net(net)),
@@ -149,8 +149,10 @@ impl<'a> Macros<'a> {
     /// Finds the macros and checks the names that the design and its macros state. Returns
     /// `None` if a fault leaves nothing to write out.
     pub(crate) fn read(design: &'a Design, faults: &mut Faults<'a>) -> Option<Self> {
-        for item in &design.items {
-            if let Item::Include(include) = item {
+        for item in design.all_items() {
+            if let Item::Include(include) = item
+                && include.included.is_none()
+            {
                 let path = include.path.clone();
                 faults.report(Fault::UnreadInclude { path }, include.span.as_ref());
             }
@@ -158,7 +160,7 @@ impl<'a> Macros<'a> {
         if !faults.found.is_empty() {
             return None;
         }
-        let sources = (design.items.iter()).filter_map(|item| match item {
+        let sources = design.all_items().filter_map(|item| match item {
             Item::Macro(source) => Some(source),
             _ => None,
         });

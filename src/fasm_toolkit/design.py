@@ -283,12 +283,29 @@ class Net:
 
 
 @dataclass(frozen=True, slots=True)
+class Included:
+    """What an ``include`` adds to a design. The names in ``items`` have the prefix.
+
+    The file is at ``Design.files[file]``. ``items`` is empty if the file is already
+    there with the same prefix.
+    """
+
+    header: Header
+    items: tuple["Item", ...]
+    file: int = field(compare=False)
+
+
+@dataclass(frozen=True, slots=True)
 class Include:
-    """``include PATH as PREFIX``. ``path`` is relative to the file that has it."""
+    """``include PATH as PREFIX``. ``path`` is relative to the file that has it.
+
+    ``included`` is None until :func:`load_design` reads that file.
+    """
 
     path: str
     prefix: str | None = None
     comment: str | None = None
+    included: Included | None = None
     line: int | None = field(default=None, compare=False)
     file: int = field(default=0, compare=False)
 
@@ -386,14 +403,6 @@ class Macro:
     file: int = field(default=0, compare=False)
 
 
-@dataclass(frozen=True, slots=True)
-class Included:
-    """The header of an included file, which is at ``Design.files[file]``."""
-
-    header: Header
-    file: int = field(compare=False)
-
-
 Item: TypeAlias = (
     FasmLine | Instance | Net | Include | Macro | Placement | Chain | Reserve
 )
@@ -404,16 +413,15 @@ class Design:
     """A FASM++ file. A plain FASM file has no header and holds only lines.
 
     ``files`` has the path of the file and of each file that it includes. It is empty
-    for a text. Equality ignores it. ``included`` has the headers of those files.
+    for a text. Equality ignores it. An item of an included file is in its ``Include``.
     """
 
     header: Header | None
     items: tuple[Item, ...]
     files: tuple[Path, ...] = field(default=(), compare=False)
-    included: tuple[Included, ...] = ()
 
     def to_string(self) -> str:
-        """Return FASM++ text that parses to the same design.
+        """Return the FASM++ text of the file, with its ``include`` statements.
 
         Version 1 writes the ``inpin`` statements of a net before its ``pip``
         statements. A route leaves out a tile that does not change.
@@ -440,7 +448,7 @@ def parse_design_file(path: Path) -> Design:
 
 
 def load_design(path: Path) -> Design:
-    """Read a FASM++ file and put the items of each file it includes in place.
+    """Read a FASM++ file, and each file that it includes into its ``Include``.
 
     Raises :class:`FasmLoadError`, or as :func:`parse_design` does. ``as "cpu"`` puts
     ``cpu/`` before the names of instances, nets, macros and copies of that file, but

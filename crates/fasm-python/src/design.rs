@@ -154,11 +154,7 @@ impl<'py> DesignTypes<'py> {
         let header = header.map(|header| self.header(header)).transpose()?;
         let items = self.tuple(&design.items, |item| self.item(item))?;
         let files = PyTuple::new(self.design.py(), &design.files)?;
-        let included = self.tuple(&design.included, |included| {
-            let header = self.header(&included.header)?;
-            self.included.call1((header, included.file.0))
-        })?;
-        self.design.call1((header, items, files, included))
+        self.design.call1((header, items, files))
     }
 
     fn header(&self, header: &Header) -> PyResult<Bound<'py, PyAny>> {
@@ -171,6 +167,12 @@ impl<'py> DesignTypes<'py> {
         ))
     }
 
+    fn included(&self, included: &Included) -> PyResult<Bound<'py, PyAny>> {
+        let header = self.header(&included.header)?;
+        let items = self.tuple(&included.items, |item| self.item(item))?;
+        self.included.call1((header, items, included.file.0))
+    }
+
     fn item(&self, item: &Item) -> PyResult<Bound<'py, PyAny>> {
         match item {
             Item::Line(statement) => self.lines.line(&statement.line),
@@ -179,7 +181,9 @@ impl<'py> DesignTypes<'py> {
             Item::Include(include) => {
                 let (line, file) = place_of(&include.span);
                 let (path, prefix) = (&include.path, &include.prefix);
-                (self.include).call1((path, prefix, &include.comment, line, file))
+                let included = include.included.as_deref();
+                let included = included.map(|file| self.included(file)).transpose()?;
+                (self.include).call1((path, prefix, &include.comment, included, line, file))
             }
             Item::Macro(source) => {
                 let items = self.tuple(&source.items, |item| self.macro_item(item))?;
@@ -397,12 +401,6 @@ impl<'py> DesignTypes<'py> {
             header: header.map(|header| self.read_header(&header)).transpose()?,
             items: read_all(source, intern!(py, "items"), |item| self.read_item(item))?,
             files: source.getattr(intern!(py, "files"))?.extract()?,
-            included: read_all(source, intern!(py, "included"), |included| {
-                Ok(Included {
-                    header: self.read_header(&included.getattr(intern!(py, "header"))?)?,
-                    file: read_file(included)?,
-                })
-            })?,
             copies: Vec::new(),
         })
     }
@@ -424,6 +422,15 @@ impl<'py> DesignTypes<'py> {
         })
     }
 
+    fn read_included(&self, source: &Bound<'py, PyAny>) -> PyResult<Included> {
+        let py = source.py();
+        Ok(Included {
+            header: self.read_header(&source.getattr(intern!(py, "header"))?)?,
+            items: read_all(source, intern!(py, "items"), |item| self.read_item(item))?,
+            file: read_file(source)?,
+        })
+    }
+
     fn read_item(&self, source: &Bound<'py, PyAny>) -> PyResult<Item> {
         if source.is_instance(&self.instance)? {
             return Ok(Item::Instance(self.read_instance(source)?));
@@ -433,10 +440,14 @@ impl<'py> DesignTypes<'py> {
         }
         if source.is_instance(&self.include)? {
             let py = source.py();
+            let included: Option<Bound<'py, PyAny>> =
+                source.getattr(intern!(py, "included"))?.extract()?;
             return Ok(Item::Include(Include {
                 path: source.getattr(intern!(py, "path"))?.extract()?,
                 prefix: source.getattr(intern!(py, "prefix"))?.extract()?,
                 comment: source.getattr(intern!(py, "comment"))?.extract()?,
+                included: (included.map(|file| self.read_included(&file)).transpose()?)
+                    .map(Box::new),
                 span: read_span(source)?,
             }));
         }

@@ -10,8 +10,8 @@ use crate::route_reader::{self, Position};
 use crate::route_writer::{End, Track, hops, through_step};
 use crate::{DesignError, Device, Diagnostic, Fault};
 use fasm::{
-    Chain, CopyRef, Design, Hop, Item, Link, MacroItem, Net, NetStatement, NetStatementKind,
-    Placement, PortRef, Route, RouteStart, Step, Version, WireName,
+    Chain, CopyRef, Design, Hop, Included, Item, Link, MacroItem, Net, NetStatement,
+    NetStatementKind, Placement, PortRef, Route, RouteStart, Step, Version, WireName,
 };
 use std::collections::{HashMap, HashSet};
 use std::iter;
@@ -45,16 +45,17 @@ fn matches(pattern: &str, name: &str) -> bool {
 
 /// `design` with a path in the place of each gap, and with a net for the ports that a `chain`
 /// leaves open. Each path has the fewest PIPs that are free, in the order of the text. No net
-/// moves to make room. The rest of the design stays as it is.
+/// moves to make room. The rest of the design and the included files stay as they are.
 ///
-/// The path of a gap in a macro holds in every copy. Fails with each gap that has no path, and
-/// with the faults that [`compile`](crate::compile) finds.
+/// The path of a gap in a macro holds in every copy. Fails with each gap that has no path or is
+/// in an included file, and with the faults that [`compile`](crate::compile) finds.
 pub fn route(
     design: &Design,
     device: &Device,
     options: &RouteOptions,
 ) -> Result<Design, DesignError> {
     let elaborated = write_out(design, device).map_err(without_open)?;
+    check_included(design, &elaborated.pairs, options)?;
     let explicit = write_gaps(design, &elaborated.pairs, options);
     check_patterns(&explicit, options)?;
     let has_gap = nets(&explicit).any(|net| options.has(&net.name) && has_gap(net));
@@ -89,6 +90,51 @@ fn check_closed<'a>(
     check(elaborated, device, version, drop).map_err(without_open)
 }
 
+/// Fails with each gap and each chain of an included file that is open, and with each chain
+/// whose route belongs in a net of such a file.
+fn check_included(
+    design: &Design,
+    pairs: &[OpenPair<'_>],
+    options: &RouteOptions,
+) -> Result<(), DesignError> {
+    let included = design.items.iter().filter_map(|item| match item {
+        Item::Include(include) => include.included.as_deref(),
+        _ => None,
+    });
+    let items: Vec<_> = included.flat_map(Included::all_items).collect();
+    let nets: HashSet<_> = nets_of(items.iter().copied()).map(ByAddress).collect();
+    let chains: HashSet<_> = chains_of(items.iter().copied()).map(ByAddress).collect();
+    let mut faults = Faults::new(Sources::of(design));
+    let gaps =
+        (nets.iter().flat_map(|net| &net.0.statements)).filter(|statement| is_open(statement));
+    let open_chains =
+        (pairs.iter().map(|pair| pair.chain)).filter(|&chain| chains.contains(&ByAddress(chain)));
+    let open: HashSet<_> = (gaps.map(|statement| statement.span.as_ref()))
+        .chain(open_chains.map(|chain| chain.span.as_ref()))
+        .collect();
+    for span in open {
+        faults.report(Fault::OpenInInclude, span);
+    }
+    for OpenPair { chain, ends, joins } in pairs {
+        if let Joins::Net(net) = joins
+            && nets.contains(net)
+            && !chains.contains(&ByAddress(*chain))
+            && options.has(&net.0.name)
+        {
+            let [from, to] = ends.clone();
+            let place = net.0.span.as_ref();
+            let fault = Fault::ChainIntoInclude {
+                from,
+                to,
+                net: net.0.name.clone(),
+                place: place.map(|span| faults.sources.locate(span)),
+            };
+            faults.report(fault, chain.span.as_ref());
+        }
+    }
+    settled(faults.found)
+}
+
 fn with_route(statement: &NetStatement, route: Route) -> NetStatement {
     NetStatement {
         kind: Some(NetStatementKind::Route(route)),
@@ -113,9 +159,14 @@ fn check_patterns(design: &Design, options: &RouteOptions) -> Result<(), DesignE
     )
 }
 
-/// The nets of `design` and of its macros, in the order of the text.
+/// The nets of `design`, of its macros and of the files that it includes, in the order of the
+/// text.
 fn nets(design: &Design) -> impl Iterator<Item = &Net> {
-    design.items.iter().flat_map(|item| {
+    nets_of(design.all_items())
+}
+
+fn nets_of<'a>(items: impl Iterator<Item = &'a Item>) -> impl Iterator<Item = &'a Net> {
+    items.flat_map(|item| {
         let (net, parts) = match item {
             Item::Net(net) => (Some(net), [].as_slice()),
             Item::Macro(source) => (None, source.items.as_slice()),
@@ -129,14 +180,29 @@ fn nets(design: &Design) -> impl Iterator<Item = &Net> {
     })
 }
 
+fn chains_of<'a>(items: impl Iterator<Item = &'a Item>) -> impl Iterator<Item = &'a Chain> {
+    items.flat_map(|item| {
+        let (chain, parts) = match item {
+            Item::Chain(chain) => (Some(chain), [].as_slice()),
+            Item::Macro(source) => (None, source.items.as_slice()),
+            _ => (None, [].as_slice()),
+        };
+        let parts = parts.iter().filter_map(|part| match part {
+            MacroItem::Chain(chain) => Some(chain),
+            _ => None,
+        });
+        chain.into_iter().chain(parts)
+    })
+}
+
 /// `design` with each net as `net` gives it, and with the nets of `after` behind each chain.
-/// `net` also gets the `place` statements beside the net.
+/// `net` also gets the `place` statements beside the net. An included file stays as it is.
 fn rewrite<'a>(
     design: &'a Design,
     net: impl Fn(&'a Net, &[&'a Placement]) -> Net,
     after: impl Fn(&'a Chain) -> Vec<Net>,
 ) -> Design {
-    let places: Vec<_> = (design.items.iter())
+    let places: Vec<_> = (design.all_items())
         .filter_map(|item| match item {
             Item::Place(place) => Some(place),
             _ => None,

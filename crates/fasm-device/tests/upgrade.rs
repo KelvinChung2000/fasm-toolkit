@@ -1,9 +1,10 @@
-use fasm::{Version, parse_design};
+use fasm::{Version, load_design, parse_design};
 use fasm_device::{compile, occupy, upgrade};
 use rstest::rstest;
+use std::fs;
 
 mod common;
-use common::names::{Names, SOURCE_FIRST, TWO_TILE, mix, net};
+use common::names::{COLUMN, Names, ROW, SOURCE_FIRST, TWO_TILE, mix, net};
 
 fn header(version: Version) -> String {
     format!("fasmpp {version}\ndesign \"d\" part \"PART\"\n")
@@ -246,4 +247,58 @@ fn faulty_design(
         .map(|found| found.fault.code())
         .collect();
     assert_eq!(found, codes);
+}
+
+#[rstest]
+fn upgrade_changes_the_main_file_only(#[values(COLUMN, ROW)] fabric: Names) {
+    let library = "\
+TILE1.MIX_NAME.INIT[1]
+net \"low\" gnd {
+}
+macro \"m\" anchor \"a\" {
+  inst \"a\" PAD at PAD1 {
+    FAST
+  }
+  net \"n\" {
+    outpin \"a\" Z
+    pip TILE1 PAD_OUT -> TWIN0
+  }
+}
+place \"m\" as \"u\" at PAD2
+";
+    let before = "\
+# top
+include \"library.fasmpp\" # cells
+inst \"mix\" MIX at MIX1 {
+  INIT[7:0] = 8'h1
+}
+inst \"pad\" PAD at PAD1 {
+  FAST
+}
+net \"n\" {
+  outpin \"pad\" Z
+  pip TILE1 PAD_OUT -> TWIN0
+  pip TILE1 TWIN0 -> TAP
+}
+";
+    let after = before.replace("  FAST", "  attr SPEED = FAST").replace(
+        "  outpin \"pad\" Z\n  pip TILE1 PAD_OUT -> TWIN0\n  pip TILE1 TWIN0 -> TAP",
+        "  route \"pad\" Z -> TILE1 TAP",
+    );
+    let folder = tempfile::tempdir().unwrap();
+    let files = [("top.fasmpp", before), ("library.fasmpp", library)];
+    let path = fabric.write_files(folder.path(), &files);
+    let device = fabric.device();
+    let bits = || {
+        let lines = compile(&load_design(&path).unwrap(), &device);
+        fasm::to_canonical_text(lines.unwrap_or_else(|error| panic!("{error}")))
+    };
+    let expected = bits();
+    let upgraded = upgrade(&load_design(&path).unwrap(), &device);
+    let upgraded = upgraded
+        .unwrap_or_else(|error| panic!("{error}"))
+        .to_string();
+    assert_eq!(upgraded, fabric.design(&after).to_string());
+    fs::write(&path, upgraded).unwrap();
+    assert_eq!(bits(), expected);
 }

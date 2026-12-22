@@ -864,6 +864,7 @@ fn include(path: &str, prefix: Option<&str>) -> Item {
         path: path.into(),
         prefix: prefix.map(Into::into),
         comment: None,
+        included: None,
         span: None,
     })
 }

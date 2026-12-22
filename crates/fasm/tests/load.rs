@@ -39,6 +39,18 @@ impl Folder {
     }
 }
 
+/// The text of `design` with the items of each file in the place of its `include`.
+fn written_out(design: &Design) -> String {
+    let items = design.all_items().cloned();
+    let flat = Design {
+        items: items
+            .filter(|item| !matches!(item, Item::Include(_)))
+            .collect(),
+        ..design.clone()
+    };
+    flat.to_string()
+}
+
 fn v2(items: &str) -> String {
     format!("{V2}{items}")
 }
@@ -55,19 +67,18 @@ fn file_without_an_include_is_its_text(#[case] text: &str) {
 }
 
 #[test]
-fn included_items_take_the_place_of_the_statement() {
+fn include_holds_the_items_and_keeps_its_text() {
+    let top = v2("\nA\ninclude \"lib/b.fasmpp\" # c\nD\ninclude \"e.fasmpp\"\n");
     let folder = Folder::new(&[
-        (
-            "top.fasmpp",
-            &v2("A\ninclude \"lib/b.fasmpp\" # c\nD\ninclude \"e.fasmpp\"\n"),
-        ),
+        ("top.fasmpp", &top),
         ("lib/b.fasmpp", &v2("B\ninclude \"../lib/c.fasmpp\"\n")),
         ("lib/c.fasmpp", &v2("# own line\nC\n")),
         ("e.fasmpp", &v2("reserve X\n")),
     ]);
     let design = folder.load().unwrap();
     let expected = format!("{V2}\nA\nB\n# own line\nC\nD\nreserve X\n");
-    assert_eq!(design.to_string(), expected);
+    assert_eq!(written_out(&design), expected);
+    assert_eq!(design.to_string(), top);
 }
 
 const EVERY_NAME: &str = r#"
@@ -140,7 +151,7 @@ fn prefix_goes_before_every_name_at_the_top_level(#[case] include: &str, #[case]
         ("top.fasmpp", &v2(include)),
         ("lib.fasmpp", &v2(EVERY_NAME)),
     ]);
-    assert_eq!(folder.load().unwrap().to_string(), v2(items));
+    assert_eq!(written_out(&folder.load().unwrap()), v2(items));
 }
 
 #[test]
@@ -158,7 +169,7 @@ fn prefixes_of_nested_files_add_up() {
     ]);
     let expected = "\nplace \"x/y/m\" as \"x/y/v\" at Y\nplace \"x/m\" as \"x/u\" at X\n\
                     place \"m\" as \"v\" at Y\n";
-    assert_eq!(folder.load().unwrap().to_string(), v2(expected));
+    assert_eq!(written_out(&folder.load().unwrap()), v2(expected));
 }
 
 #[rstest]
@@ -184,7 +195,7 @@ fn file_adds_its_items_once_for_each_prefix(#[case] includes: &str, #[case] item
         ("p.fasmpp", &v2("place \"m\" as \"u\" at X\n")),
         ("q.fasmpp", &v2("include \"p.fasmpp\" as \"y\"\n")),
     ]);
-    assert_eq!(folder.load().unwrap().to_string(), v2(items));
+    assert_eq!(written_out(&folder.load().unwrap()), v2(items));
 }
 
 #[test]
@@ -202,10 +213,10 @@ fn design_keeps_the_place_of_each_statement_and_each_header() {
     let design = folder.load().unwrap();
     let paths = ["top.fasmpp", "a.fasmpp", "b.fasmpp"].map(|path| folder.path(path));
     assert_eq!(design.files, paths);
-    let spans: Vec<_> = (design.items.iter())
-        .map(|item| match item {
-            Item::Place(place) => place.span.as_ref().unwrap(),
-            item => panic!("{item:?}"),
+    let spans: Vec<_> = (design.all_items())
+        .filter_map(|item| match item {
+            Item::Place(place) => place.span.as_ref(),
+            _ => None,
         })
         .map(|span| (design.path(span.file).unwrap(), span.line))
         .collect();
@@ -219,10 +230,17 @@ fn design_keeps_the_place_of_each_statement_and_each_header() {
             (b.as_path(), 3)
         ]
     );
-    let parts: Vec<_> = (design.included.iter())
+    let parts: Vec<_> = (design.items.iter())
+        .filter_map(|item| match item {
+            Item::Include(include) => include.included.as_deref(),
+            _ => None,
+        })
         .map(|included| (included.header.part.as_str(), included.file))
         .collect();
-    assert_eq!(parts, [("q", FileId(1)), ("p", FileId(2))]);
+    assert_eq!(
+        parts,
+        [("q", FileId(1)), ("q", FileId(1)), ("p", FileId(2))]
+    );
 }
 
 #[rstest]

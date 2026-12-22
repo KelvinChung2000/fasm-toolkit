@@ -1,15 +1,15 @@
 use crate::compile::{Checked, RoutedNet, check};
 use crate::device::FeatureId;
-use crate::elaborate::expand;
+use crate::elaborate::{ByAddress, expand};
 use crate::fault::{Faults, Sources, settled};
 use crate::flat::{Driver, Placement, same_value};
 use crate::macros::macro_statement;
 use crate::route_writer::{Written, routes};
 use crate::{DesignError, Device, Fault, NodeId, SettingKind, SiteId, WireId};
 use fasm::{
-    Address, Design, Header, Instance, InstanceStatement, Item, Line, LineStatement, Lut, Net,
-    NetStatement, NetStatementKind, Number, Pin, RouteStart, SetFeature, Setting, SettingValue,
-    Step, Value, ValueFormat, Version,
+    Address, Design, Header, Include, Instance, InstanceStatement, Item, Line, LineStatement, Lut,
+    Net, NetStatement, NetStatementKind, Number, Pin, RouteStart, SetFeature, Setting,
+    SettingValue, Step, Value, ValueFormat, Version,
 };
 use num_bigint::BigUint;
 use rustc_hash::FxHashMap;
@@ -19,14 +19,15 @@ use std::iter;
 /// The FASM++ 2 form of `design`, which compiles to the same bits. Each path of a net becomes
 /// a `route`, and a line of an instance becomes an `attr` if one setting says the same.
 ///
-/// Comments stay. Fails with every fault that `design` has by the rules of version 2, and for
-/// a design with macros, whose copies [`elaborate`](crate::elaborate) writes out.
+/// Comments stay, and an included file stays as it is. Fails with every fault that `design` has
+/// by the rules of version 2, and for macros and copies outside an included file.
 pub fn upgrade(design: &Design, device: &Device) -> Result<Design, DesignError> {
     let Some(header) = &design.header else {
         return Err(Fault::NoHeader.into());
     };
     let mut faults = Faults::new(Sources::of(design));
-    for (statement, span) in design.items.iter().filter_map(macro_statement) {
+    let own = (design.items.iter()).filter(|item| !matches!(item, Item::Include(_)));
+    for (statement, span) in own.filter_map(macro_statement) {
         faults.report(Fault::NeedsElaboration { statement }, span);
     }
     settled(faults.found)?;
@@ -38,19 +39,25 @@ pub fn upgrade(design: &Design, device: &Device) -> Result<Design, DesignError> 
     let upgrader = Upgrader {
         device,
         placement,
-        uses: uses(design, device),
+        uses: uses(&elaborated.design, device),
     };
-    let mut nets = nets.iter();
+    let sources = elaborated.sources.iter().map(|&net| ByAddress(net));
+    let routed: HashMap<_, _> = iter::zip(sources, &nets).collect();
     let items = (design.items.iter())
         .map(|item| match item {
             Item::Line(statement) => Item::Line(unplaced(statement)),
             Item::Instance(instance) => Item::Instance(upgrader.instance(instance)),
             Item::Net(net) => {
-                let routed = nets.next().expect("a design without faults has every net");
+                let routed = routed.get(&ByAddress(net));
+                let routed = routed.expect("a design without faults has every net");
                 Item::Net(upgrader.net(net, routed))
             }
             Item::Reserve(reserve) => Item::Reserve(reserve.clone()),
-            Item::Include(_) | Item::Macro(_) | Item::Place(_) | Item::Chain(_) => {
+            Item::Include(include) => Item::Include(Include {
+                span: None,
+                ..include.clone()
+            }),
+            Item::Macro(_) | Item::Place(_) | Item::Chain(_) => {
                 unreachable!("macros are faults")
             }
         })
@@ -61,7 +68,8 @@ pub fn upgrade(design: &Design, device: &Device) -> Result<Design, DesignError> 
             ..header.clone()
         }),
         items,
-        ..Design::default()
+        files: design.files.clone(),
+        copies: Vec::new(),
     })
 }
 

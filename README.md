@@ -209,8 +209,8 @@ net "clk" fixed {
 }
 ```
 
-- `include` puts the items of another version 2 file in its place. The path is relative to the
-  file with the statement. `as "cpu"` puts `cpu/` before the names of the instances, nets,
+- `include` adds the items of another version 2 file. The path is relative to the file with
+  the statement. `as "cpu"` puts `cpu/` before the names of the instances, nets,
   macros and copies of that file, but not before those inside a macro. A file that is included
   again with the same prefix adds nothing.
 - `macro` holds instances and nets as they are at one place of the device, and may place and
@@ -232,16 +232,21 @@ net "clk" fixed {
   The parts of a placed macro may be in a reserved place, and a net may go to its ports there.
 - `fixed` tells place and route to keep a net or a copy as it is.
 
-`elaborate` writes the design with the parts of every copy in place of these statements:
+`elaborate` writes one file without these statements. It has the parts of every copy and the
+items of every included file in their place:
 
 ```
 fasm-toolkit elaborate counter.fasmpp --chipdb chipdb.bin
 ```
 
+In one file, a `reserve` would also bind the copies and the items of other files. If the design
+has a `place` or an `include` outside a macro, `elaborate` therefore leaves out every `reserve`.
+If it leaves one out, it first checks the design as `compile` does, so that nothing is lost.
+
 A fault in a copy names the line in the macro and the `place` line, such as
 `lib.fasmpp:7 (via place "u2" on line 16)`. With `--json`, it has the key `via`, and the key
 `file` if the line is in an included file. A macro that nothing places is checked where it is
-written. `upgrade` does not take macros, so run `elaborate` first.
+written. `upgrade` does not take macros in the main file, so run `elaborate` first.
 
 ### Gaps
 
@@ -253,8 +258,12 @@ fasm-toolkit route bus.fasmpp --chipdb chipdb.bin --net clk --net "seg*" > route
 ```
 
 `--net` picks the nets by name, where `*` is any text. Without it, `route` fills every net.
-The rest of the text stays as it is, comments included, but an included file is written out in
-place of its `include`. A second `route` changes nothing.
+The rest of the text stays as it is, comments and `include` lines too. Keep the output in the
+same folder, because the paths after `include` are relative. A second `route` changes nothing.
+
+`route` changes the main file only. It avoids what the included files use, but an open gap or
+chain in one of them is a fault. Run `route` on that file first. It fills each gap where the
+file puts it, and `compile` finds a copy where that path does not hold.
 
 - Each path has the fewest PIPs that are free, in the order of the text. It avoids the wires
   of other nets, what a `reserve` keeps, and features that give one bit two values.
@@ -348,7 +357,8 @@ fasm-toolkit upgrade blinky.fasmpp --chipdb chipdb.bin > blinky2.fasmpp
 It writes one `route` for each sink. A line of an instance becomes an `attr` if exactly one
 setting says the same. LUT numbers do not become equations. Comments stay. `upgrade` fails if the
 design has a fault, also one that version 1 does not look for, such as two features that
-disagree on a bit. A file of version 2 gets the same form.
+disagree on a bit. A file of version 2 gets the same form. An `include` line stays, and the
+file that it names does not change.
 
 `lift --fasmpp 1` writes version 1.
 

@@ -1,5 +1,5 @@
 use fasm::{Design, Header, Item, Macro, MacroItem, Port, Version, load_design};
-use fasm_device::{DesignError, compile, elaborate, occupy, upgrade};
+use fasm_device::{DesignError, RouteOptions, compile, elaborate, occupy, route, upgrade};
 use rstest::rstest;
 use std::borrow::Cow;
 use std::fs;
@@ -824,6 +824,20 @@ fn include_that_is_not_read_is_a_fault(#[values(COLUMN, ROW)] fabric: Names) {
 }
 
 #[rstest]
+fn include_alone_that_is_not_read_is_a_fault(#[values(COLUMN, ROW)] fabric: Names) {
+    let design = fabric.design("include \"lib.fasmpp\"\n");
+    let device = fabric.device();
+    let errors = [
+        route(&design, &device, &RouteOptions::default()).unwrap_err(),
+        upgrade(&design, &device).unwrap_err(),
+        elaborate(&design, &device).unwrap_err(),
+    ];
+    for error in errors {
+        assert_eq!(codes(&error), ["unread-include"]);
+    }
+}
+
+#[rstest]
 fn every_new_item_needs_version_2(#[values(COLUMN, ROW)] fabric: Names) {
     let mut design = fabric.design(&[CELL, "place \"cell\" as \"u\" at MIX2\n"].concat());
     design.header = Some(Header {
@@ -849,7 +863,6 @@ fn every_new_item_needs_version_2(#[values(COLUMN, ROW)] fabric: Names) {
     &[(3, "place"), (4, "chain")]
 )]
 #[case::port("net \"n\" {\nroute port \"u\" \"a\" -> TILE1 TAP\n}", &[(3, "port")])]
-#[case::include("include \"lib.fasmpp\"", &[(3, "include")])]
 fn upgrade_does_not_write_out_macros(
     #[values(COLUMN, ROW)] fabric: Names,
     #[case] items: &str,

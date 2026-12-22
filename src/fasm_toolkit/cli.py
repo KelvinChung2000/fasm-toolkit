@@ -215,7 +215,12 @@ def compile_command(
 
 @app.command()
 def elaborate(file: DesignArg, chipdb: ChipdbOpt) -> None:
-    """Write out the macros of a FASM++ design, and the files that it includes."""
+    """Write out the macros of a FASM++ design, and the files that it includes.
+
+    If the design has a place or an include outside a macro, each reserve is left out,
+    because it would bind more parts than before. If one is left out, the design
+    must compile.
+    """
     with _exit_on_faults(file, as_json=False):
         device = Device.open(chipdb)
         text = elaborate_design(load_design(file), device=device).to_string()
@@ -238,7 +243,8 @@ def route_command(
 
     Each gap gets a free path with the fewest PIPs, in the order of the text. No net
     moves to make room, so the order can decide which gaps have a path. A path in a
-    macro is free in every copy. The rest of the text stays as it is.
+    macro is free in every copy. The rest of the text stays as it is. Run route on an
+    included file first if it has gaps.
     """
     with _exit_on_faults(file, as_json=False):
         device = Device.open(chipdb)
@@ -267,7 +273,10 @@ def stub_command(
 
 @app.command()
 def upgrade(file: DesignArg, chipdb: ChipdbOpt) -> None:
-    """Rewrite a FASM++ design as version 2, with routes and settings."""
+    """Rewrite a FASM++ design as version 2, with routes and settings.
+
+    An included file stays as it is.
+    """
     with _exit_on_faults(file, as_json=False):
         device = Device.open(chipdb)
         text = upgrade_design(load_design(file), device=device).to_string()

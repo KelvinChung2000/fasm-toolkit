@@ -336,6 +336,23 @@ pub enum Fault {
     NeedsElaboration { statement: &'static str },
     #[error("the route from {from} to {to} is open. Run `route` to fill it, or write its steps")]
     OpenGap { from: String, to: String },
+    #[error(
+        "`route` changes the main file only, so what is open here stays open. Run `route` on \
+         this file first"
+    )]
+    OpenInInclude,
+    #[error(
+        "the route from `{from}` to `{to}` belongs in net {}{}, but `route` changes the main \
+         file only. Move the `chain` to that file",
+        Repr(.net),
+        located(.place)
+    )]
+    ChainIntoInclude {
+        from: PortRef,
+        to: PortRef,
+        net: String,
+        place: Option<Location>,
+    },
     #[error("the file {} is not read. Read the design with `load_design`", Repr(.path))]
     UnreadInclude { path: String },
     #[error("{kind} {} is there twice. The other one is{}. Rename one of them", Repr(.name), located(.other))]
@@ -714,6 +731,8 @@ impl Fault {
             Self::NeedsVersion2 { .. } => "needs-version-2",
             Self::NeedsElaboration { .. } => "needs-elaboration",
             Self::OpenGap { .. } => "open-gap",
+            Self::OpenInInclude => "open-in-include",
+            Self::ChainIntoInclude { .. } => "chain-into-include",
             Self::UnreadInclude { .. } => "unread-include",
             Self::DeclaredTwice { .. } => "declared-twice",
             Self::UnknownMacro { .. } => "unknown-macro",

@@ -988,6 +988,7 @@ fn parse_new_item(
             path,
             prefix,
             comment: statement.comment,
+            included: None,
             span: Some(statement.span),
         })
     } else if line.states(MACRO) {

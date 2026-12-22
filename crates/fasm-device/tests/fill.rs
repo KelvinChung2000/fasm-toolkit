@@ -611,41 +611,160 @@ fn pattern_without_a_net(#[values(COLUMN, ROW)] fabric: Names) {
     );
 }
 
+/// A macro, a net and a reserved site that the main file uses.
+const CLOSED_LIBRARY: &str = "\
+reserve PAD4
+macro \"m\" anchor \"a\" {
+  inst \"a\" PAD at PAD1 {
+  }
+  net \"n\" {
+    route \"a\" Z -> TILE1 TWIN0 # sent
+  }
+}
+inst \"i\" MIX at MIX4 {
+}
+net \"kept\" {
+  route \"i\" O -> TILE4 TAP_OUT
+}
+";
+
 #[rstest]
-#[case::free("PAD2", None)]
-#[case::blocked(
-    "PAD3",
-    Some(
-        "line 7 of library.fasmpp (via place \"u\" on line 6): no path from \"a\" Z to TILE3 GOAL \
-         is free in every copy"
-    )
-)]
-fn gap_in_an_included_file(
+#[case::without_a_prefix("", "")]
+#[case::with_a_prefix(" as \"lib\"", "lib/")]
+fn route_changes_the_main_file_only(
     #[values(COLUMN, ROW)] fabric: Names,
-    #[case] site: &str,
-    #[case] fault: Option<&str>,
+    #[case] alias: &str,
+    #[case] prefix: &str,
+) {
+    let main = |include: &str, first: &str, net: &str| {
+        format!(
+            "# top\n{include}{LINK}place \"link\" as \"u\" at PAD1, PAD2 # two\n\
+             place \"{prefix}m\" as \"v\" at PAD3\ninst \"in\" PAD at PAD4 {{\n}}\n\
+             net \"first\" {{\n  # far\n  route \"in\" Z {first} port \"u[0]\" \"ci\" # here\n}}\n\
+             chain \"u\" co -> ci\n{net}"
+        )
+    };
+    let include = format!("include \"library.fasmpp\"{alias} # cells\n");
+    let net = "net \"u[0].co\" {\n  \
+               route port \"u[0]\" \"co\" -> TILE1 EAST -> port \"u[1]\" \"ci\"\n}\n";
+    let (before, after) = (
+        main(&include, "~>", ""),
+        main(&include, "-> TILE4 RAIL ->", net),
+    );
+    let folder = tempfile::tempdir().unwrap();
+    let files = [
+        ("top.fasmpp", before.as_str()),
+        ("library.fasmpp", CLOSED_LIBRARY),
+    ];
+    let path = fabric.write_files(folder.path(), &files);
+    let route_file = || {
+        let routed = fabric.routed(&load_design(&path).unwrap(), &every_net());
+        routed.unwrap_or_else(|error| panic!("{error}")).to_string()
+    };
+    let text = route_file();
+    assert_eq!(text, fabric.design(&after).to_string());
+    fs::write(&path, &text).unwrap();
+    assert_eq!(route_file(), text);
+
+    let library = CLOSED_LIBRARY.replace("reserve PAD4\n", "");
+    let library = library.replace("macro \"m\"", &format!("macro \"{prefix}m\""));
+    let inlined = fabric.design(&main(&library, "-> TILE4 RAIL ->", net));
+    let [of_files, of_one_text] = [load_design(&path).unwrap(), inlined]
+        .map(|design| compile(&design, &fabric.device()).unwrap_or_else(|error| panic!("{error}")));
+    assert_eq!(
+        fasm::to_canonical_text(&of_files),
+        fasm::to_canonical_text(&of_one_text)
+    );
+}
+
+#[rstest]
+fn gap_to_every_copy_that_an_included_file_places(#[values(COLUMN, ROW)] fabric: Names) {
+    let copies = format!("{LINK}place \"link\" as \"u\" at PAD1, PAD2\n");
+    let main = |routes: &str| {
+        format!(
+            "include \"library.fasmpp\" as \"lib\"\ninst \"in\" PAD at PAD4 {{\n}}\n\
+             net \"all\" {{\n  {routes}\n}}\n"
+        )
+    };
+    let before = main("route \"in\" Z ~> port \"lib/u[*]\" \"ci\"");
+    let after = main(
+        "route \"in\" Z -> TILE4 RAIL -> port \"lib/u[0]\" \"ci\"\n  \
+         route TILE2 RAIL -> port \"lib/u[1]\" \"ci\"",
+    );
+    let folder = tempfile::tempdir().unwrap();
+    let files = [
+        ("top.fasmpp", before.as_str()),
+        ("library.fasmpp", copies.as_str()),
+    ];
+    let path = fabric.write_files(folder.path(), &files);
+    let routed = fabric.routed(&load_design(&path).unwrap(), &every_net());
+    let routed = routed.unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(routed.to_string(), fabric.design(&after).to_string());
+}
+
+const OPEN_IN_LIBRARY: &str = "`route` changes the main file only, so what is open here stays \
+                               open. Run `route` on this file first";
+
+#[rstest]
+#[case::net(&net("  route \"in\" Z ~> TILE3 GOAL"), "", 8)]
+#[case::macro_with_a_copy(&sender("~>", "TILE3 GOAL"), "place \"m\" as \"u\" at PAD2\n", 7)]
+#[case::macro_without_a_copy(&sender("~>", "TILE3 GOAL"), "", 7)]
+#[case::chain(&chained("", "-> TILE4 RAIL ->", ""), "", 17)]
+fn gap_in_an_included_file_is_a_fault(
+    #[values(COLUMN, ROW)] fabric: Names,
+    #[values(every_net(), only(&["top"]))] options: RouteOptions,
+    #[case] library: &str,
+    #[case] items: &str,
+    #[case] line: u32,
 ) {
     let folder = tempfile::tempdir().unwrap();
-    let write = |name: &str, items: &str| {
-        let text = format!("fasmpp 2\ndesign \"d\" part \"PART\"\n{items}");
-        let path = folder.path().join(name);
-        fs::write(&path, fabric.fill(&text)).unwrap();
-        path
-    };
-    write("library.fasmpp", &sender("~>", "TILE3 GOAL"));
-    let place = format!("\n\ninclude \"library.fasmpp\"\nplace \"m\" as \"u\" at {site}\n");
-    let main = write("top.fasmpp", &place);
-    let found = fabric.routed(&load_design(&main).unwrap(), &every_net());
-    let library = folder.path().join("");
-    let library = library.to_str().unwrap();
-    match fault {
-        Some(fault) => {
-            let error = found.unwrap_err().to_string().replace(library, "");
-            assert!(error.starts_with(&fabric.fill(fault)), "{error}");
-        }
-        None => {
-            let route = fabric.fill(&format!("route \"a\" Z -> {OVER_RAIL} # sent"));
-            assert!(found.unwrap().to_string().contains(&route));
-        }
-    }
+    let text = |items: &str| fabric.fill(&format!("fasmpp 2\ndesign \"d\" part \"PART\"\n{items}"));
+    let main = folder.path().join("top.fasmpp");
+    let top = "net \"top\" gnd {\n}\n";
+    fs::write(
+        &main,
+        text(&format!("include \"library.fasmpp\"\n{items}{top}")),
+    )
+    .unwrap();
+    fs::write(folder.path().join("library.fasmpp"), text(library)).unwrap();
+    let error = fabric
+        .routed(&load_design(&main).unwrap(), &options)
+        .unwrap_err();
+    let place = folder.path().join("library.fasmpp");
+    assert_eq!(
+        (error.to_string(), codes(&error)),
+        (
+            format!("line {line} of {}: {OPEN_IN_LIBRARY}", place.display()),
+            vec!["open-in-include"]
+        )
+    );
+}
+
+#[rstest]
+fn chain_that_needs_a_net_of_an_included_file(#[values(COLUMN, ROW)] fabric: Names) {
+    let mine = "net \"mine\" {\n  route port \"u[0]\" \"co\" -> TILE1 TWIN0\n}\n";
+    let library =
+        chained(mine, "-> TILE4 RAIL ->", "").replace("chain \"u\" co -> ci # links\n", "");
+    let files = [
+        (
+            "top.fasmpp",
+            "include \"library.fasmpp\"\nchain \"u\" co -> ci\n",
+        ),
+        ("library.fasmpp", library.as_str()),
+    ];
+    let folder = tempfile::tempdir().unwrap();
+    let main = fabric.write_files(folder.path(), &files);
+    let design = load_design(&main).unwrap();
+    let error = fabric.routed(&design, &every_net()).unwrap_err();
+    let error = (error.to_string(), codes(&error));
+    let path = folder.path().join("library.fasmpp");
+    let text = fs::read_to_string(&path).unwrap();
+    let line = 1 + text.lines().position(|line| line.contains("mine")).unwrap();
+    let fault = format!(
+        "line 5: the route from `port \"u[0]\" \"co\"` to `port \"u[1]\" \"ci\"` belongs in net \
+         'mine' on line {line} of {}, but `route` changes the main file only. Move the `chain` to \
+         that file",
+        path.display()
+    );
+    assert_eq!(error, (fault, vec!["chain-into-include"]));
 }

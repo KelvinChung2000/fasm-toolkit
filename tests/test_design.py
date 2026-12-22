@@ -383,7 +383,7 @@ def _write_files(folder: Path, files: dict[str, str]) -> Path:
     return folder / next(iter(files))
 
 
-def test_load_design_puts_included_items_in_place(
+def test_load_design_puts_included_items_in_the_include(
     device: Device, tmp_path: Path
 ) -> None:
     main = _write_files(
@@ -394,17 +394,18 @@ def test_load_design_puts_included_items_in_place(
         },
     )
     design = load_design(main)
-    assert design.items == (
-        Placement(macro_name="x/m", name="x/u", sites=("Y",)),
-        Placement(macro_name="m", name="u", sites=("X",)),
-    )
-    first, second = design.items
+    include, second = design.items
+    assert isinstance(include, Include)
+    assert include.included is not None
+    (first,) = include.included.items
+    assert first == Placement(macro_name="x/m", name="x/u", sites=("Y",))
+    assert second == Placement(macro_name="m", name="u", sites=("X",))
     assert isinstance(first, Placement)
     assert isinstance(second, Placement)
     assert design.files == (main, tmp_path / "lib/a.fasmpp")
     assert (first.file, first.line, second.file, second.line) == (1, 3, 0, 4)
-    (included,) = design.included
-    assert (included.file, included.header.name) == (1, "lib/a.fasmpp")
+    assert (include.included.file, include.included.header.name) == (1, "lib/a.fasmpp")
+    assert design.to_string() == parse_design_file(main).to_string()
     assert parse_design_file(main).items[0] == Include("lib/a.fasmpp", prefix="x")
     with pytest.raises(DesignError) as caught:
         compile_design(design, device=device)
@@ -521,6 +522,44 @@ def test_elaborate_writes_out_the_copies(
     command = ["elaborate", str(main), "--chipdb", str(chipdb)]
     result = CliRunner().invoke(app, command)
     assert (result.exit_code, result.stdout) == (0, _WITHOUT_MACROS)
+
+
+_KEPT_INCLUDE = """\
+fasmpp 2
+design "top.fasmpp" part "part-1"
+
+include "lib.fasmpp" as "lib" # pads
+
+net "n" {
+  STATEMENT
+}
+"""
+
+
+@pytest.mark.parametrize(
+    ("command", "before"),
+    [
+        pytest.param("route", 'route "lib/i" Z ~> INT_X0Y0 MEET', id="route"),
+        pytest.param(
+            "upgrade",
+            'outpin "lib/i" Z\n  pip INT_X0Y0 PAD_OUT -> TWIN0\n'
+            "  pip INT_X0Y0 TWIN0 -> MEET",
+            id="upgrade",
+        ),
+    ],
+)
+def test_cli_keeps_the_include(
+    chipdb: Path, tmp_path: Path, command: str, before: str
+) -> None:
+    library = 'inst "i" PAD at PAD_X0Y0 {\n}\n'
+    main = _write_files(tmp_path, {"top.fasmpp": "", "lib.fasmpp": library})
+    main.write_text(_KEPT_INCLUDE.replace("STATEMENT", before))
+    after = 'route "lib/i" Z -> INT_X0Y0 TWIN0 -> MEET'
+    for _ in range(2):
+        result = CliRunner().invoke(app, [command, str(main), "--chipdb", str(chipdb)])
+        assert (result.exit_code, result.stderr) == (0, "")
+        assert result.stdout == _KEPT_INCLUDE.replace("STATEMENT", after)
+        main.write_text(result.stdout)
 
 
 _OPEN = """\

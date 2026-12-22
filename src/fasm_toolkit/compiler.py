@@ -98,10 +98,11 @@ def occupy(design: Design, *, device: Device) -> Occupancy:
 
 
 def elaborate_design(design: Design, *, device: Device) -> Design:
-    """Return ``design`` with the parts of each copy in the place of its ``place``.
+    """Return ``design`` with its copies and its included files written out.
 
-    The result has no macros, copies, ports or chains. Raises :class:`DesignError`
-    with every name, site and wire that a copy cannot have.
+    With a ``place`` or an ``include`` at the top level, the result has no ``reserve``.
+    Raises :class:`DesignError` with every name, site and wire that a copy cannot have,
+    and with every other fault if a ``reserve`` is left out.
     """
     return _native.elaborate(design, device=device)
 
@@ -110,7 +111,8 @@ def route_design(design: Design, *, device: Device, nets: Sequence[str] = ()) ->
     """Return ``design`` with a path in the place of each gap.
 
     ``nets`` has patterns for the nets to fill, with ``*`` for any text. No net moves
-    to make room. Raises :class:`DesignError` with each gap that has no free path.
+    to make room, and no included file changes. Raises :class:`DesignError` with each
+    gap that has no free path or is in an included file.
     """
     return _native.route(design, device=device, nets=nets)
 
@@ -118,7 +120,8 @@ def route_design(design: Design, *, device: Device, nets: Sequence[str] = ()) ->
 def upgrade_design(design: Design, *, device: Device) -> Design:
     """Return the FASM++ 2 form of ``design``, which compiles to the same bits.
 
-    The paths of a net become routes, and lines of an instance become settings.
+    The paths of a net become routes, and lines of an instance become settings. An
+    included file stays as it is.
     Raises :class:`DesignError` with every fault by the rules of version 2.
     """
     return _native.upgrade(design, device=device)

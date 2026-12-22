@@ -1,4 +1,4 @@
-use crate::compile::check_site_type;
+use crate::compile::{check, check_site_type};
 use crate::fault::{Faults, Location, Sources, settled, settled_but_open, sorted};
 use crate::macros::{
     Macros, Part, anchor_of, copy_names, macro_statement, parts_of_macro, ports_of,
@@ -13,13 +13,15 @@ use fasm::{
     PortPlace, PortRef, Route, RouteStart, Span, Step, Version, WireName,
 };
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::iter;
 
 /// A design whose macros are written out.
 pub(crate) struct Elaborated<'a> {
     pub(crate) design: Cow<'a, Design>,
+    /// The net of the text or of a macro that each net of `design` comes from.
+    pub(crate) sources: Vec<&'a Net>,
     /// A design for each macro that nothing places, at the place where it is written. Its nets
     /// keep the ports that need a driver.
     pub(crate) unplaced: Vec<Design>,
@@ -100,13 +102,23 @@ impl Elaborated<'_> {
     }
 }
 
-/// `design` with the parts of each copy in the place of its `place` statement. The result has
-/// no macros, copies, ports or chains, and is `design` itself if that has none.
+/// `design` with the parts of each copy and of each included file in the place of its `place` or
+/// `include`. The result has no macros, ports or chains, and is `design` itself if that has none.
 ///
-/// Fails with every name, site and wire that a copy cannot have, and every port or chain that
-/// is not connected. [`compile`](crate::compile) finds the faults of the parts themselves.
+/// Fails with every name, site and wire that a copy cannot have, and every open port or chain.
+/// With a `place` or an `include`, each `reserve` is left out. If there is one, the design must compile.
 pub fn elaborate<'a>(design: &'a Design, device: &Device) -> Result<Cow<'a, Design>, DesignError> {
-    Ok(expand(design, device)?.closed()?.design)
+    let elaborated = expand(design, device)?.closed()?;
+    let has_other_parts =
+        (design.items.iter()).any(|item| matches!(item, Item::Include(_) | Item::Place(_)));
+    let is_reserve = |item: &Item| matches!(item, Item::Reserve(_));
+    if !has_other_parts || !elaborated.design.items.iter().any(is_reserve) {
+        return Ok(elaborated.design);
+    }
+    check(&elaborated, device, design.version(), drop)?.closed()?;
+    let mut flat = elaborated.design.into_owned();
+    flat.items.retain(|item| !is_reserve(item));
+    Ok(Cow::Owned(flat))
 }
 
 /// Does the work of [`elaborate`], but takes a chain that is not closed. Every tool that needs
@@ -119,6 +131,12 @@ pub(crate) fn expand<'a>(
         check_parts(design, device)?;
         return Ok(Elaborated {
             design: Cow::Borrowed(design),
+            sources: (design.items.iter())
+                .filter_map(|item| match item {
+                    Item::Net(net) => Some(net),
+                    _ => None,
+                })
+                .collect(),
             unplaced: Vec::new(),
             open: Vec::new(),
             ports: Vec::new(),
@@ -140,20 +158,19 @@ pub(crate) fn write_out<'a>(
     let flat = elaborator.design(&macros.top, None);
     let ports = std::mem::take(&mut elaborator.ports);
     let gaps = std::mem::take(&mut elaborator.gaps);
+    let sources = std::mem::take(&mut elaborator.sources);
     let unplaced = (macros.unplaced.iter())
         .map(|parts| elaborator.design(parts, Some(Relocation::NONE)))
         .collect();
     let open = settled_but_open(elaborator.found)?;
     Ok(Elaborated {
         pairs: elaborator.pairs,
+        sources,
         gaps,
         ports,
         unplaced,
         open,
-        design: Cow::Owned(Design {
-            included: design.included.clone(),
-            ..flat
-        }),
+        design: Cow::Owned(flat),
     })
 }
 
@@ -281,7 +298,14 @@ pub(crate) fn is_open(statement: &NetStatement) -> bool {
 fn check_parts(design: &Design, device: &Device) -> Result<(), DesignError> {
     let sources = Sources::of(design);
     let main = design.header.iter().map(|header| (header, None));
-    let included = (design.included.iter()).map(|file| (&file.header, sources.file(file.file)));
+    let mut known = HashSet::new();
+    let included = (design.all_items()).filter_map(|item| match item {
+        Item::Include(include) => include.included.as_deref(),
+        _ => None,
+    });
+    let included = included
+        .filter(|included| known.insert(included.file))
+        .map(|included| (&included.header, sources.file(included.file)));
     let wrong = (main.chain(included)).filter(|(header, _)| !device.parts().contains(&header.part));
     let faults = wrong.map(|(header, file)| Diagnostic {
         fault: Fault::WrongPart {
@@ -562,6 +586,8 @@ struct Elaborator<'a, 'm> {
     copies: Vec<PlacedCopy>,
     found: Vec<Diagnostic>,
     nets: Vec<JoinedNet<'a>>,
+    /// The first source of each net that is written.
+    sources: Vec<&'a Net>,
     /// The routes with a gap. The `net` of each is a place in `nets` until they are written.
     gaps: Vec<GapRoute<'a>>,
     pairs: Vec<OpenPair<'a>>,
@@ -587,6 +613,7 @@ impl<'a, 'm> Elaborator<'a, 'm> {
             copies: Vec::new(),
             found,
             nets: Vec::new(),
+            sources: Vec::new(),
             gaps: Vec::new(),
             pairs: Vec::new(),
             open_ends: Vec::new(),
@@ -667,6 +694,7 @@ impl<'a, 'm> Elaborator<'a, 'm> {
             ports: ports.collect(),
             parts: Elaborated {
                 design: Cow::Owned(self.written(slots)),
+                sources: std::mem::take(&mut self.sources),
                 unplaced: Vec::new(),
                 open: Vec::new(),
                 ports: Vec::new(),
@@ -680,6 +708,7 @@ impl<'a, 'm> Elaborator<'a, 'm> {
     /// Forgets the design or the macro before.
     fn start(&mut self) {
         self.nets.clear();
+        self.sources.clear();
         self.gaps.clear();
         self.sites.clear();
         self.needs.clear();
@@ -693,6 +722,7 @@ impl<'a, 'm> Elaborator<'a, 'm> {
             Slot::Item(item) => Some(item),
             Slot::Net(place) => {
                 let net = self.joined(place)?;
+                self.sources.push(self.nets[place].source);
                 order[place] = count;
                 count += 1;
                 Some(Item::Net(net))
@@ -707,7 +737,6 @@ impl<'a, 'm> Elaborator<'a, 'm> {
             items,
             files: self.source.files.clone(),
             copies: self.copies.clone(),
-            included: Vec::new(),
         }
     }
 

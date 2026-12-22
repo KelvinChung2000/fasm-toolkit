@@ -1,4 +1,4 @@
-use fasm::{Item, MacroItem, load_design};
+use fasm::{Design, Item, MacroItem, load_design, parse_design};
 use fasm_device::{RouteSearch, Unroutable, compile, elaborate, occupy, upgrade};
 use rstest::rstest;
 use std::fs;
@@ -194,8 +194,62 @@ fn placed_macro_and_its_ports_may_use_the_reserved_part(
     }
     let device = fabric.device();
     compile(&design, &device).unwrap_or_else(|error| panic!("{error}"));
-    let flat = elaborate(&design, &device).unwrap().into_owned();
-    assert_eq!(flat.items.last(), design.items.last());
+}
+
+#[rstest]
+#[case::copies_in_the_region_of_the_main_file(
+    &[CELL, COPIES, "reserve TILE2 to LAST\n"].concat(),
+    "",
+    &[CELL, COPIES].concat()
+)]
+#[case::net_of_the_main_file_in_the_region_of_a_library(
+    &format!("include \"library.fasmpp\"\n{DRIVEN}"),
+    "reserve TILE2 to TILE2\n",
+    DRIVEN
+)]
+#[case::net_of_a_library_in_the_region_of_the_main_file(
+    "include \"library.fasmpp\"\nreserve TILE2 to TILE2\n",
+    DRIVEN,
+    DRIVEN
+)]
+#[case::nothing_from_elsewhere(
+    &format!("{DRIVEN}reserve PAD3\n"),
+    "",
+    &format!("{DRIVEN}reserve PAD3\n")
+)]
+fn written_out_design_holds_no_part_to_the_reserve_of_another(
+    #[values(COLUMN, ROW)] fabric: Names,
+    #[case] main: &str,
+    #[case] library: &str,
+    #[case] parts: &str,
+) {
+    let folder = tempfile::tempdir().unwrap();
+    let files = [("top.fasmpp", main), ("library.fasmpp", library)];
+    let design = load_design(&fabric.write_files(folder.path(), &files)).unwrap();
+    let device = fabric.device();
+    let written = |design: &Design| elaborate(design, &device).unwrap().to_string();
+    let text = written(&design);
+    assert_eq!(text, written(&fabric.design(parts)));
+    let [before, after] = [design, parse_design(&text).unwrap()]
+        .map(|design| compile(&design, &device).unwrap_or_else(|error| panic!("{error}")));
+    assert_eq!(before, after);
+}
+
+#[rstest]
+#[case::net_in_the_region("->", "reserve TILE1 TWIN0", "reserved-wire")]
+#[case::gap("~>", "reserve PAD3", "open-gap")]
+fn reserve_is_left_out_only_from_a_design_that_compiles(
+    #[values(COLUMN, ROW)] fabric: Names,
+    #[case] link: &str,
+    #[case] reserve: &str,
+    #[case] code: &'static str,
+) {
+    let copies = COPIES.replace("-> MEET", &format!("{link} MEET"));
+    let design = fabric.design(&format!("{CELL}{copies}{reserve}\n"));
+    let device = fabric.device();
+    let error = elaborate(&design, &device).unwrap_err();
+    assert_eq!(codes(&error), [code]);
+    assert_eq!(compile(&design, &device).unwrap_err(), error);
 }
 
 #[rstest]
