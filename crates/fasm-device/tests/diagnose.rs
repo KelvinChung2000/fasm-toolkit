@@ -12,7 +12,10 @@ use common::names::{COLUMN, Names, ROW, SOURCE_FIRST, TWO_TILE, anchored, mix, n
     mix("attr CLOCK = BLUE") + &net("route \"pad\" Z ~> TILE MEET"),
     &["unknown-option", "open-gap"]
 )]
-#[case::fault_in_the_body(net("outpin \"pad\" Z\ninpin \"pad\" D"), &["unreached-sink"])]
+#[case::fault_in_the_body(net("outpin \"pad\" Z\ninpin \"pad\" D\npip TILE PAD_OUT -> TWIN0"), &["unreached-sink"])]
+#[case::pin_without_a_path(net("outpin \"pad\" Z\ninpin \"pad\" D"), &["open-gap"])]
+#[case::unknown_driver(net("inpin \"pad\" D\noutpin \"typo\" Z"), &["unknown-instance"])]
+#[case::unknown_pin(net("outpin \"pad\" Z\ninpin \"typo\" D"), &["unknown-instance"])]
 fn every_fault_is_found(
     #[values(TWO_TILE, SOURCE_FIRST)] fabric: Names,
     #[case] statements: String,

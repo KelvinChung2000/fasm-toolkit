@@ -179,6 +179,9 @@ network.
   route names its driver with `outpin "l0" AQ`.
 - `inpin "l0" A3` is a pin that the net must reach, and `pip TILE SOURCE -> DESTINATION` is one
   PIP. The end of a route and its steps say the same.
+- A net with a driver and `inpin` lines, but no `pip` and no `route`, is not routed yet. A pin on
+  the node of the driver needs no path. `compile` reports the others as open, and `route` finds
+  their paths.
 - A `gnd` or `vcc` net, such as `net "zero" gnd {`, starts at tie-off sites.
 - `compile` adds the features that the chip database lists for a path through a site, and
   rejects a path without them.
@@ -284,6 +287,8 @@ file puts it, and `compile` finds a copy where that path does not hold.
 - A gap in a macro is filled where the macro is written, with a path that is free in every
   copy. A `reserve` holds for that path too.
 - A gap to `port "seg[*]" "en"` becomes one route for each copy.
+- In a net that has `inpin` lines but no `pip` and no `route`, each `inpin` that is not on the
+  node of the driver is a gap too. `route` writes a route in its place.
 - PIPs that need features in other tiles, such as those of a clock network, are not searched.
 
 A gap without a path is a fault that names both ends and what is in the way. `route` then

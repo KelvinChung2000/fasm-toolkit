@@ -4,9 +4,9 @@ use crate::route_reader::{Blocked, Hop, Position, hidden_through, read_step, way
 use crate::words::{Claim, Words, table};
 use crate::{Constant, Device, DeviceError, Fault, PipId, SettingKind, SiteId, WireId};
 use fasm::{
-    Annotation, Design, Instance, InstanceStatement, Item, Line, Link, Lut, Net, NetStatementKind,
-    Pin, PipName, Port, PortPlace, Route, RouteStart, Setting, SettingValue, Span, Step, Version,
-    WireName,
+    Annotation, Design, Instance, InstanceStatement, Item, Line, Link, Lut, Net, NetStatement,
+    NetStatementKind, Pin, PipName, Port, PortPlace, Route, RouteStart, Setting, SettingValue,
+    Span, Step, Version, WireName,
 };
 use num_bigint::BigUint;
 use rustc_hash::FxHashMap;
@@ -584,13 +584,18 @@ impl<'a> Flattener<'a, '_> {
         })
     }
 
-    /// The one driver of `net`. In version 2 the start of a route names it too.
+    /// The one driver of `net`. In version 2 the start of a route names it too, but its place is
+    /// that of an `outpin` if there is one.
     fn driver(&mut self, net: &'a Net) -> Option<Placed<'a, Driver<'a>>> {
         let span = net.span.as_ref();
         let constant = net
             .constant
             .map(|constant| (DriverName::Constant(constant), span));
-        let named = net.statements.iter().filter_map(|statement| {
+        let is_outpin =
+            |statement: &&NetStatement| matches!(statement.kind, Some(NetStatementKind::Outpin(_)));
+        let outpins = net.statements.iter().filter(is_outpin);
+        let others = (net.statements.iter()).filter(|statement| !is_outpin(statement));
+        let named = outpins.chain(others).filter_map(|statement| {
             let name = match &statement.kind {
                 Some(NetStatementKind::Outpin(pin)) => DriverName::Pin(pin),
                 Some(NetStatementKind::Route(route)) if self.version == Version::V2 => {

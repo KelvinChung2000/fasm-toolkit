@@ -125,6 +125,19 @@ fn copy_has_the_parts_of_its_macro(#[values(COLUMN, ROW)] fabric: Names, #[case]
 }
 
 #[rstest]
+fn pin_of_a_net_without_a_path_stays(#[values(COLUMN, ROW)] fabric: Names) {
+    let net = |name: &str, pad: &str| {
+        format!("net \"{name}\" {{\n  outpin \"{pad}\" Z\n  inpin \"{pad}\" D\n}}\n")
+    };
+    let pads = "inst \"b\" PAD at PAD1 {\n}\n";
+    let source = anchored(&format!("{pads}{}", net("n", "b")));
+    let flat = fabric.elaborated(&format!("{source}place \"m\" as \"u\" at MIX2\n"));
+    let copy = "inst \"u/a\" MIX at MIX2 {\n}\ninst \"u/b\" PAD at PAD2 {\n}\n";
+    let expected = fabric.design(&format!("{copy}{}", net("u/n", "u/b")));
+    assert_eq!(flat, expected.to_string());
+}
+
+#[rstest]
 fn chain_joins_each_copy_to_the_next(#[values(COLUMN, ROW)] fabric: Names) {
     let place = "place \"cell\" as \"u\" at MIX2, MIX3, MIX4\n";
     let chain = "chain \"u\" co -> ci\n";

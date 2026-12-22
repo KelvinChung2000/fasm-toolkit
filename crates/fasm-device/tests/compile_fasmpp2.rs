@@ -456,8 +456,8 @@ fn faulty_instance(
     "unreached-pip"
 )]
 #[case::unreached_sink(
-    "outpin \"pad\" Z\ninpin \"pad\" D",
-    "line 7: net 'n' does not reach inpin \"pad\" D",
+    "outpin \"pad\" Z\ninpin \"pad\" D\npip TILE PAD_OUT -> TWIN0",
+    "line 7: net 'n' does not reach inpin \"pad\" D. To connect it, add pip TILE TWIN0 -> MEET or pip TILE TWIN1 -> MEET",
     "unreached-sink"
 )]
 #[case::second_driver(
@@ -603,6 +603,10 @@ fn step_without_a_tile_is_a_fault(#[values(TWO_TILE, SOURCE_FIRST)] fabric: Name
     "route TILE TWIN1 ~> TAP ~> MEET\noutpin \"pad\" Z",
     "line 6: the route from TILE TWIN1 to TILE TAP is open. FILL\n\
      line 6: the route from TILE TAP to TILE MEET is open. FILL"
+)]
+#[case::pin_of_a_net_without_a_path(
+    "inpin \"pad\" D # far\noutpin \"pad\" Z",
+    "line 6: the route from \"pad\" Z to \"pad\" D is open. FILL"
 )]
 fn gap_is_a_fault(
     #[values(TWO_TILE, SOURCE_FIRST)] fabric: Names,

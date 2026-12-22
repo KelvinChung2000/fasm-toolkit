@@ -129,6 +129,100 @@ fn gap_within_one_tile(
     assert_eq!(found.unwrap().to_string(), expected.to_string());
 }
 
+const SINK: &str = "inst \"m\" MIX at MIX2 {\n}\n";
+
+/// `I0` of `MIX2` is on one node with `MEET` of the first tile.
+#[rstest]
+fn pins_of_a_net_without_a_path_get_routes(#[values(COLUMN, ROW)] fabric: Names) {
+    let design = |first: &str, second: &str| {
+        let pins = format!(
+            "  outpin \"in\" Z # from\n  # first\n  {first} \"in\" D # one\n  {second} \"m\" I0"
+        );
+        SINK.to_owned() + &net(&pins)
+    };
+    fabric.assert_routed(
+        &design("inpin", "inpin"),
+        &design(
+            "route \"in\" Z -> TILE1 TWIN0 -> MEET ->",
+            "route TILE2 MIX_I0 ->",
+        ),
+    );
+}
+
+/// `O` of `MIX1` and `I1` of `MIX2` are on one node.
+#[rstest]
+fn pin_on_the_node_of_the_driver_is_reached(#[values(COLUMN, ROW)] fabric: Names) {
+    let design = format!(
+        "{SINK}inst \"d\" MIX at MIX1 {{\n}}\n\
+         net \"n\" {{\n  outpin \"d\" O\n  inpin \"m\" I1\n}}\n"
+    );
+    fabric.assert_routed(&design, &design);
+}
+
+#[rstest]
+fn pin_of_a_constant_net_gets_a_route() {
+    let design = |pin: &str| {
+        format!(
+            "inst \"i\" SLICEL at SLICE_X3Y0 {{\n}}\nnet \"zero\" gnd {{\n  {pin} \"i\" A2\n}}\n"
+        )
+    };
+    TWO_TILE.assert_routed(&design("inpin"), &design("route gnd -> TILE LUT_IN2 ->"));
+}
+
+/// A net of the pad `a` to a pin of its own.
+fn loop_back(net: &str, driver: &str, sink: &str) -> String {
+    format!("net \"{net}\" {{\n  {driver}{sink} \"a\" D\n}}\n")
+}
+
+const OVER_MEET: &str = "route \"a\" Z -> TILE1 TWIN0 -> MEET ->";
+
+#[rstest]
+#[case::not_placed("")]
+#[case::placed("place \"m\" as \"u\" at PAD2, PAD3\n")]
+fn pin_in_a_macro_gets_its_route_there(#[values(COLUMN, ROW)] fabric: Names, #[case] places: &str) {
+    let design = |sink| {
+        let net = loop_back("n", "outpin \"a\" Z\n  ", sink);
+        format!("macro \"m\" anchor \"a\" {{\ninst \"a\" PAD at PAD1 {{\n}}\n{net}}}\n{places}")
+    };
+    fabric.assert_routed(&design("inpin"), &design(OVER_MEET));
+}
+
+#[rstest]
+#[case::output_pin("\"a\" Z")]
+#[case::wire("TILE1 TWIN0")]
+fn pin_of_a_net_that_only_a_port_drives_is_not_reached(
+    #[values(COLUMN, ROW)] fabric: Names,
+    #[values("", "place \"m\" as \"u\" at PAD2\n")] places: &str,
+    #[case] port: &str,
+) {
+    let net = loop_back("n", "", "inpin").replace('{', &format!("port \"p\" at {port} {{"));
+    let design = fabric.design(&format!(
+        "macro \"m\" anchor \"a\" {{\ninst \"a\" PAD at PAD1 {{\n}}\n{net}}}\n{places}"
+    ));
+    for error in [
+        compile(&design, &fabric.device()).unwrap_err(),
+        fabric.routed(&design, &every_net()).unwrap_err(),
+    ] {
+        let is_expected = |code| ["unreached-sink", "unconnected-port"].contains(&code);
+        assert!(codes(&error).into_iter().all(is_expected), "{error}");
+    }
+}
+
+#[rstest]
+fn pins_of_the_other_nets_stay(#[values(COLUMN, ROW)] fabric: Names) {
+    let design = |sink| {
+        let pad = "inst \"a\" PAD at PAD1 {\n}\ninst \"b\" PAD at PAD2 {\n}\n";
+        let other = loop_back("other", "outpin \"a\" Z\n  ", "inpin");
+        let driver = "outpin \"b\" Z\n  ";
+        let mine = loop_back("mine", driver, sink).replace("\"a\" D", "\"b\" D");
+        fabric.design(&format!("{pad}{other}{mine}"))
+    };
+    let found = fabric.routed(&design("inpin"), &only(&["mine"]));
+    let expected = design("route \"b\" Z -> TILE2 TWIN0 -> MEET ->");
+    let found = found.unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(found.to_string(), expected.to_string());
+}
+
 #[rstest]
 fn constant_leaves_a_tie_off() {
     let design = |link| format!("net \"zero\" gnd {{\n  route gnd {link} TILE B\n}}\n");
@@ -707,6 +801,7 @@ const OPEN_IN_LIBRARY: &str = "`route` changes the main file only, so what is op
 
 #[rstest]
 #[case::net(&net("  route \"in\" Z ~> TILE3 GOAL"), "", 8)]
+#[case::pin(&net("  outpin \"in\" Z\n  inpin \"o\" D"), "", 9)]
 #[case::macro_with_a_copy(&sender("~>", "TILE3 GOAL"), "place \"m\" as \"u\" at PAD2\n", 7)]
 #[case::macro_without_a_copy(&sender("~>", "TILE3 GOAL"), "", 7)]
 #[case::chain(&chained("", "-> TILE4 RAIL ->", ""), "", 17)]

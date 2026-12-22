@@ -31,6 +31,9 @@ pub(crate) struct Elaborated<'a> {
     pub(crate) ports: Vec<WireId>,
     /// The routes with a gap in `design`.
     pub(crate) gaps: Vec<GapRoute<'a>>,
+    /// The `inpin` statements of the text that `design` has as a route with a gap, also those of
+    /// a macro that nothing places.
+    pub(crate) open_pins: HashSet<ByAddress<'a, NetStatement>>,
     /// The pairs of ports whose chains are not closed.
     pub(crate) pairs: Vec<OpenPair<'a>>,
 }
@@ -108,26 +111,35 @@ impl Elaborated<'_> {
 /// Fails with every name, site and wire that a copy cannot have, and every open port or chain.
 /// With a `place` or an `include`, each `reserve` is left out. If there is one, the design must compile.
 pub fn elaborate<'a>(design: &'a Design, device: &Device) -> Result<Cow<'a, Design>, DesignError> {
-    let elaborated = expand(design, device)?.closed()?;
+    if (design.items.iter()).all(|item| macro_statement(item).is_none()) {
+        check_parts(design, device)?;
+        return Ok(Cow::Borrowed(design));
+    }
+    let elaborated = write_out_with(design, device, OpenPins::AsWritten)?.closed()?;
     let has_other_parts =
         (design.items.iter()).any(|item| matches!(item, Item::Include(_) | Item::Place(_)));
     let is_reserve = |item: &Item| matches!(item, Item::Reserve(_));
     if !has_other_parts || !elaborated.design.items.iter().any(is_reserve) {
         return Ok(elaborated.design);
     }
-    check(&elaborated, device, design.version(), drop)?.closed()?;
+    let with_gaps = write_out(design, device)?;
+    check(&with_gaps, device, design.version(), drop)?.closed()?;
     let mut flat = elaborated.design.into_owned();
     flat.items.retain(|item| !is_reserve(item));
     Ok(Cow::Owned(flat))
 }
 
-/// Does the work of [`elaborate`], but takes a chain that is not closed. Every tool that needs
-/// a flat design starts here.
+/// Does the work of [`elaborate`], but takes a chain that is not closed, and gives each open pin
+/// a route with a gap. Every tool that needs a flat design starts here.
 pub(crate) fn expand<'a>(
     design: &'a Design,
     device: &Device,
 ) -> Result<Elaborated<'a>, DesignError> {
-    if (design.items.iter()).all(|item| macro_statement(item).is_none()) {
+    let is_flat = |item: &Item| match item {
+        Item::Net(net) if design.version() == Version::V2 && pin_driver(net).is_some() => false,
+        item => macro_statement(item).is_none(),
+    };
+    if design.items.iter().all(is_flat) {
         check_parts(design, device)?;
         return Ok(Elaborated {
             design: Cow::Borrowed(design),
@@ -141,10 +153,54 @@ pub(crate) fn expand<'a>(
             open: Vec::new(),
             ports: Vec::new(),
             gaps: Vec::new(),
+            open_pins: HashSet::new(),
             pairs: Vec::new(),
         });
     }
     write_out(design, device)
+}
+
+/// What the `inpin` of a net without a path becomes, unless it is on the node of the driver.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OpenPins {
+    AsWritten,
+    /// `route DRIVER ~> PIN`.
+    Gaps,
+}
+
+/// The driver of a net that has pins to reach, but no `pip` and no `route`. `None` if the
+/// text does not give the net one driver.
+pub(crate) fn pin_driver(net: &Net) -> Option<RouteStart> {
+    let mut driver = net.constant.map(RouteStart::Constant);
+    let mut has_sink = false;
+    for statement in &net.statements {
+        match &statement.kind {
+            None => {}
+            Some(NetStatementKind::Pip(_) | NetStatementKind::Route(_)) => return None,
+            Some(NetStatementKind::Inpin(_)) => has_sink = true,
+            Some(NetStatementKind::Outpin(pin)) => {
+                let named = RouteStart::Pin(pin.clone());
+                if driver
+                    .replace(named.clone())
+                    .is_some_and(|other| other != named)
+                {
+                    return None;
+                }
+            }
+        }
+    }
+    driver.filter(|_| has_sink)
+}
+
+/// `driver ~> sink`.
+pub(crate) fn gap_to(driver: RouteStart, sink: Pin) -> Route {
+    Route {
+        start: driver,
+        hops: vec![Hop {
+            link: Link::Gap,
+            step: Step::Pin(sink),
+        }],
+    }
 }
 
 /// [`expand`] for a design that needs its gaps listed, which may have no macros.
@@ -152,9 +208,17 @@ pub(crate) fn write_out<'a>(
     design: &'a Design,
     device: &Device,
 ) -> Result<Elaborated<'a>, DesignError> {
+    write_out_with(design, device, OpenPins::Gaps)
+}
+
+fn write_out_with<'a>(
+    design: &'a Design,
+    device: &Device,
+    open_pins: OpenPins,
+) -> Result<Elaborated<'a>, DesignError> {
     check_parts(design, device)?;
     let (macros, found) = read_macros(design)?;
-    let mut elaborator = Elaborator::new(design, device, &macros, found);
+    let mut elaborator = Elaborator::new(design, device, &macros, found, open_pins);
     let flat = elaborator.design(&macros.top, None);
     let ports = std::mem::take(&mut elaborator.ports);
     let gaps = std::mem::take(&mut elaborator.gaps);
@@ -167,6 +231,7 @@ pub(crate) fn write_out<'a>(
         pairs: elaborator.pairs,
         sources,
         gaps,
+        open_pins: elaborator.open_pins,
         ports,
         unplaced,
         open,
@@ -240,7 +305,14 @@ impl<'a> Library<'a> {
     }
 
     fn elaborator(&self) -> Elaborator<'a, '_> {
-        Elaborator::new(self.design, self.device, &self.macros, self.found.clone())
+        let found = self.found.clone();
+        Elaborator::new(
+            self.design,
+            self.device,
+            &self.macros,
+            found,
+            OpenPins::Gaps,
+        )
     }
 
     /// `source` at `site`, or where its text puts it.
@@ -290,7 +362,11 @@ impl<'a> Library<'a> {
 
 /// Whether `statement` is a route with a gap.
 pub(crate) fn is_open(statement: &NetStatement) -> bool {
-    matches!(&statement.kind, Some(NetStatementKind::Route(route))
+    statement.kind.as_ref().is_some_and(is_gap)
+}
+
+fn is_gap(kind: &NetStatementKind) -> bool {
+    matches!(kind, NetStatementKind::Route(route)
         if route.hops.iter().any(|hop| hop.link == Link::Gap))
 }
 
@@ -595,9 +671,11 @@ struct Elaborator<'a, 'm> {
     sources: Vec<&'a Net>,
     /// The routes with a gap. The `net` of each is a place in `nets` until they are written.
     gaps: Vec<GapRoute<'a>>,
+    open_pins: HashSet<ByAddress<'a, NetStatement>>,
+    open_pins_become: OpenPins,
     pairs: Vec<OpenPair<'a>>,
     open_ends: Vec<OpenEnds<'a>>,
-    /// The sites of the instances in macros. One that is already a fault is `None`.
+    /// The sites of the instances. One that is already a fault is `None`.
     sites: HashMap<String, Option<SiteId>>,
     needs: Vec<Need>,
     /// The wires of the ports of all copies.
@@ -610,6 +688,7 @@ impl<'a, 'm> Elaborator<'a, 'm> {
         device: &'m Device,
         macros: &'m Macros<'a>,
         found: Vec<Diagnostic>,
+        open_pins_become: OpenPins,
     ) -> Self {
         Self {
             device,
@@ -620,6 +699,8 @@ impl<'a, 'm> Elaborator<'a, 'm> {
             nets: Vec::new(),
             sources: Vec::new(),
             gaps: Vec::new(),
+            open_pins: HashSet::new(),
+            open_pins_become,
             pairs: Vec::new(),
             open_ends: Vec::new(),
             sites: HashMap::new(),
@@ -704,6 +785,7 @@ impl<'a, 'm> Elaborator<'a, 'm> {
                 open: Vec::new(),
                 ports: Vec::new(),
                 gaps: std::mem::take(&mut self.gaps),
+                open_pins: HashSet::new(),
                 pairs: Vec::new(),
             },
             needs: std::mem::take(&mut self.needs),
@@ -828,6 +910,8 @@ impl<'a, 'm> Elaborator<'a, 'm> {
 
     fn instance(&mut self, instance: &Instance, scope: &Scope) -> Option<Item> {
         if scope.relocation.is_none() {
+            let site = self.device.site(&instance.site).ok();
+            self.sites.insert(instance.name.clone(), site);
             return Some(Item::Instance(instance.clone()));
         }
         let span = scope.span(&instance.span);
@@ -1020,6 +1104,9 @@ impl<'a, 'm> Elaborator<'a, 'm> {
         let place = self.nets.len();
         let mut statements = Vec::with_capacity(net.statements.len());
         let mut uses = Vec::new();
+        let has_open_pins =
+            self.source.version() == Version::V2 && self.open_pins_become == OpenPins::Gaps;
+        let driver = has_open_pins.then(|| pin_driver(net)).flatten();
         for statement in &net.statements {
             let span = scope.span(&statement.span);
             let mut comment = statement.comment.clone();
@@ -1031,11 +1118,16 @@ impl<'a, 'm> Elaborator<'a, 'm> {
                 });
                 continue;
             };
+            let gap = (driver.as_ref()).and_then(|driver| self.open_pin(driver, kind, scope));
+            if gap.is_some() {
+                self.open_pins.insert(ByAddress(statement));
+            }
+            let kind = gap.as_ref().unwrap_or(kind);
             let mut used = Vec::new();
             let kinds = self.net_statement(kind, scope, copies, &mut used);
             let kinds = self.reporting(span.as_ref(), kinds).unwrap_or_default();
             uses.extend(used.into_iter().map(|used| (used, span.clone())));
-            if is_open(statement)
+            if is_gap(kind)
                 && let Some(NetStatementKind::Route(route)) = kinds.first()
             {
                 self.gaps.push(GapRoute {
@@ -1083,6 +1175,34 @@ impl<'a, 'm> Elaborator<'a, 'm> {
             }
         }
         place
+    }
+
+    /// The route with a gap that stands for `kind`, if that is a pin on another node than
+    /// `driver`. A pin whose instance or name is a fault stays.
+    fn open_pin(
+        &self,
+        driver: &RouteStart,
+        kind: &NetStatementKind,
+        scope: &Scope,
+    ) -> Option<NetStatementKind> {
+        let NetStatementKind::Inpin(sink) = kind else {
+            return None;
+        };
+        let node = |pin: &Pin| {
+            let site = self.sites.get(&scope.name(&pin.instance)).copied()??;
+            let wire = self.device.pin(site, &pin.name).ok()?;
+            Some(self.device.node(wire))
+        };
+        let end = node(sink)?;
+        if let RouteStart::Pin(pin) = driver
+            && node(pin)? == end
+        {
+            return None;
+        }
+        Some(NetStatementKind::Route(gap_to(
+            driver.clone(),
+            sink.clone(),
+        )))
     }
 
     fn report_two_nets(&mut self, used: PortUse, nets: [NetPlace; 2], span: Option<&Span>) {

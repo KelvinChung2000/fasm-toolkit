@@ -1,6 +1,7 @@
 use crate::compile::{Checked, check};
 use crate::elaborate::{
-    ByAddress, Elaborated, GapRoute, Joins, Library, OpenPair, expand, is_open, write_out,
+    ByAddress, Elaborated, GapRoute, Joins, Library, OpenPair, expand, gap_to, is_open, pin_driver,
+    write_out,
 };
 use crate::fault::{Faults, Sources, settled, without_open};
 use crate::flat::{exit_name, start_name, step_name};
@@ -55,8 +56,8 @@ pub fn route(
     options: &RouteOptions,
 ) -> Result<Design, DesignError> {
     let elaborated = write_out(design, device).map_err(without_open)?;
-    check_included(design, &elaborated.pairs, options)?;
-    let explicit = write_gaps(design, &elaborated.pairs, options);
+    check_included(design, &elaborated, options)?;
+    let explicit = write_gaps(design, &elaborated, options);
     check_patterns(&explicit, options)?;
     let has_gap = nets(&explicit).any(|net| options.has(&net.name) && has_gap(net));
     if !has_gap {
@@ -94,7 +95,9 @@ fn check_closed<'a>(
 /// whose route belongs in a net of such a file.
 fn check_included(
     design: &Design,
-    pairs: &[OpenPair<'_>],
+    Elaborated {
+        pairs, open_pins, ..
+    }: &Elaborated<'_>,
     options: &RouteOptions,
 ) -> Result<(), DesignError> {
     let included = design.items.iter().filter_map(|item| match item {
@@ -105,8 +108,8 @@ fn check_included(
     let nets: HashSet<_> = nets_of(items.iter().copied()).map(ByAddress).collect();
     let chains: HashSet<_> = chains_of(items.iter().copied()).map(ByAddress).collect();
     let mut faults = Faults::new(Sources::of(design));
-    let gaps =
-        (nets.iter().flat_map(|net| &net.0.statements)).filter(|statement| is_open(statement));
+    let gaps = (nets.iter().flat_map(|net| &net.0.statements))
+        .filter(|statement| is_open(statement) || open_pins.contains(&ByAddress(statement)));
     let open_chains =
         (pairs.iter().map(|pair| pair.chain)).filter(|&chain| chains.contains(&ByAddress(chain)));
     let open: HashSet<_> = (gaps.map(|statement| statement.span.as_ref()))
@@ -241,8 +244,11 @@ fn rewrite<'a>(
 }
 
 /// `design` with one route for each gap to fill. A gap to the ports of every copy becomes one
-/// route for each, and each open pair of a chain gets a route.
-fn write_gaps(design: &Design, pairs: &[OpenPair<'_>], options: &RouteOptions) -> Design {
+/// route for each, and each open pair of a chain and each open pin gets a route.
+fn write_gaps(design: &Design, elaborated: &Elaborated<'_>, options: &RouteOptions) -> Design {
+    let Elaborated {
+        pairs, open_pins, ..
+    } = elaborated;
     let mut seen = HashSet::new();
     let mut routes: HashMap<ByAddress<'_, Net>, Vec<NetStatement>> = HashMap::new();
     let mut groups: Vec<(usize, Net, &Chain)> = Vec::new();
@@ -290,9 +296,18 @@ fn write_gaps(design: &Design, pairs: &[OpenPair<'_>], options: &RouteOptions) -
         if !options.has(&net.name) {
             return net.clone();
         }
+        let driver = pin_driver(net);
+        let with_pin = |statement: &NetStatement| match (&driver, &statement.kind) {
+            (Some(driver), Some(NetStatementKind::Inpin(pin)))
+                if open_pins.contains(&ByAddress(statement)) =>
+            {
+                vec![with_route(statement, gap_to(driver.clone(), pin.clone()))]
+            }
+            _ => fan_out(statement, places),
+        };
         Net {
             statements: (net.statements.iter())
-                .flat_map(|statement| fan_out(statement, places))
+                .flat_map(with_pin)
                 .chain(added)
                 .collect(),
             ..net.clone()
@@ -455,8 +470,10 @@ fn fill_gaps<'a>(
     }
     for net in nets(design).filter(|net| options.has(&net.name)) {
         for statement in &net.statements {
-            if let Some(places) = places.get(&ByAddress(statement)) {
-                filler.route(net, statement, places);
+            if let Some(NetStatementKind::Route(route)) = &statement.kind
+                && let Some(places) = places.get(&ByAddress(statement))
+            {
+                filler.route(net, statement, route, places);
             }
         }
     }
@@ -474,10 +491,13 @@ struct NewStep {
 
 impl<'a> Filler<'a, '_> {
     /// Fills each gap of one route. A fault leaves the others to fill.
-    fn route(&mut self, net: &'a Net, statement: &'a NetStatement, places: &[RoutePlace<'_>]) {
-        let Some(NetStatementKind::Route(route)) = &statement.kind else {
-            unreachable!("only a route has a gap");
-        };
+    fn route(
+        &mut self,
+        net: &'a Net,
+        statement: &'a NetStatement,
+        route: &Route,
+        places: &[RoutePlace<'_>],
+    ) {
         let mut start = route.start.clone();
         let mut tile = match &route.start {
             RouteStart::Wire(name) => Some(name.tile.as_str()),
