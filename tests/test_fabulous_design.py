@@ -1,0 +1,93 @@
+"""A routed design on a real fabric, from FASM to FASM++ and back."""
+
+import lzma
+from collections import Counter
+from collections.abc import Iterable
+from pathlib import Path
+
+import pytest
+from conftest import DATA_DIR
+from typer.testing import CliRunner
+
+from fasm_toolkit import (
+    Address,
+    Design,
+    Device,
+    FasmFile,
+    FasmLine,
+    Instance,
+    Net,
+    compile_design,
+    lift_design,
+    parse_design,
+    parse_string,
+)
+from fasm_toolkit.cli import app
+
+_FABULOUS = DATA_DIR / "fabulous"
+
+
+@pytest.fixture(scope="module")
+def chipdb(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    path = tmp_path_factory.mktemp("fabulous") / "demo.bin"
+    path.write_bytes(lzma.decompress((_FABULOUS / "demo.bin.xz").read_bytes()))
+    return path
+
+
+@pytest.fixture(scope="module")
+def device(chipdb: Path) -> Device:
+    return Device.open(chipdb)
+
+
+@pytest.fixture(scope="module")
+def routed() -> FasmFile:
+    packed = (_FABULOUS / "counter.fasm.xz").read_bytes()
+    return parse_string(lzma.decompress(packed).decode())
+
+
+@pytest.fixture(scope="module")
+def lifted(device: Device, routed: FasmFile) -> Design:
+    return lift_design(routed, device=device, name="counter")
+
+
+def _settings(lines: Iterable[FasmLine]) -> Counter[tuple[str, Address | None, int]]:
+    return Counter(
+        (line.feature.name, line.feature.address, line.feature.value)
+        for line in lines
+        if line.feature is not None
+    )
+
+
+def test_design_survives_the_round_trip(
+    device: Device, routed: FasmFile, lifted: Design
+) -> None:
+    design = parse_design(lifted.to_string())
+    assert design == lifted
+    settings = _settings(compile_design(design, device=device))
+    assert settings == _settings(routed)
+    assert len(settings) == 765
+
+
+def test_lifted_design_has_the_nets_and_sites_of_the_counter(lifted: Design) -> None:
+    nets = [item for item in lifted.items if isinstance(item, Net)]
+    sites = Counter(
+        item.site_type for item in lifted.items if isinstance(item, Instance)
+    )
+    assert len(nets) == 43
+    assert {f"'top_i.ctr[{bit}]'" for bit in range(16)} <= {net.name for net in nets}
+    assert sites == {"FABULOUS_LC": 39, "IO_1_bidirectional_frame_config_pass": 28}
+
+
+@pytest.mark.parametrize(
+    ("command", "tile", "wire"),
+    [("downhill", "X1Y1", "LF_O"), ("uphill", "X1Y1", "JW2BEG7")],
+)
+def test_query_finds_a_pip_of_the_design(
+    chipdb: Path, routed: FasmFile, command: str, tile: str, wire: str
+) -> None:
+    assert "X1Y1.LF_O.JW2BEG7" in {feature.name for feature in routed.features()}
+    result = CliRunner().invoke(
+        app, ["query", command, tile, wire, "--chipdb", str(chipdb)]
+    )
+    assert result.exit_code == 0, result.output
+    assert "pip X1Y1 LF_O -> JW2BEG7" in result.output.splitlines()

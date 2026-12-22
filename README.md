@@ -338,6 +338,10 @@ cargo run -p fasm-device --example write_fixtures
 recorded from the `fasm` package, so it needs no checkout. It takes about 70 s and
 1.5 GB of memory. To skip it, pass `--ignore tests/test_openxc7_designs.py`.
 
+`tests/test_fabulous_design.py` lifts and compiles a counter on the demo fabric of
+[FABulous](https://github.com/FPGA-Research/FABulous). Its files are in
+`tests/data/fabulous`, with the licence of FABulous.
+
 ## Releasing
 
 Releases are automated with
