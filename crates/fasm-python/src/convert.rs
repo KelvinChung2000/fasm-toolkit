@@ -70,7 +70,7 @@ impl<'py> LineTypes<'py> {
             .ok_or_else(|| PyTypeError::new_err(format!("{member} is not a ValueFormat")))
     }
 
-    fn format_member(&self, format: ValueFormat) -> &Bound<'py, PyAny> {
+    pub fn format_member(&self, format: ValueFormat) -> &Bound<'py, PyAny> {
         self.formats
             .iter()
             .find_map(|(known, member)| (*known == format).then_some(member))

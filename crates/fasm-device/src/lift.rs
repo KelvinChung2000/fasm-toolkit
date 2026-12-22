@@ -2,7 +2,10 @@ use crate::{
     Device, DeviceError, NodeId, PinDirection, PipId, PipKind, Repr, SiteId, SitePin, Target,
     Unsupported,
 };
-use fasm::{Constant, Design, Driver, Header, Instance, Item, Line, Net, Pin, Pip, SetFeature};
+use fasm::{
+    Constant, Design, Header, Instance, InstanceStatement, Item, Line, Net, NetStatement,
+    NetStatementKind, Pin, SetFeature, Version,
+};
 use indexmap::IndexMap;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use thiserror::Error;
@@ -214,7 +217,6 @@ impl Lifter<'_> {
         Pin {
             instance: self.device.site_name(pin.site).to_owned(),
             name: pin.name.clone(),
-            span: None,
         }
     }
 
@@ -281,22 +283,27 @@ impl Lifter<'_> {
             } else {
                 format!("{name}@{}", self.label(&source))
             };
-            let driver = match &source {
-                Source::Constant(constant) => Driver::Constant(*constant),
-                Source::Pin(pin) => Driver::Pin(self.pin(pin)),
+            let (constant, outpin) = match &source {
+                Source::Constant(constant) => (Some(*constant), None),
+                Source::Pin(pin) => (None, Some(self.pin(pin))),
             };
             let pips = (group.iter())
                 .flat_map(|piece| &piece.pips)
-                .map(|&pip| Pip {
-                    name: self.device.pip_name(pip),
+                .map(|&pip| NetStatementKind::Pip(self.device.pip_name(pip)));
+            let statements = (outpin.into_iter().map(NetStatementKind::Outpin))
+                .chain(sinks.into_iter().map(NetStatementKind::Inpin))
+                .chain(pips)
+                .map(|kind| NetStatement {
+                    kind: Some(kind),
+                    comment: None,
                     span: None,
                 })
                 .collect();
             self.nets.push(Net {
                 name: net_name,
-                driver,
-                sinks,
-                pips,
+                constant,
+                comment: None,
+                statements,
                 span: None,
             });
         }
@@ -369,20 +376,25 @@ pub fn lift(
     let mut items: Vec<Item> = (sites.into_iter())
         .map(|site| {
             let name = device.site_name(site).to_owned();
+            let lines = lifter.features.remove(&site).unwrap_or_default();
             Item::Instance(Instance {
                 site_type: device.site_type(site).to_owned(),
                 site: name.clone(),
                 name,
-                lines: lifter.features.remove(&site).unwrap_or_default(),
+                comment: None,
+                statements: (lines.into_iter())
+                    .map(|line| InstanceStatement::Line(line.into()))
+                    .collect(),
                 span: None,
             })
         })
         .collect();
-    items.extend(lifter.plain.into_iter().map(Item::Line));
+    items.extend((lifter.plain.into_iter()).map(|line| Item::Line(line.into())));
     items.extend(lifter.nets.into_iter().map(Item::Net));
     Ok(Lifted {
         design: Design {
             header: Some(Header {
+                version: Version::V1,
                 name: name.to_owned(),
                 part,
             }),

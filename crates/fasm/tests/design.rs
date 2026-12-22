@@ -1,11 +1,81 @@
+use fasm::Expression::{self, And, Not, Or, Xor};
 use fasm::{
-    Constant, Design, Driver, Header, Instance, Item, Net, ParseError, Pin, Pip, PipName,
-    ValidationError, is_name, is_site_name, parse, parse_design,
+    Constant, Design, Header, Instance, InstanceStatement, Item, Lut, Net, NetStatement,
+    NetStatementKind, Number, ParseError, Pin, PipName, Route, RouteStart, Setting, SettingValue,
+    Span, Step, ValidationError, Value, ValueFormat, Version, WireName, is_name, is_site_name,
+    parse, parse_design,
 };
 use rstest::rstest;
 
+const V1: &str = "fasmpp 1\ndesign \"d\" part \"p\"\n\n";
+const V2: &str = "fasmpp 2\ndesign \"d\" part \"p\"\n\n";
+
 fn lines(text: &str) -> Vec<Item> {
-    parse(text).unwrap().into_iter().map(Item::Line).collect()
+    (parse(text).unwrap().into_iter())
+        .map(|line| Item::Line(line.into()))
+        .collect()
+}
+
+fn instance_lines(text: &str) -> Vec<InstanceStatement> {
+    (parse(text).unwrap().into_iter())
+        .map(|line| InstanceStatement::Line(line.into()))
+        .collect()
+}
+
+fn in_instance(header: &str, statement: &str) -> String {
+    format!("{header}inst \"i\" S at X {{\n  {statement}\n}}\n")
+}
+
+fn in_net(header: &str, statement: &str) -> String {
+    format!("{header}net \"n\" {{\n  {statement}\n}}\n")
+}
+
+fn only_instance_statement(text: &str) -> InstanceStatement {
+    match parse_design(text).unwrap().items.remove(0) {
+        Item::Instance(mut instance) => instance.statements.remove(0),
+        item => panic!("{item:?}"),
+    }
+}
+
+fn only_route(statement: &str) -> Route {
+    let text = in_net(V2, statement);
+    let Item::Net(mut net) = parse_design(&text).unwrap().items.remove(0) else {
+        panic!("{text}")
+    };
+    match net.statements.remove(0).kind {
+        Some(NetStatementKind::Route(route)) => route,
+        kind => panic!("{kind:?}"),
+    }
+}
+
+fn pin(instance: &str, name: &str) -> Pin {
+    Pin {
+        instance: instance.into(),
+        name: name.into(),
+    }
+}
+
+fn wire(tile: Option<&str>, wire: &str) -> Step {
+    Step::Wire {
+        tile: tile.map(Into::into),
+        wire: wire.into(),
+    }
+}
+
+fn through(site: &str, entry: &str, exit: &str) -> Step {
+    Step::Through {
+        site: site.into(),
+        entry: entry.into(),
+        exit: exit.into(),
+    }
+}
+
+fn statement(kind: NetStatementKind) -> NetStatement {
+    NetStatement {
+        kind: Some(kind),
+        comment: None,
+        span: None,
+    }
 }
 
 #[rstest]
@@ -20,7 +90,10 @@ fn fasm_is_fasmpp(#[case] text: &str) {
 
 #[rstest]
 fn keywords_stay_usable_as_feature_names(
-    #[values("net", "inst", "design", "fasmpp", "pip", "inpin", "outpin", "gnd")] word: &str,
+    #[values(
+        "net", "inst", "design", "fasmpp", "pip", "inpin", "outpin", "gnd", "attr", "lut", "route"
+    )]
+    word: &str,
     #[values("", " = 1", ".A", "[3]", " # c")] suffix: &str,
     #[values(
         "{0}\n",
@@ -28,18 +101,17 @@ fn keywords_stay_usable_as_feature_names(
         "inst \"i\" S at X {{\n  {0}\n}}\n"
     )]
     context: &str,
+    #[values("", V1, V2)] header: &str,
 ) {
     let line = format!("{word}{suffix}");
-    let design = parse_design(
-        &context
-            .replace("{0}", &line)
-            .replace("{{", "{")
-            .replace("}}", "}"),
-    )
-    .unwrap();
+    let context = context
+        .replace("{0}", &line)
+        .replace("{{", "{")
+        .replace("}}", "}");
+    let design = parse_design(&format!("{header}{context}")).unwrap();
     let found = design.items.iter().any(|item| match item {
-        Item::Line(parsed) => *parsed == parse(&line).unwrap()[0],
-        Item::Instance(instance) => instance.lines == parse(&line).unwrap(),
+        Item::Line(parsed) => parsed.line == parse(&line).unwrap()[0],
+        Item::Instance(instance) => instance.statements == instance_lines(&line),
         Item::Net(_) => false,
     });
     assert!(found, "{line} in {context}");
@@ -53,6 +125,7 @@ fn statements_become_typed_items() {
     let design = parse_design(text).unwrap();
     let expected = Design {
         header: Some(Header {
+            version: Version::V1,
             name: "top".into(),
             part: "p".into(),
         }),
@@ -61,40 +134,139 @@ fn statements_become_typed_items() {
                 name: "a\"b".into(),
                 site_type: "SLICEL".into(),
                 site: "SLICE_X0Y0".into(),
-                lines: parse("AFF.ZINI").unwrap(),
+                comment: None,
+                statements: instance_lines("AFF.ZINI"),
                 span: None,
             }),
             Item::Net(Net {
                 name: "zero".into(),
-                driver: Driver::Constant(Constant::Gnd),
-                sinks: vec![Pin {
-                    instance: "a\"b".into(),
-                    name: "A1".into(),
-                    span: None,
-                }],
-                pips: vec![Pip {
-                    name: PipName {
+                constant: Some(Constant::Gnd),
+                comment: None,
+                statements: vec![
+                    statement(NetStatementKind::Inpin(pin("a\"b", "A1"))),
+                    statement(NetStatementKind::Pip(PipName {
                         tile: "T".into(),
                         source: "X".into(),
                         destination: "Y".into(),
-                    },
-                    span: None,
-                }],
+                    })),
+                ],
                 span: None,
             }),
         ],
     };
     assert_eq!(design, expected);
-    let Item::Net(net) = &design.items[1] else {
-        unreachable!()
-    };
-    let span = net.span.clone().unwrap();
-    let start = text.find("net").unwrap();
-    assert_eq!(
-        (span.line, &text[span.bytes.unwrap()]),
-        (6, text[start..].trim_end())
+}
+
+#[test]
+fn version_2_statements_become_typed_items() {
+    let text = format!(
+        "{V2}inst \"i\" SLICEL at SLICE_X0Y0 {{\n  attr AFFMUX = O6\n  \
+         lut ALUT O6 = ~A1 # not\n  AFF.ZINI\n}}\n\
+         net \"n\" {{\n  route \"i\" AQ -> T W\n  outpin \"i\" AQ\n}}\n"
     );
-    assert_eq!(net.pips[0].span.as_ref().unwrap().line, 8);
+    let expected = Design {
+        header: Some(Header {
+            version: Version::V2,
+            name: "d".into(),
+            part: "p".into(),
+        }),
+        items: vec![
+            Item::Instance(Instance {
+                name: "i".into(),
+                site_type: "SLICEL".into(),
+                site: "SLICE_X0Y0".into(),
+                comment: None,
+                statements: vec![
+                    InstanceStatement::Setting(Setting {
+                        name: "AFFMUX".into(),
+                        value: SettingValue::Option("O6".into()),
+                        comment: None,
+                        span: None,
+                    }),
+                    InstanceStatement::Lut(Lut {
+                        name: "ALUT".into(),
+                        output: "O6".into(),
+                        function: Not(input("A1")),
+                        comment: Some(" not".into()),
+                        span: None,
+                    }),
+                    instance_lines("AFF.ZINI").remove(0),
+                ],
+                span: None,
+            }),
+            Item::Net(Net {
+                name: "n".into(),
+                constant: None,
+                comment: None,
+                statements: vec![
+                    statement(NetStatementKind::Route(Route {
+                        start: RouteStart::Pin(pin("i", "AQ")),
+                        steps: vec![wire(Some("T"), "W")],
+                    })),
+                    statement(NetStatementKind::Outpin(pin("i", "AQ"))),
+                ],
+                span: None,
+            }),
+        ],
+    };
+    assert_eq!(parse_design(&text).unwrap(), expected);
+}
+
+fn spans(design: &Design) -> Vec<&Option<Span>> {
+    let mut spans = Vec::new();
+    for item in &design.items {
+        match item {
+            Item::Line(line) => spans.push(&line.span),
+            Item::Instance(instance) => {
+                spans.push(&instance.span);
+                spans.extend(instance.statements.iter().map(|statement| match statement {
+                    InstanceStatement::Line(line) => &line.span,
+                    InstanceStatement::Setting(setting) => &setting.span,
+                    InstanceStatement::Lut(lut) => &lut.span,
+                }));
+            }
+            Item::Net(net) => {
+                spans.push(&net.span);
+                spans.extend(net.statements.iter().map(|statement| &statement.span));
+            }
+        }
+    }
+    spans
+}
+
+#[rstest]
+#[case::version_1(
+    "A = 1 # a\r\ninst \"i\" S at X { # i\n  A # b\n  # c\n} # j\n\
+     net \"n\" {\n\n  outpin \"i\" O # d\n  # e\n  inpin \"i\" I\n\tpip T A -> B #f\n}\n",
+    &[
+        (1, "A = 1 # a"),
+        (2, "inst \"i\" S at X { # i\n  A # b\n  # c\n}"),
+        (3, "A # b"),
+        (4, "# c"),
+        (6, "net \"n\" {\n\n  outpin \"i\" O # d\n  # e\n  inpin \"i\" I\n\tpip T A -> B #f\n}"),
+        (8, "outpin \"i\" O"),
+        (9, "# e"),
+        (10, "inpin \"i\" I"),
+        (11, "pip T A -> B"),
+    ]
+)]
+#[case::version_2(
+    "fasmpp 2\ndesign \"d\" part \"p\"\ninst \"i\" S at X {\n  attr A = 1 # a\n  lut L O = A1  \n}\n\
+     net \"n\" {\n  route T A -> B  # r\n}",
+    &[
+        (3, "inst \"i\" S at X {\n  attr A = 1 # a\n  lut L O = A1  \n}"),
+        (4, "attr A = 1"),
+        (5, "lut L O = A1"),
+        (7, "net \"n\" {\n  route T A -> B  # r\n}"),
+        (8, "route T A -> B"),
+    ]
+)]
+fn every_statement_keeps_its_span(#[case] text: &str, #[case] expected: &[(usize, &str)]) {
+    let design = parse_design(text).unwrap();
+    let found: Vec<_> = (spans(&design).into_iter().flatten())
+        .map(|span| (span.line, &text[span.bytes.clone().unwrap()]))
+        .collect();
+    assert_eq!(found, expected);
 }
 
 #[rstest]
@@ -106,6 +278,9 @@ fn statements_become_typed_items() {
 #[case::unclosed_instance("inst \"a\" S at X {\n  A\n")]
 #[case::keyword_joined_to_a_name("net \"a\" gnd {\n  pipT X -> Y\n}\n")]
 #[case::comment_before_outpin("net \"a\" {\n  # c\n  outpin \"x\" A\n}\n")]
+#[case::setting_in_version_1("inst \"a\" S at X {\n  attr A = B\n}\n")]
+#[case::lut_in_version_1("inst \"a\" S at X {\n  lut A O = A1\n}\n")]
+#[case::route_in_version_1("net \"a\" gnd {\n  route gnd -> T A\n}\n")]
 fn malformed_statements_are_rejected(#[case] text: &str) {
     assert!(matches!(parse_design(text), Err(ParseError::Syntax { .. })));
 }
@@ -124,14 +299,14 @@ fn malformed_site_name_is_rejected(#[case] site: &str, #[case] fault: &str) {
 
 #[test]
 fn unknown_version_is_rejected() {
-    let error = parse_design("fasmpp 2\ndesign \"a\" part \"b\"\n").unwrap_err();
+    let error = parse_design("fasmpp 3\ndesign \"a\" part \"b\"\n").unwrap_err();
     let ParseError::Invalid { line: 1, error } = error else {
         panic!("{error}")
     };
     assert_eq!(
         error,
         ValidationError::UnsupportedVersion {
-            version: "2".into()
+            version: "3".into()
         }
     );
 }
@@ -144,18 +319,69 @@ fn unknown_version_is_rejected() {
 )]
 #[case::signal_net("net \"n\" {\n  outpin \"i\" O\n  inpin \"j\" I\n  pip T A -> B\n}\n")]
 #[case::constant_net_after_a_line("A\n\nnet \"n\" vcc {\n}\n")]
+#[case::comments(
+    "inst \"i\" S at X { # a\n  # b\n  A # c\n}\n\n\
+     net \"n\" { # d\n  outpin \"i\" O # e\n  # f\n  inpin \"j\" I # g\n  \
+     # h\n  pip T A -> B #i\n  #\n}\n"
+)]
+#[case::version_2(
+    r#"fasmpp 2
+design "top" part "p"
+
+inst "l0" SLICEL at SLICE_X64Y56 {
+  attr AFFMUX = O6
+  attr IO = "1.0"
+  attr ALUT.INIT = 64'hF0F0
+  lut ALUT O6 = A1 & ~A2 | A3 ^ (A4 | 0)
+  AFF.ZINI
+}
+
+net "n" {
+  route "l0" AQ -> INT_R_X41Y56 IMUX1 -> "l0" A3
+  route INT_R_X41Y56 LOGIC_OUTS4 -> SE6BEG0 -> through OLOGIC_X1Y51 D1 OQ -> "io" O
+}
+
+net "z" gnd {
+  route gnd -> INT_R_X41Y50 GFAN1 -> IMUX31
+}
+"#
+)]
+#[case::version_2_comments(
+    "fasmpp 2\ndesign \"d\" part \"p\"\n\ninst \"i\" S at X { # a\n  # b\n  attr A = B # c\n  \
+     lut A O = 1 # d\n  F # e\n}\n\nnet \"n\" vcc { # f\n  # g\n  route vcc -> T A # h\n  # i\n}\n"
+)]
+#[case::version_2_net_keeps_its_order(
+    "fasmpp 2\ndesign \"d\" part \"p\"\n\nnet \"n\" {\n  pip T A -> B\n  # c\n  \
+     inpin \"i\" I\n  route T A -> C\n  outpin \"i\" O\n}\n\nnet \"open\" {\n}\n"
+)]
 fn written_text_is_unchanged(#[case] text: &str) {
-    assert_eq!(parse_design(text).unwrap().to_string(), text);
+    let design = parse_design(text).unwrap();
+    assert_eq!(design.to_string(), text);
+    assert_eq!(parse_design(&design.to_string()).unwrap(), design);
 }
 
 #[rstest]
 #[case::blank_lines_inside_blocks(
     "fasmpp 1\n\ndesign \"a\" part \"b\"\nnet \"n\" {\n\n  outpin \"i\" O\n\n  # r\n}\n",
-    "fasmpp 1\ndesign \"a\" part \"b\"\n\nnet \"n\" {\n  outpin \"i\" O\n}\n"
+    "fasmpp 1\ndesign \"a\" part \"b\"\n\nnet \"n\" {\n  outpin \"i\" O\n  # r\n}\n"
 )]
 #[case::compact_spelling(
     "inst \"i\"S at X{ # r\n}\nnet \"n\"gnd{\n  pip T A->B # r\n}",
-    "inst \"i\" S at X {\n}\n\nnet \"n\" gnd {\n  pip T A -> B\n}\n"
+    "inst \"i\" S at X { # r\n}\n\nnet \"n\" gnd {\n  pip T A -> B # r\n}\n"
+)]
+#[case::version_1_groups_the_statements_of_a_net(
+    "net \"n\" {\n  outpin \"i\" O\n  pip T A -> B\n  inpin \"j\" I\n  pip T B -> C\n  inpin \"k\" I\n}\n",
+    "net \"n\" {\n  outpin \"i\" O\n  inpin \"j\" I\n  inpin \"k\" I\n  pip T A -> B\n  pip T B -> C\n}\n"
+)]
+#[case::version_1_comment_stays_before_its_statement(
+    "net \"n\" {\n  outpin \"i\" O\n  # a\n  pip T A -> B\n  # b\n  # c\n  inpin \"j\" I\n  # d\n}\n",
+    "net \"n\" {\n  outpin \"i\" O\n  # b\n  # c\n  inpin \"j\" I\n  # a\n  pip T A -> B\n  # d\n}\n"
+)]
+#[case::version_2_compact(
+    "fasmpp 02\ndesign \"d\"part\"p\"\ninst \"i\"S at X{\n  attr A.B=4'b0_1#c\n  \
+     attr C=\"O6\"\n  lut A O=~ (A1)&(A2|A3)\n}\nnet \"n\"{\n  route\"i\"O->T A->T B->U C\n}",
+    "fasmpp 2\ndesign \"d\" part \"p\"\n\ninst \"i\" S at X {\n  attr A.B = 4'b1 #c\n  \
+     attr C = O6\n  lut A O = ~A1 & (A2 | A3)\n}\n\nnet \"n\" {\n  route \"i\" O -> T A -> B -> U C\n}\n"
 )]
 fn other_spellings_are_normalised(#[case] text: &str, #[case] written: &str) {
     assert_eq!(parse_design(text).unwrap().to_string(), written);
@@ -186,4 +412,217 @@ fn a_name_is_one_that_survives_the_text(
     assert_eq!((is_name(text), survives(tile)), (name, name));
     let site = format!("inst \"i\" S at {text} {{\n}}\n");
     assert_eq!((is_site_name(text), survives(site)), (site_name, site_name));
+}
+
+fn plain(value: u32) -> SettingValue {
+    number(value, ValueFormat::Plain, None)
+}
+
+fn number(value: u32, format: ValueFormat, width: Option<u64>) -> SettingValue {
+    let bits = value.into();
+    SettingValue::Number(Number::new(Value { bits, format }, width).unwrap())
+}
+
+fn option(text: &str) -> SettingValue {
+    SettingValue::Option(text.into())
+}
+
+#[rstest]
+#[case::word("AFFMUX = O6", "AFFMUX", option("O6"))]
+#[case::dotted_name("IFF.ZINV_D.X = ON", "IFF.ZINV_D.X", option("ON"))]
+#[case::quoted("IO = \"1.0\"", "IO", option("1.0"))]
+#[case::quoted_number("N = \"42\"", "N", option("42"))]
+#[case::quoted_empty("N = \"\"", "N", option(""))]
+#[case::escaped("N = \"a\\\"\\\\ # b\"", "N", option("a\"\\ # b"))]
+#[case::decimal("N = 42", "N", plain(42))]
+#[case::hex("N = 64'hF0F0", "N", number(0xF0F0, ValueFormat::Hex, Some(64)))]
+#[case::hex_without_width("N = 'hF0", "N", number(0xF0, ValueFormat::Hex, None))]
+#[case::binary("N = 4'b101", "N", number(5, ValueFormat::Binary, Some(4)))]
+#[case::octal("N = 6'o17", "N", number(15, ValueFormat::Octal, Some(6)))]
+#[case::sized_decimal("N = 8'd42", "N", number(42, ValueFormat::Decimal, Some(8)))]
+fn setting_survives_the_text(#[case] text: &str, #[case] name: &str, #[case] value: SettingValue) {
+    let text = in_instance(V2, &format!("attr {text}"));
+    let expected = InstanceStatement::Setting(Setting {
+        name: name.into(),
+        value,
+        comment: None,
+        span: None,
+    });
+    assert_eq!(only_instance_statement(&text), expected);
+    assert_eq!(parse_design(&text).unwrap().to_string(), text);
+}
+
+#[rstest]
+#[case::attr_without_a_name("attr 5 = A", "'5' at line 5, column 8, expected a setting name")]
+#[case::attr_without_a_value(
+    "attr A =",
+    "end of line at line 5, column 11, expected an option, a quoted option or a number"
+)]
+#[case::attr_without_equals("attr A B", "'B' at line 5, column 10, expected =")]
+#[case::bare_dot(
+    "attr A = 1.0",
+    "'.' at line 5, column 13, expected the end of the line"
+)]
+#[case::lut_without_an_output("lut A = A1", "'=' at line 5, column 9, expected a name")]
+#[case::empty_function(
+    "lut A O =",
+    "end of line at line 5, column 12, expected a LUT input, `0`, `1`, `~` or `(`"
+)]
+#[case::operator_without_a_right_side(
+    "lut A O = A1 & # c",
+    "'#' at line 5, column 18, expected a LUT input, `0`, `1`, `~` or `(`"
+)]
+#[case::other_constant(
+    "lut A O = 10",
+    "'1' at line 5, column 13, expected a LUT input, `0`, `1`, `~` or `(`"
+)]
+#[case::open_parenthesis(
+    "lut A O = (A1 | A2",
+    "end of line at line 5, column 21, expected an operator or `)`"
+)]
+fn malformed_instance_statement_is_rejected(#[case] statement: &str, #[case] fault: &str) {
+    let error = parse_design(&in_instance(V2, statement)).unwrap_err();
+    assert_eq!(error.to_string(), format!("unexpected {fault}"));
+}
+
+#[rstest]
+#[case::too_wide(
+    ValueFormat::Hex,
+    4,
+    ValidationError::NumberTooWide { value: 16u8.into(), width: 4 }
+)]
+#[case::plain(ValueFormat::Plain, 8, ValidationError::PlainWithWidth { width: 8 })]
+fn number_that_no_text_gives_is_rejected(
+    #[case] format: ValueFormat,
+    #[case] width: u64,
+    #[case] error: ValidationError,
+) {
+    let bits = 16u8.into();
+    assert_eq!(Number::new(Value { bits, format }, Some(width)), Err(error));
+}
+
+#[test]
+fn setting_wider_than_its_declared_width_is_rejected() {
+    let error = parse_design(&in_instance(V2, "attr A = 4'h10")).unwrap_err();
+    let (value, width) = (16u8.into(), 4);
+    let expected = ValidationError::NumberTooWide { value, width };
+    assert_eq!(
+        error,
+        ParseError::Invalid {
+            line: 5,
+            error: expected
+        }
+    );
+}
+
+fn input(name: &str) -> Box<Expression> {
+    Box::new(Expression::Input(name.into()))
+}
+
+#[rstest]
+#[case::constant("0", Expression::Constant(false))]
+#[case::operators_from_tight_to_loose(
+    "~A | B ^ C & D",
+    Or(
+        Box::new(Not(input("A"))),
+        Box::new(Xor(input("B"), Box::new(And(input("C"), input("D")))))
+    )
+)]
+#[case::and_groups_from_the_left(
+    "A & B & C",
+    And(Box::new(And(input("A"), input("B"))), input("C"))
+)]
+#[case::xor_groups_from_the_left(
+    "A ^ B ^ C",
+    Xor(Box::new(Xor(input("A"), input("B"))), input("C"))
+)]
+#[case::or_groups_from_the_left("A | B | C", Or(Box::new(Or(input("A"), input("B"))), input("C")))]
+#[case::and_on_the_right("A & (B & C)", And(input("A"), Box::new(And(input("B"), input("C")))))]
+#[case::xor_on_the_right("A ^ (B ^ C)", Xor(input("A"), Box::new(Xor(input("B"), input("C")))))]
+#[case::or_on_the_right("A | (B | C)", Or(input("A"), Box::new(Or(input("B"), input("C")))))]
+#[case::or_inside_and(
+    "(A | B) & 1",
+    And(
+        Box::new(Or(input("A"), input("B"))),
+        Box::new(Expression::Constant(true))
+    )
+)]
+#[case::xor_inside_and("A & (B ^ C)", And(input("A"), Box::new(Xor(input("B"), input("C")))))]
+#[case::or_inside_xor("(A | B) ^ C", Xor(Box::new(Or(input("A"), input("B"))), input("C")))]
+#[case::not_of_a_pair("~(A & B)", Not(Box::new(And(input("A"), input("B")))))]
+#[case::double_not("~~A", Not(Box::new(Not(input("A")))))]
+fn function_survives_the_text(#[case] function: &str, #[case] expected: Expression) {
+    let text = in_instance(V2, &format!("lut L O = {function}"));
+    let InstanceStatement::Lut(lut) = only_instance_statement(&text) else {
+        panic!("{text}")
+    };
+    assert_eq!(lut.function, expected);
+    assert_eq!(parse_design(&text).unwrap().to_string(), text);
+}
+
+#[rstest]
+#[case::wire_after_a_pin_and_a_through(
+    "route T A -> \"i\" P -> through X1Y2.A I O -> B",
+    RouteStart::Wire(WireName { tile: "T".into(), wire: "A".into() }),
+    vec![Step::Pin(pin("i", "P")), through("X1Y2.A", "I", "O"), wire(None, "B")]
+)]
+#[case::tile_called_through(
+    "route through A -> through B C D -> through E -> through -> U F",
+    RouteStart::Wire(WireName { tile: "through".into(), wire: "A".into() }),
+    vec![through("B", "C", "D"), wire(Some("through"), "E"), wire(None, "through"), wire(Some("U"), "F")]
+)]
+#[case::tile_called_through_last(
+    "route \"i\" O -> through A",
+    RouteStart::Pin(pin("i", "O")),
+    vec![wire(Some("through"), "A")]
+)]
+#[case::constant("route vcc -> T A", RouteStart::Constant(Constant::Vcc), vec![wire(Some("T"), "A")])]
+#[case::tile_called_gnd(
+    "route gnd A -> gnd",
+    RouteStart::Wire(WireName { tile: "gnd".into(), wire: "A".into() }),
+    vec![wire(None, "gnd")]
+)]
+fn route_becomes_steps(
+    #[case] text: &str,
+    #[case] start: RouteStart,
+    #[case] steps: Vec<Step>,
+    #[values("", "   # c")] end: &str,
+) {
+    assert_eq!(only_route(&format!("{text}{end}")), Route { start, steps });
+}
+
+const NO_TILE: &str = "expected a wire name, because the first wire of a route needs its tile, \
+                       as in `TILE WIRE`";
+
+#[rstest]
+#[case::no_step("route \"i\" O", "end of line at line 5, column 14, expected ->")]
+#[case::no_start("route -> T A", "'-' at line 5, column 9, expected a pin or a tile")]
+#[case::arrow_without_a_step(
+    "route T A -> B ->",
+    "end of line at line 5, column 20, expected a pin, a wire or `through`"
+)]
+#[case::start_without_a_tile("route A -> T B", &format!("'-' at line 5, column 11, {NO_TILE}"))]
+#[case::step_without_a_tile(
+    "route \"i\" O -> A -> T B",
+    &format!("'-' at line 5, column 20, {NO_TILE}")
+)]
+#[case::last_step_without_a_tile(
+    "route gnd -> through X I O -> A",
+    &format!("end of line at line 5, column 34, {NO_TILE}")
+)]
+#[case::through_without_an_exit(
+    "route T A -> through X I",
+    "end of line at line 5, column 27, expected a name"
+)]
+#[case::three_names(
+    "route T A -> U B C",
+    "'C' at line 5, column 20, expected the end of the line"
+)]
+#[case::unknown_statement(
+    "routes T A -> B",
+    "'r' at line 5, column 3, expected `outpin`, `inpin`, `pip`, `route` or `}`"
+)]
+fn malformed_net_statement_is_rejected(#[case] statement: &str, #[case] fault: &str) {
+    let error = parse_design(&in_net(V2, statement)).unwrap_err();
+    assert_eq!(error.to_string(), format!("unexpected {fault}"));
 }

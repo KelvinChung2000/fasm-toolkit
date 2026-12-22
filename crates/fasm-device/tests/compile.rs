@@ -1,4 +1,5 @@
-use fasm_device::{DesignError, Device, compile};
+use fasm::{Constant, Item, Net};
+use fasm_device::{DesignError, Device, compile, occupy};
 use himbaechel_chipdb::chipdb::FormatVersion;
 use rstest::{fixture, rstest};
 
@@ -219,4 +220,76 @@ X1Y0.IN.I0
 # net d
 "
     );
+}
+
+#[fixture]
+fn source_first_device() -> Device {
+    Device::from_bytes(&source_first::file(FormatVersion::V6)).unwrap()
+}
+
+const VERSION_2_FAULT: &str = "FASM++ 2 does not compile yet. Write the design as FASM++ 1, with \
+                               `outpin`, `inpin` and `pip` in nets and FASM features in instances";
+
+#[rstest]
+#[case::two_tile(
+    device(FormatVersion::V6),
+    "part \"part-1\"\ninst \"i\" SLICEL at SLICE_X2Y0 {\n  attr TYPO = 1\n  lut TYPO O = A1\n}\n"
+)]
+#[case::source_first(
+    source_first_device(),
+    "part \"part-a\"\nnet \"n\" {\n  route X0Y0 TYPO -> TYPO\n}\nX0Y0.TYPO\n"
+)]
+#[case::other_part(source_first_device(), "part \"typo\"\n")]
+fn version_2_is_one_fault(#[case] device: Device, #[case] text: &str) {
+    let text = format!("fasmpp 2\ndesign \"d\" {text}");
+    let design = fasm::parse_design(&text).unwrap();
+    let compiled = compile(&design, &device).unwrap_err();
+    assert_eq!(compiled.to_string(), VERSION_2_FAULT);
+    assert_eq!(occupy(&design, &device).err(), Some(compiled));
+}
+
+#[rstest]
+#[case::two_tile(device(FormatVersion::V6), "SLICEL at SLICE_X2Y0")]
+#[case::source_first(source_first_device(), "FF at X0Y0.A.FF")]
+fn version_2_statement_in_a_version_1_design_is_a_fault(
+    #[case] device: Device,
+    #[case] site: &str,
+) {
+    let mut design = fasm::parse_design(&format!(
+        "fasmpp 2\ndesign \"d\" part \"p\"\ninst \"i\" {site} {{\n  attr A = B\n  \
+         lut A O = A1\n}}\nnet \"n\" gnd {{\n  route gnd -> T A\n}}\n"
+    ))
+    .unwrap();
+    design.header = None;
+    let error = compile(&design, &device).unwrap_err();
+    let expected = [4, 5, 8].map(|line| format!("line {line}: {VERSION_2_FAULT}"));
+    assert_eq!(error.to_string(), expected.join("\n"));
+}
+
+#[rstest]
+#[case::none(|net: &mut Net| net.statements.clear(), 0)]
+#[case::two_outpins(|net: &mut Net| net.statements.extend(net.statements.clone()), 2)]
+#[case::outpin_and_constant(|net: &mut Net| net.constant = Some(Constant::Vcc), 2)]
+fn net_without_exactly_one_driver_is_a_fault(
+    #[values(
+        (device(FormatVersion::V6), "SLICEL at SLICE_X2Y0", "AQ"),
+        (source_first_device(), "FF at X0Y0.A.FF", "Q")
+    )]
+    fabric: (Device, &str, &str),
+    #[case] edit: fn(&mut Net),
+    #[case] drivers: usize,
+) {
+    let (device, site, pin) = fabric;
+    let text = format!("inst \"i\" {site} {{\n}}\nnet \"n\" {{\n  outpin \"i\" {pin}\n}}\n");
+    let mut design = fasm::parse_design(&text).unwrap();
+    assert!(compile(&design, &device).is_ok());
+    let Item::Net(net) = &mut design.items[1] else {
+        panic!("{text}")
+    };
+    edit(net);
+    let expected = format!(
+        "line 3: net 'n' has {drivers} drivers. Give it one outpin, or make it a gnd or vcc net"
+    );
+    assert_eq!(compile(&design, &device).unwrap_err().to_string(), expected);
+    assert!(occupy(&design, &device).is_err());
 }

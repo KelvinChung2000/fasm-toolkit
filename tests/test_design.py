@@ -1,6 +1,7 @@
 """FASM++ parsing and compilation."""
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -18,12 +19,32 @@ from fasm_toolkit import (
     Instance,
     Net,
     Pin,
-    Pip,
+    PipName,
+    ValueFormat,
+    Version,
     compile_design,
+    occupy,
     parse_design,
     parse_string,
 )
 from fasm_toolkit.cli import app
+from fasm_toolkit.design import (
+    And,
+    Inpin,
+    Input,
+    Lut,
+    NetStatement,
+    Not,
+    Number,
+    Or,
+    Outpin,
+    Route,
+    Setting,
+    Through,
+    WireName,
+    WireStep,
+    Xor,
+)
 
 _DESIGN = """\
 fasmpp 1
@@ -82,24 +103,175 @@ def test_statements_become_typed_items() -> None:
         'net "zero" gnd {\n  inpin "a\\"b" A1\n  pip T X -> Y\n}\n'
     )
     assert design == Design(
-        header=Header(name="top", part="p"),
+        header=Header(version=Version.V1, name="top", part="p"),
         items=(
             Instance(
                 name='a"b',
                 site_type="SLICEL",
                 site="SLICE_X0Y0",
-                lines=parse_string("AFF.ZINI").lines,
+                statements=parse_string("AFF.ZINI").lines,
                 line=3,
             ),
             Net(
                 name="zero",
-                source=Constant.GND,
-                sinks=(Pin(instance='a"b', name="A1", line=7),),
-                pips=(Pip(tile="T", source="X", destination="Y", line=8),),
+                constant=Constant.GND,
+                statements=(
+                    NetStatement(Inpin(Pin(instance='a"b', name="A1")), line=7),
+                    NetStatement(
+                        PipName(tile="T", source="X", destination="Y"), line=8
+                    ),
+                ),
                 line=6,
             ),
         ),
     )
+
+
+_VERSION_2 = """\
+fasmpp 2
+design "top" part "p"
+
+TOP.FEATURE
+
+inst "l0" SLICEL at SLICE_X64Y56 { # logic
+  attr AFFMUX = O6
+  attr IO = "1.0" # volts
+  attr ALUT.INIT = 64'hF0F0
+  attr DELAY = 3
+  lut ALUT O6 = A1 & ~A2 | A3 ^ (A4 | 0) # one
+  # own line
+  AFF.ZINI
+}
+
+net "n" { # data
+  route INT_R_X41Y56 LOGIC_OUTS4 -> SE6BEG0 -> through OLOGIC_X1Y51 D1 OQ -> "io" O
+  # branch
+  outpin "l0" AQ # driver
+  inpin "l0" A3
+  pip INT_R_X41Y56 A -> B
+  route "l0" AQ -> INT_R_X41Y57 A
+}
+
+net "z" gnd {
+  route gnd -> INT_R_X41Y50 GFAN1
+}
+"""
+
+
+def test_version_2_statements_become_typed_items() -> None:
+    design = parse_design(_VERSION_2)
+    q, a3 = Pin(instance="l0", name="AQ"), Pin(instance="l0", name="A3")
+    pip = PipName(tile="INT_R_X41Y56", source="A", destination="B")
+    a4_or_0 = Or(Input("A4"), False)
+    instance = Instance(
+        name="l0",
+        site_type="SLICEL",
+        site="SLICE_X64Y56",
+        comment=" logic",
+        statements=(
+            Setting("AFFMUX", "O6"),
+            Setting("IO", "1.0", comment=" volts"),
+            Setting("ALUT.INIT", Number(0xF0F0, ValueFormat.VERILOG_HEX, width=64)),
+            Setting("DELAY", Number(3)),
+            Lut(
+                "ALUT",
+                "O6",
+                Or(And(Input("A1"), Not(Input("A2"))), Xor(Input("A3"), a4_or_0)),
+                comment=" one",
+            ),
+            *parse_string("# own line\nAFF.ZINI").lines,
+        ),
+    )
+    data = Net(
+        name="n",
+        constant=None,
+        comment=" data",
+        statements=(
+            NetStatement(
+                Route(
+                    start=WireName(tile="INT_R_X41Y56", wire="LOGIC_OUTS4"),
+                    steps=(
+                        WireStep(tile=None, wire="SE6BEG0"),
+                        Through(site="OLOGIC_X1Y51", entry="D1", exit="OQ"),
+                        Pin(instance="io", name="O"),
+                    ),
+                )
+            ),
+            NetStatement(None, comment=" branch"),
+            NetStatement(Outpin(q), comment=" driver"),
+            NetStatement(Inpin(a3)),
+            NetStatement(pip),
+            NetStatement(Route(start=q, steps=(WireStep("INT_R_X41Y57", "A"),))),
+        ),
+    )
+    zero = Route(start=Constant.GND, steps=(WireStep("INT_R_X41Y50", "GFAN1"),))
+    assert design == Design(
+        header=Header(version=Version.V2, name="top", part="p"),
+        items=(
+            *parse_string("TOP.FEATURE").lines,
+            instance,
+            data,
+            Net(name="z", constant=Constant.GND, statements=(NetStatement(zero),)),
+        ),
+    )
+    assert design.to_string() == _VERSION_2
+
+
+def test_version_2_statements_keep_their_lines() -> None:
+    _, instance, data, _ = parse_design(_VERSION_2).items
+    assert isinstance(instance, Instance)
+    assert isinstance(data, Net)
+    settings = [s.line for s in instance.statements if isinstance(s, Setting | Lut)]
+    assert (instance.line, settings) == (6, [7, 8, 9, 10, 11])
+    assert (data.line, [s.line for s in data.statements]) == (16, [*range(17, 23)])
+
+
+def test_properties_pick_what_version_1_has() -> None:
+    _, instance, data, zero = parse_design(_VERSION_2).items
+    assert isinstance(instance, Instance)
+    assert isinstance(data, Net)
+    assert isinstance(zero, Net)
+    assert instance.lines == parse_string("# own line\nAFF.ZINI").lines
+    assert data.source == Pin(instance="l0", name="AQ")
+    assert data.sinks == (Pin(instance="l0", name="A3"),)
+    assert data.pips == (PipName(tile="INT_R_X41Y56", source="A", destination="B"),)
+    assert (zero.source, zero.sinks, zero.pips) == (Constant.GND, (), ())
+    assert Net(name="open", constant=None, statements=()).source is None
+
+
+@pytest.mark.parametrize(
+    ("statement", "error", "message"),
+    [
+        (
+            Setting("A", Number(16, ValueFormat.VERILOG_HEX, width=4)),
+            FasmValidationError,
+            "16 does not fit in its declared width 4",
+        ),
+        (
+            Setting("A", Number(1, width=4)),
+            FasmValidationError,
+            "cannot declare the width 4",
+        ),
+        (Setting("A", 1), TypeError, "is not a str or a Number"),
+        (Lut("A", "O", "A1"), TypeError, "is not an expression"),
+    ],
+)
+def test_statement_that_no_text_gives_is_not_written(
+    statement: Setting | Lut, error: type[Exception], message: str
+) -> None:
+    instance = Instance(name="i", site_type="S", site="X", statements=(statement,))
+    with pytest.raises(error, match=message):
+        Design(header=None, items=(instance,)).to_string()
+
+
+@pytest.mark.parametrize("fabric", ["device", "source_first"])
+@pytest.mark.parametrize("use", [compile_design, occupy])
+def test_version_2_does_not_compile_yet(
+    request: pytest.FixtureRequest, fabric: str, use: Callable[..., object]
+) -> None:
+    with pytest.raises(DesignError, match=r"FASM\+\+ 2 does not compile") as caught:
+        use(parse_design(_VERSION_2), device=request.getfixturevalue(fabric))
+    assert [fault.line for fault in caught.value.diagnostics] == [None]
 
 
 @pytest.mark.parametrize(
@@ -117,8 +289,8 @@ def test_malformed_statements_are_rejected(text: str) -> None:
 
 
 def test_unknown_version_is_rejected() -> None:
-    with pytest.raises(FasmValidationError, match="version 2"):
-        parse_design('fasmpp 2\ndesign "a" part "b"\n')
+    with pytest.raises(FasmValidationError, match="version 3"):
+        parse_design('fasmpp 3\ndesign "a" part "b"\n')
 
 
 def test_design_compiles_to_fasm(device: Device) -> None:

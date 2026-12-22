@@ -1,3 +1,4 @@
+use crate::design::Version;
 use num_bigint::BigUint;
 use thiserror::Error;
 
@@ -32,9 +33,14 @@ pub enum ValidationError {
         "annotation {name} has an unescaped value {value:?}; build it with Annotation::from_text"
     )]
     UnescapedAnnotation { name: String, value: String },
+    #[error("value {value} does not fit in its declared width {width}. Declare a larger width")]
+    NumberTooWide { value: BigUint, width: u64 },
+    #[error("a plain decimal cannot declare the width {width}. Use a format with a radix")]
+    PlainWithWidth { width: u64 },
     #[error(
-        "FASM++ version {version} is not supported, only {}",
-        crate::design::VERSION
+        "FASM++ version {version} is not supported, only {} and {}",
+        Version::V1,
+        Version::V2
     )]
     UnsupportedVersion { version: String },
 }

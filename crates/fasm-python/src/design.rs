@@ -1,18 +1,40 @@
+use crate::FasmValidationError;
 use crate::convert::{LineTypes, read_line};
-use fasm::{Constant, Design, Driver, Header, Instance, Item, Net, Pin, Pip, PipName, Span};
+use fasm::{
+    Constant, Design, Expression, Header, Instance, InstanceStatement, Item, LineStatement, Lut,
+    Net, NetStatement, NetStatementKind, Number, Pin, PipName, Route, RouteStart, Setting,
+    SettingValue, Span, Step, Value, Version, WireName,
+};
+use pyo3::exceptions::PyTypeError;
 use pyo3::intern;
 use pyo3::prelude::*;
-use pyo3::types::PyTuple;
+use pyo3::types::{PyBool, PyString, PyTuple};
 
-/// The Python FASM++ classes and the members of `Constant`.
+/// The Python FASM++ classes and the members of `Version` and `Constant`.
 pub struct DesignTypes<'py> {
     pub lines: LineTypes<'py>,
     header: Bound<'py, PyAny>,
     instance: Bound<'py, PyAny>,
-    pin: Bound<'py, PyAny>,
-    pip: Bound<'py, PyAny>,
+    setting: Bound<'py, PyAny>,
+    number: Bound<'py, PyAny>,
+    lut: Bound<'py, PyAny>,
+    input: Bound<'py, PyAny>,
+    not: Bound<'py, PyAny>,
+    and: Bound<'py, PyAny>,
+    xor: Bound<'py, PyAny>,
+    or: Bound<'py, PyAny>,
     net: Bound<'py, PyAny>,
+    net_statement: Bound<'py, PyAny>,
+    outpin: Bound<'py, PyAny>,
+    inpin: Bound<'py, PyAny>,
+    pin: Bound<'py, PyAny>,
+    pip_name: Bound<'py, PyAny>,
+    route: Bound<'py, PyAny>,
+    wire_name: Bound<'py, PyAny>,
+    wire_step: Bound<'py, PyAny>,
+    through: Bound<'py, PyAny>,
     design: Bound<'py, PyAny>,
+    versions: [(Version, Bound<'py, PyAny>); 2],
     gnd: Bound<'py, PyAny>,
     vcc: Bound<'py, PyAny>,
 }
@@ -21,8 +43,8 @@ fn line_of(span: &Option<Span>) -> Option<usize> {
     span.as_ref().map(|span| span.line)
 }
 
-fn span_at(line: Option<usize>) -> Option<Span> {
-    line.map(|line| Span { line, bytes: None })
+fn unexpected(source: &Bound<'_, PyAny>, wanted: &str) -> PyErr {
+    PyTypeError::new_err(format!("{source:?} is not {wanted}"))
 }
 
 impl<'py> DesignTypes<'py> {
@@ -30,14 +52,34 @@ impl<'py> DesignTypes<'py> {
         let design = py.import(intern!(py, "fasm_toolkit.design"))?;
         let device = py.import(intern!(py, "fasm_toolkit.device"))?;
         let constant = device.getattr(intern!(py, "Constant"))?;
+        let version = design.getattr(intern!(py, "Version"))?;
         Ok(Self {
             lines: LineTypes::load(py)?,
             header: design.getattr(intern!(py, "Header"))?,
             instance: design.getattr(intern!(py, "Instance"))?,
-            pin: design.getattr(intern!(py, "Pin"))?,
-            pip: design.getattr(intern!(py, "Pip"))?,
+            setting: design.getattr(intern!(py, "Setting"))?,
+            number: design.getattr(intern!(py, "Number"))?,
+            lut: design.getattr(intern!(py, "Lut"))?,
+            input: design.getattr(intern!(py, "Input"))?,
+            not: design.getattr(intern!(py, "Not"))?,
+            and: design.getattr(intern!(py, "And"))?,
+            xor: design.getattr(intern!(py, "Xor"))?,
+            or: design.getattr(intern!(py, "Or"))?,
             net: design.getattr(intern!(py, "Net"))?,
+            net_statement: design.getattr(intern!(py, "NetStatement"))?,
+            outpin: design.getattr(intern!(py, "Outpin"))?,
+            inpin: design.getattr(intern!(py, "Inpin"))?,
+            pin: design.getattr(intern!(py, "Pin"))?,
+            pip_name: device.getattr(intern!(py, "PipName"))?,
+            route: design.getattr(intern!(py, "Route"))?,
+            wire_name: design.getattr(intern!(py, "WireName"))?,
+            wire_step: design.getattr(intern!(py, "WireStep"))?,
+            through: design.getattr(intern!(py, "Through"))?,
             design: design.getattr(intern!(py, "Design"))?,
+            versions: [
+                (Version::V1, version.getattr(intern!(py, "V1"))?),
+                (Version::V2, version.getattr(intern!(py, "V2"))?),
+            ],
             gnd: constant.getattr(intern!(py, "GND"))?,
             vcc: constant.getattr(intern!(py, "VCC"))?,
         })
@@ -50,147 +92,359 @@ impl<'py> DesignTypes<'py> {
         }
     }
 
+    fn version(&self, version: Version) -> &Bound<'py, PyAny> {
+        (self.versions.iter())
+            .find_map(|(known, member)| (*known == version).then_some(member))
+            .expect("every version has a member")
+    }
+
+    fn tuple<T>(
+        &self,
+        parts: &[T],
+        convert: impl Fn(&T) -> PyResult<Bound<'py, PyAny>>,
+    ) -> PyResult<Bound<'py, PyTuple>> {
+        let parts: Vec<_> = parts.iter().map(convert).collect::<PyResult<_>>()?;
+        PyTuple::new(self.design.py(), parts)
+    }
+
     pub fn design(&self, design: &Design) -> PyResult<Bound<'py, PyAny>> {
-        let header = design
-            .header
-            .as_ref()
-            .map(|header| self.header.call1((&header.name, &header.part)))
+        let header = (design.header.as_ref())
+            .map(|header| {
+                let version = self.version(header.version);
+                self.header.call1((version, &header.name, &header.part))
+            })
             .transpose()?;
-        let items: Vec<_> = design
-            .items
-            .iter()
-            .map(|item| self.item(item))
-            .collect::<PyResult<_>>()?;
-        let items = PyTuple::new(self.design.py(), items)?;
+        let items = self.tuple(&design.items, |item| match item {
+            Item::Line(statement) => self.lines.line(&statement.line),
+            Item::Instance(instance) => self.instance(instance),
+            Item::Net(net) => self.net(net),
+        })?;
         self.design.call1((header, items))
     }
 
-    fn item(&self, item: &Item) -> PyResult<Bound<'py, PyAny>> {
-        match item {
-            Item::Line(line) => self.lines.line(line),
-            Item::Instance(instance) => {
-                let lines: Vec<_> = (instance.lines.iter())
-                    .map(|line| self.lines.line(line))
-                    .collect::<PyResult<_>>()?;
-                self.instance.call1((
-                    &instance.name,
-                    &instance.site_type,
-                    &instance.site,
-                    PyTuple::new(self.instance.py(), lines)?,
-                    line_of(&instance.span),
-                ))
+    fn instance(&self, instance: &Instance) -> PyResult<Bound<'py, PyAny>> {
+        let statements = self.tuple(&instance.statements, |statement| match statement {
+            InstanceStatement::Line(statement) => self.lines.line(&statement.line),
+            InstanceStatement::Setting(setting) => self.setting(setting),
+            InstanceStatement::Lut(lut) => self.lut.call1((
+                &lut.name,
+                &lut.output,
+                self.expression(&lut.function)?,
+                &lut.comment,
+                line_of(&lut.span),
+            )),
+        })?;
+        self.instance.call1((
+            &instance.name,
+            &instance.site_type,
+            &instance.site,
+            statements,
+            &instance.comment,
+            line_of(&instance.span),
+        ))
+    }
+
+    fn setting(&self, setting: &Setting) -> PyResult<Bound<'py, PyAny>> {
+        let value = match &setting.value {
+            SettingValue::Option(option) => PyString::new(self.setting.py(), option).into_any(),
+            SettingValue::Number(number) => {
+                let value = number.value();
+                let format = self.lines.format_member(value.format);
+                self.number.call1((&value.bits, format, number.width()))?
             }
-            Item::Net(net) => self.net(net),
-        }
+        };
+        let line = line_of(&setting.span);
+        self.setting
+            .call1((&setting.name, value, &setting.comment, line))
+    }
+
+    fn expression(&self, expression: &Expression) -> PyResult<Bound<'py, PyAny>> {
+        let (operator, left, right) = match expression {
+            Expression::Constant(value) => {
+                return Ok(PyBool::new(self.input.py(), *value).to_owned().into_any());
+            }
+            Expression::Input(name) => return self.input.call1((name,)),
+            Expression::Not(operand) => return self.not.call1((self.expression(operand)?,)),
+            Expression::And(left, right) => (&self.and, left, right),
+            Expression::Xor(left, right) => (&self.xor, left, right),
+            Expression::Or(left, right) => (&self.or, left, right),
+        };
+        operator.call1((self.expression(left)?, self.expression(right)?))
     }
 
     fn net(&self, net: &Net) -> PyResult<Bound<'py, PyAny>> {
-        let py = self.net.py();
-        let source = match &net.driver {
-            Driver::Pin(pin) => self.pin(pin)?,
-            Driver::Constant(constant) => self.constant(*constant).clone(),
-        };
-        let sinks: Vec<_> = net
-            .sinks
-            .iter()
-            .map(|pin| self.pin(pin))
-            .collect::<PyResult<_>>()?;
-        let pips: Vec<_> = (net.pips.iter())
-            .map(|pip| {
-                let PipName {
-                    tile,
-                    source,
-                    destination,
-                } = &pip.name;
-                self.pip
-                    .call1((tile, source, destination, line_of(&pip.span)))
-            })
-            .collect::<PyResult<_>>()?;
+        let statements = self.tuple(&net.statements, |statement| {
+            let kind = (statement.kind.as_ref())
+                .map(|kind| self.net_statement_kind(kind))
+                .transpose()?;
+            let line = line_of(&statement.span);
+            self.net_statement.call1((kind, &statement.comment, line))
+        })?;
         self.net.call1((
             &net.name,
-            source,
-            PyTuple::new(py, sinks)?,
-            PyTuple::new(py, pips)?,
+            net.constant.map(|constant| self.constant(constant)),
+            statements,
+            &net.comment,
             line_of(&net.span),
         ))
     }
 
+    fn net_statement_kind(&self, kind: &NetStatementKind) -> PyResult<Bound<'py, PyAny>> {
+        match kind {
+            NetStatementKind::Outpin(pin) => self.outpin.call1((self.pin(pin)?,)),
+            NetStatementKind::Inpin(pin) => self.inpin.call1((self.pin(pin)?,)),
+            NetStatementKind::Pip(pip) => {
+                self.pip_name
+                    .call1((&pip.tile, &pip.source, &pip.destination))
+            }
+            NetStatementKind::Route(route) => {
+                let start = match &route.start {
+                    RouteStart::Pin(pin) => self.pin(pin)?,
+                    RouteStart::Wire(wire) => self.wire_name.call1((&wire.tile, &wire.wire))?,
+                    RouteStart::Constant(constant) => self.constant(*constant).clone(),
+                };
+                let steps = self.tuple(&route.steps, |step| match step {
+                    Step::Pin(pin) => self.pin(pin),
+                    Step::Wire { tile, wire } => self.wire_step.call1((tile, wire)),
+                    Step::Through { site, entry, exit } => self.through.call1((site, entry, exit)),
+                })?;
+                self.route.call1((start, steps))
+            }
+        }
+    }
+
     fn pin(&self, pin: &Pin) -> PyResult<Bound<'py, PyAny>> {
-        self.pin
-            .call1((&pin.instance, &pin.name, line_of(&pin.span)))
+        self.pin.call1((&pin.instance, &pin.name))
     }
 
     pub fn read_design(&self, source: &Bound<'py, PyAny>) -> PyResult<Design> {
         let py = source.py();
-        let header = source.getattr(intern!(py, "header"))?;
-        let header = if header.is_none() {
-            None
-        } else {
-            Some(Header {
-                name: header.getattr(intern!(py, "name"))?.extract()?,
-                part: header.getattr(intern!(py, "part"))?.extract()?,
-            })
-        };
-        let items = (source.getattr(intern!(py, "items"))?.try_iter()?)
-            .map(|item| self.read_item(&item?))
-            .collect::<PyResult<_>>()?;
-        Ok(Design { header, items })
+        let header: Option<Bound<'py, PyAny>> = source.getattr(intern!(py, "header"))?.extract()?;
+        Ok(Design {
+            header: header.map(|header| self.read_header(&header)).transpose()?,
+            items: read_all(source, intern!(py, "items"), |item| self.read_item(item))?,
+        })
+    }
+
+    fn read_header(&self, source: &Bound<'py, PyAny>) -> PyResult<Header> {
+        let py = source.py();
+        let member = source.getattr(intern!(py, "version"))?;
+        let version = (self.versions.iter())
+            .find_map(|(version, known)| known.is(&member).then_some(*version))
+            .ok_or_else(|| unexpected(&member, "a Version"))?;
+        Ok(Header {
+            version,
+            name: source.getattr(intern!(py, "name"))?.extract()?,
+            part: source.getattr(intern!(py, "part"))?.extract()?,
+        })
     }
 
     fn read_item(&self, source: &Bound<'py, PyAny>) -> PyResult<Item> {
-        let py = source.py();
         if source.is_instance(&self.instance)? {
-            let lines = (source.getattr(intern!(py, "lines"))?.try_iter()?)
-                .map(|line| read_line(&self.lines, &line?))
-                .collect::<PyResult<_>>()?;
-            return Ok(Item::Instance(Instance {
-                name: source.getattr(intern!(py, "name"))?.extract()?,
-                site_type: source.getattr(intern!(py, "site_type"))?.extract()?,
-                site: source.getattr(intern!(py, "site"))?.extract()?,
-                lines,
-                span: read_span(source)?,
-            }));
+            return Ok(Item::Instance(self.read_instance(source)?));
         }
         if source.is_instance(&self.net)? {
             return Ok(Item::Net(self.read_net(source)?));
         }
-        Ok(Item::Line(read_line(&self.lines, source)?))
+        Ok(Item::Line(self.read_line_statement(source)?))
+    }
+
+    fn read_line_statement(&self, source: &Bound<'py, PyAny>) -> PyResult<LineStatement> {
+        read_line(&self.lines, source).map(LineStatement::from)
+    }
+
+    fn read_instance(&self, source: &Bound<'py, PyAny>) -> PyResult<Instance> {
+        let py = source.py();
+        Ok(Instance {
+            name: source.getattr(intern!(py, "name"))?.extract()?,
+            site_type: source.getattr(intern!(py, "site_type"))?.extract()?,
+            site: source.getattr(intern!(py, "site"))?.extract()?,
+            comment: source.getattr(intern!(py, "comment"))?.extract()?,
+            statements: read_all(source, intern!(py, "statements"), |statement| {
+                self.read_instance_statement(statement)
+            })?,
+            span: read_span(source)?,
+        })
+    }
+
+    fn read_instance_statement(&self, source: &Bound<'py, PyAny>) -> PyResult<InstanceStatement> {
+        let py = source.py();
+        if source.is_instance(&self.setting)? {
+            return Ok(InstanceStatement::Setting(Setting {
+                name: source.getattr(intern!(py, "name"))?.extract()?,
+                value: self.read_setting_value(&source.getattr(intern!(py, "value"))?)?,
+                comment: source.getattr(intern!(py, "comment"))?.extract()?,
+                span: read_span(source)?,
+            }));
+        }
+        if source.is_instance(&self.lut)? {
+            return Ok(InstanceStatement::Lut(Lut {
+                name: source.getattr(intern!(py, "name"))?.extract()?,
+                output: source.getattr(intern!(py, "output"))?.extract()?,
+                function: self.read_expression(&source.getattr(intern!(py, "function"))?)?,
+                comment: source.getattr(intern!(py, "comment"))?.extract()?,
+                span: read_span(source)?,
+            }));
+        }
+        Ok(InstanceStatement::Line(self.read_line_statement(source)?))
+    }
+
+    fn read_setting_value(&self, source: &Bound<'py, PyAny>) -> PyResult<SettingValue> {
+        let py = source.py();
+        if let Ok(option) = source.cast::<PyString>() {
+            return Ok(SettingValue::Option(option.extract()?));
+        }
+        if !source.is_instance(&self.number)? {
+            return Err(unexpected(source, "a str or a Number"));
+        }
+        let format = source.getattr(intern!(py, "value_format"))?;
+        let value = Value {
+            bits: source.getattr(intern!(py, "value"))?.extract()?,
+            format: self.lines.read_format(&format)?,
+        };
+        Number::new(value, source.getattr(intern!(py, "width"))?.extract()?)
+            .map(SettingValue::Number)
+            .map_err(|error| FasmValidationError::new_err(error.to_string()))
+    }
+
+    fn read_expression(&self, source: &Bound<'py, PyAny>) -> PyResult<Expression> {
+        let py = source.py();
+        if let Ok(value) = source.cast::<PyBool>() {
+            return Ok(Expression::Constant(value.is_true()));
+        }
+        if source.is_instance(&self.input)? {
+            let name = source.getattr(intern!(py, "name"))?.extract()?;
+            return Ok(Expression::Input(name));
+        }
+        let operand = |name| self.read_expression(&source.getattr(name)?).map(Box::new);
+        if source.is_instance(&self.not)? {
+            return Ok(Expression::Not(operand(intern!(py, "operand"))?));
+        }
+        let operators = [
+            (&self.and, Expression::And as fn(_, _) -> _),
+            (&self.xor, Expression::Xor),
+            (&self.or, Expression::Or),
+        ];
+        for (class, join) in operators {
+            if source.is_instance(class)? {
+                let left = operand(intern!(py, "left"))?;
+                return Ok(join(left, operand(intern!(py, "right"))?));
+            }
+        }
+        Err(unexpected(source, "an expression"))
+    }
+
+    fn read_constant(&self, source: &Bound<'py, PyAny>) -> Option<Constant> {
+        [Constant::Gnd, Constant::Vcc]
+            .into_iter()
+            .find(|&constant| self.constant(constant).is(source))
     }
 
     fn read_net(&self, source: &Bound<'py, PyAny>) -> PyResult<Net> {
         let py = source.py();
-        let driver = source.getattr(intern!(py, "source"))?;
-        let driver = if driver.is(&self.gnd) {
-            Driver::Constant(Constant::Gnd)
-        } else if driver.is(&self.vcc) {
-            Driver::Constant(Constant::Vcc)
-        } else {
-            Driver::Pin(read_pin(&driver)?)
-        };
-        let sinks = (source.getattr(intern!(py, "sinks"))?.try_iter()?)
-            .map(|pin| read_pin(&pin?))
-            .collect::<PyResult<_>>()?;
-        let pips = (source.getattr(intern!(py, "pips"))?.try_iter()?)
-            .map(|pip| {
-                let pip = pip?;
-                Ok(Pip {
-                    name: PipName {
-                        tile: pip.getattr(intern!(py, "tile"))?.extract()?,
-                        source: pip.getattr(intern!(py, "source"))?.extract()?,
-                        destination: pip.getattr(intern!(py, "destination"))?.extract()?,
-                    },
-                    span: read_span(&pip)?,
-                })
+        let constant: Option<Bound<'py, PyAny>> =
+            source.getattr(intern!(py, "constant"))?.extract()?;
+        let constant = constant
+            .map(|member| {
+                self.read_constant(&member)
+                    .ok_or_else(|| unexpected(&member, "a Constant"))
             })
-            .collect::<PyResult<_>>()?;
+            .transpose()?;
         Ok(Net {
             name: source.getattr(intern!(py, "name"))?.extract()?,
-            driver,
-            sinks,
-            pips,
+            constant,
+            comment: source.getattr(intern!(py, "comment"))?.extract()?,
+            statements: read_all(source, intern!(py, "statements"), |statement| {
+                self.read_net_statement(statement)
+            })?,
             span: read_span(source)?,
         })
     }
+
+    fn read_net_statement(&self, source: &Bound<'py, PyAny>) -> PyResult<NetStatement> {
+        let py = source.py();
+        let kind: Option<Bound<'py, PyAny>> = source.getattr(intern!(py, "kind"))?.extract()?;
+        Ok(NetStatement {
+            kind: kind
+                .map(|kind| self.read_net_statement_kind(&kind))
+                .transpose()?,
+            comment: source.getattr(intern!(py, "comment"))?.extract()?,
+            span: read_span(source)?,
+        })
+    }
+
+    fn read_net_statement_kind(&self, source: &Bound<'py, PyAny>) -> PyResult<NetStatementKind> {
+        let py = source.py();
+        if source.is_instance(&self.pip_name)? {
+            return Ok(NetStatementKind::Pip(PipName {
+                tile: source.getattr(intern!(py, "tile"))?.extract()?,
+                source: source.getattr(intern!(py, "source"))?.extract()?,
+                destination: source.getattr(intern!(py, "destination"))?.extract()?,
+            }));
+        }
+        let pin = || read_pin(&source.getattr(intern!(py, "pin"))?);
+        if source.is_instance(&self.outpin)? {
+            return Ok(NetStatementKind::Outpin(pin()?));
+        }
+        if source.is_instance(&self.inpin)? {
+            return Ok(NetStatementKind::Inpin(pin()?));
+        }
+        if source.is_instance(&self.route)? {
+            return Ok(NetStatementKind::Route(Route {
+                start: self.read_route_start(&source.getattr(intern!(py, "start"))?)?,
+                steps: read_all(source, intern!(py, "steps"), |step| self.read_step(step))?,
+            }));
+        }
+        Err(unexpected(source, "an Outpin, Inpin, PipName or Route"))
+    }
+
+    fn read_route_start(&self, source: &Bound<'py, PyAny>) -> PyResult<RouteStart> {
+        let py = source.py();
+        if let Some(constant) = self.read_constant(source) {
+            return Ok(RouteStart::Constant(constant));
+        }
+        if source.is_instance(&self.pin)? {
+            return Ok(RouteStart::Pin(read_pin(source)?));
+        }
+        if source.is_instance(&self.wire_name)? {
+            return Ok(RouteStart::Wire(WireName {
+                tile: source.getattr(intern!(py, "tile"))?.extract()?,
+                wire: source.getattr(intern!(py, "wire"))?.extract()?,
+            }));
+        }
+        Err(unexpected(source, "a Pin, WireName or Constant"))
+    }
+
+    fn read_step(&self, source: &Bound<'py, PyAny>) -> PyResult<Step> {
+        let py = source.py();
+        if source.is_instance(&self.pin)? {
+            return Ok(Step::Pin(read_pin(source)?));
+        }
+        if source.is_instance(&self.wire_step)? {
+            return Ok(Step::Wire {
+                tile: source.getattr(intern!(py, "tile"))?.extract()?,
+                wire: source.getattr(intern!(py, "wire"))?.extract()?,
+            });
+        }
+        if source.is_instance(&self.through)? {
+            return Ok(Step::Through {
+                site: source.getattr(intern!(py, "site"))?.extract()?,
+                entry: source.getattr(intern!(py, "entry"))?.extract()?,
+                exit: source.getattr(intern!(py, "exit"))?.extract()?,
+            });
+        }
+        Err(unexpected(source, "a Pin, WireStep or Through"))
+    }
+}
+
+fn read_all<'py, T>(
+    source: &Bound<'py, PyAny>,
+    name: &Bound<'py, PyString>,
+    read: impl Fn(&Bound<'py, PyAny>) -> PyResult<T>,
+) -> PyResult<Vec<T>> {
+    (source.getattr(name)?.try_iter()?)
+        .map(|part| read(&part?))
+        .collect()
 }
 
 fn read_pin(source: &Bound<'_, PyAny>) -> PyResult<Pin> {
@@ -198,12 +452,10 @@ fn read_pin(source: &Bound<'_, PyAny>) -> PyResult<Pin> {
     Ok(Pin {
         instance: source.getattr(intern!(py, "instance"))?.extract()?,
         name: source.getattr(intern!(py, "name"))?.extract()?,
-        span: read_span(source)?,
     })
 }
 
 fn read_span(source: &Bound<'_, PyAny>) -> PyResult<Option<Span>> {
-    Ok(span_at(
-        source.getattr(intern!(source.py(), "line"))?.extract()?,
-    ))
+    let line: Option<usize> = source.getattr(intern!(source.py(), "line"))?.extract()?;
+    Ok(line.map(|line| Span { line, bytes: None }))
 }

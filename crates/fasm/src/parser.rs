@@ -9,8 +9,8 @@ use winnow::error::{ContextError, ErrMode, StrContext, StrContextValue};
 use winnow::prelude::*;
 use winnow::token::{one_of, take_till, take_while};
 
-struct ValueText<'s> {
-    declared: Option<&'s str>,
+pub(crate) struct ValueText<'s> {
+    pub declared: Option<&'s str>,
     digits: &'s str,
     radix: u32,
     format: ValueFormat,
@@ -92,7 +92,7 @@ fn radix_digits<'s>(radix: u32) -> impl ModalParser<&'s str, &'s str, ContextErr
         .context(expected("digits of the radix"))
 }
 
-fn value<'s>(input: &mut &'s str) -> ModalResult<ValueText<'s>> {
+pub(crate) fn value<'s>(input: &mut &'s str) -> ModalResult<ValueText<'s>> {
     let leading = terminated(opt(decimal), space0).parse_next(input)?;
     if opt('\'').parse_next(input)?.is_some() {
         let (radix, format) = delimited(space0, radix, space0).parse_next(input)?;
@@ -177,7 +177,7 @@ fn line<'s>(input: &mut &'s str) -> ModalResult<LineText<'s>> {
     })
 }
 
-fn number<T: std::str::FromStr>(text: &str, bits: u32) -> Result<T, ValidationError> {
+pub(crate) fn number<T: std::str::FromStr>(text: &str, bits: u32) -> Result<T, ValidationError> {
     if text.ends_with('_') || text.contains("__") {
         let digits = text.to_owned();
         return Err(ValidationError::MisplacedUnderscore { digits });
@@ -189,7 +189,7 @@ fn number<T: std::str::FromStr>(text: &str, bits: u32) -> Result<T, ValidationEr
 }
 
 impl ValueText<'_> {
-    fn value(&self) -> Value {
+    pub(crate) fn value(&self) -> Value {
         let digits = self.digits.replace('_', "");
         let bits = BigUint::parse_bytes(digits.as_bytes(), self.radix)
             .expect("the grammar accepts digits of the radix only");

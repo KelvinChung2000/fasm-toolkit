@@ -11,6 +11,7 @@ from fasm_toolkit import (
     FasmValidationError,
     Header,
     UnknownNameError,
+    Version,
     compile_design,
     lift_design,
     parse_design,
@@ -72,7 +73,7 @@ X1Y0.IN.I0
 """
     file = parse_string(text.replace("X0Y0.Q", "# routing for net q\nX0Y0.Q"))
     design = lift_design(file, device=source_first, name="top", part="part-b")
-    assert design.header == Header(name="top", part="part-b")
+    assert design.header == Header(version=Version.V1, name="top", part="part-b")
     assert parse_design(design.to_string()) == design
     compiled = compile_design(design, device=source_first)
     assert compiled.canonical() == parse_string(text).canonical()

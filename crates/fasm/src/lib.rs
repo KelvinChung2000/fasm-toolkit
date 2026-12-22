@@ -9,13 +9,16 @@
 
 mod design;
 mod design_parser;
+mod design_writer;
 mod error;
 mod model;
 mod parser;
 mod writer;
 
 pub use design::{
-    Constant, Design, Driver, Header, Instance, Item, Net, Pin, Pip, PipName, Span, VERSION,
+    Constant, Design, Expression, Header, Instance, InstanceStatement, Item, LineStatement, Lut,
+    Net, NetStatement, NetStatementKind, Number, Pin, PipName, Route, RouteStart, Setting,
+    SettingValue, Span, Step, Version, WireName,
 };
 pub use design_parser::{is_name, is_site_name, parse_design};
 pub use error::{ParseError, ValidationError};

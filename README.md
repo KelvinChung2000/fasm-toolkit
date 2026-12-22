@@ -153,6 +153,38 @@ network.
 
 [tests/data/blinky.fasmpp](tests/data/blinky.fasmpp) is a complete design.
 
+### FASM++ 2
+
+`fasmpp 2` in the first line turns on three more statements. `parse_design` reads them and
+`Design.to_string` writes them. **`compile`, `occupy` and `query route --design` do not take
+version 2 yet.**
+
+```
+fasmpp 2
+design "demo" part "xc7a35tcsg324-1"
+
+inst "l0" SLICEL at SLICE_X64Y56 {
+  attr AFFMUX = O6
+  attr ALUT.INIT = 64'hF0F0
+  lut BLUT O6 = A1 & ~A2 | A3 ^ (A4 | 0)
+  AFF.ZINI
+}
+
+net "n" {
+  route "l0" AQ -> INT_R_X41Y56 IMUX1 -> "l0" A3
+  route INT_R_X41Y56 LOGIC_OUTS4 -> SE6BEG0 -> through OLOGIC_X1Y51 D1 OQ -> "io" O
+}
+```
+
+- `attr NAME = VALUE` is a setting of the site. The value is an option or a number. Put
+  quotes around an option that is not a name, such as `"1.0"`.
+- `lut LUT OUTPUT = FUNCTION` is the equation of one LUT output. `~` binds tightest, then
+  `&`, `^` and `|`.
+- `route` is a path. It starts at a pin, a wire or the constant `gnd` or `vcc`. Each step
+  is a pin, a wire, or `through SITE ENTRY EXIT` for a path through a site.
+- A wire without a tile is in the tile of the last wire before it.
+- `outpin` is optional and may stand anywhere in the net.
+
 ## Chip databases
 
 A device comes from one file: a chip database of

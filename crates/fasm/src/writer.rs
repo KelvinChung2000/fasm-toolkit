@@ -14,12 +14,22 @@ impl Display for Address {
 impl Value {
     /// The value as text that declares `width` bits, such as `8'h2A`.
     pub fn sized(&self, width: u64) -> impl Display {
-        fmt::from_fn(move |f| match self.format {
-            ValueFormat::Plain => write!(f, "{}", self.bits),
-            ValueFormat::Decimal => write!(f, "{width}'d{}", self.bits),
-            ValueFormat::Hex => write!(f, "{width}'h{:X}", self.bits),
-            ValueFormat::Binary => write!(f, "{width}'b{:b}", self.bits),
-            ValueFormat::Octal => write!(f, "{width}'o{:o}", self.bits),
+        self.literal(Some(width))
+    }
+
+    /// The value as text, such as `'h2A` without a `width`. Plain text never has one.
+    pub(crate) fn literal(&self, width: Option<u64>) -> impl Display {
+        fmt::from_fn(move |f| {
+            if let (Some(width), true) = (width, self.format != ValueFormat::Plain) {
+                write!(f, "{width}")?;
+            }
+            match self.format {
+                ValueFormat::Plain => write!(f, "{}", self.bits),
+                ValueFormat::Decimal => write!(f, "'d{}", self.bits),
+                ValueFormat::Hex => write!(f, "'h{:X}", self.bits),
+                ValueFormat::Binary => write!(f, "'b{:b}", self.bits),
+                ValueFormat::Octal => write!(f, "'o{:o}", self.bits),
+            }
         })
     }
 }
