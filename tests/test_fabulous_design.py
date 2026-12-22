@@ -26,6 +26,7 @@ from fasm_toolkit import (
     upgrade_design,
 )
 from fasm_toolkit.cli import app
+from fasm_toolkit.design import Setting
 
 _FABULOUS = DATA_DIR / "fabulous"
 
@@ -89,6 +90,32 @@ def test_lifted_design_has_the_nets_and_sites_of_the_counter(lifted: Design) -> 
     assert len(nets) == 43
     assert {f"'top_i.ctr[{bit}]'" for bit in range(16)} <= {net.name for net in nets}
     assert sites == {"FABULOUS_LC": 39, "IO_1_bidirectional_frame_config_pass": 28}
+
+
+def test_logic_cells_have_typed_settings(lifted: Design) -> None:
+    statements = [
+        statement
+        for item in lifted.items
+        if isinstance(item, Instance) and item.site_type == "FABULOUS_LC"
+        for statement in item.statements
+    ]
+    assert all(isinstance(statement, Setting) for statement in statements)
+    assert Counter(statement.name for statement in statements) == {"INIT": 39, "FF": 16}
+
+
+def test_lut_equation_gives_the_init_of_a_logic_cell(device: Device) -> None:
+    design = parse_design(
+        """\
+fasmpp 2
+design "and" part "eFPGA"
+
+inst "and" FABULOUS_LC at X1Y1.A {
+  lut LUT O = I0 & I3
+}
+"""
+    )
+    [init] = compile_design(design, device=device).features()
+    assert (init.name, init.value) == ("X1Y1.A.INIT", 0xAA00)
 
 
 @pytest.mark.parametrize(
