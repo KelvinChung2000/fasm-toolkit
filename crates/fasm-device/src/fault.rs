@@ -33,6 +33,97 @@ impl Display for WireDriver {
     }
 }
 
+/// What keeps a path from a part of the device.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Obstacle {
+    Driven {
+        wire: WireName,
+        driver: WireDriver,
+    },
+    /// The net has a route that starts or ends at the wire.
+    Needed {
+        wire: WireName,
+        net: String,
+    },
+    Reserved {
+        wire: WireName,
+        place: Option<Location>,
+    },
+    UsedSite {
+        site: String,
+        holder: String,
+    },
+    ReservedSite {
+        site: String,
+        place: Option<Location>,
+    },
+    /// Another feature gives a bit of the PIP another value.
+    OtherBits {
+        pip: PipName,
+    },
+    /// The copy has no PIP in the place of this one, which is where the macro is written.
+    Missing {
+        pip: PipName,
+    },
+    /// The PIP in the place of this one is undocumented, or needs features in other tiles.
+    Unsearched {
+        pip: PipName,
+    },
+    /// The copy has the PIPs, but their wires are not on one node.
+    Apart,
+    /// Two parts of the path need the same wire or bit.
+    Shared,
+    /// Each path of a long search is `Shared`.
+    Unsettled {
+        paths: usize,
+    },
+}
+
+impl Display for Obstacle {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Driven { wire, driver } => write!(f, "{driver} already drives wire {wire}"),
+            Self::Needed { wire, net } => write!(f, "net {} needs wire {wire}", Repr(net)),
+            Self::Reserved { wire, place } => {
+                write!(f, "wire {wire} is reserved{}", located(place))
+            }
+            Self::UsedSite { site, holder } => {
+                write!(f, "site {site} already holds {}", Repr(holder))
+            }
+            Self::ReservedSite { site, place } => {
+                write!(f, "site {site} is reserved{}", located(place))
+            }
+            Self::OtherBits { pip } => {
+                write!(f, "PIP {pip} disagrees with a bit that is already set")
+            }
+            Self::Missing { pip } => write!(f, "the device has nothing like PIP {pip}"),
+            Self::Unsearched { pip } => write!(
+                f,
+                "PIP {pip} is undocumented or needs features in other tiles"
+            ),
+            Self::Apart => f.write_str("the wires do not join"),
+            Self::Shared => f.write_str("two parts need the same wire or bit"),
+            Self::Unsettled { paths } => write!(
+                f,
+                "two parts need the same wire or bit (as on each of the first {paths} paths)"
+            ),
+        }
+    }
+}
+
+fn no_path(from: &str, to: &str, obstacle: &Option<Obstacle>) -> String {
+    match obstacle {
+        Some(obstacle) => format!(
+            "free path leads from {from} to {to}. The shortest path stops because {obstacle}. \
+             `route` moves no net, so make room or write the steps"
+        ),
+        None => format!(
+            "path leads from {from} to {to}. PIPs that need features in other tiles are not \
+             searched. Write the steps, or choose another end"
+        ),
+    }
+}
+
 fn served(parts: &[String]) -> String {
     match parts {
         [part] => format!("is {part}"),
@@ -460,6 +551,26 @@ pub enum Fault {
         from: String,
         to: String,
     },
+    #[error("no net is called {}. Correct the name, or put `*` for any text", Repr(.0))]
+    UnknownNet(String),
+    #[error("no {}", no_path(.from, .to, .obstacle))]
+    NoPath {
+        from: String,
+        to: String,
+        /// What is on the shortest path, or `None` if the device has no path.
+        obstacle: Option<Obstacle>,
+    },
+    #[error(
+        "no path from {from} to {to} is free in every copy. The best path for the others stops \
+         in copy {}, because {obstacle}. Place the copy elsewhere, or write the steps",
+        Repr(.copy)
+    )]
+    NoPathInCopy {
+        from: String,
+        to: String,
+        copy: String,
+        obstacle: Obstacle,
+    },
     #[error("{driver} drives a wire that {other} already drives")]
     SecondDriver {
         driver: WireDriver,
@@ -637,6 +748,9 @@ impl Fault {
             Self::ReservedSite { .. } => "reserved-site",
             Self::ReservedWire { .. } => "reserved-wire",
             Self::UnknownExceptWire { .. } => "unknown-except-wire",
+            Self::UnknownNet(_) => "unknown-net",
+            Self::NoPath { .. } => "no-path",
+            Self::NoPathInCopy { .. } => "no-path-in-copy",
             Self::SecondDriver { .. } => "second-driver",
             Self::UnknownInstance { .. } => "unknown-instance",
             Self::ThroughUsedSite { .. } => "through-used-site",
@@ -780,6 +894,14 @@ pub(crate) fn settled_but_open(found: Vec<Diagnostic>) -> Result<Vec<Diagnostic>
         return Ok(found);
     }
     Err(sorted(found))
+}
+
+/// `error` without the gaps and the chains that are open.
+pub(crate) fn without_open(DesignError { diagnostics }: DesignError) -> DesignError {
+    let others = diagnostics.into_iter().filter(|found| !found.is_open());
+    DesignError {
+        diagnostics: others.collect(),
+    }
 }
 
 /// The error for `found`.

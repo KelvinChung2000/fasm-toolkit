@@ -4,6 +4,7 @@ import lzma
 from collections import Counter
 from collections.abc import Iterable
 from contextlib import suppress
+from dataclasses import replace
 from pathlib import Path
 from string import ascii_uppercase
 
@@ -31,11 +32,14 @@ from fasm_toolkit import (
     occupy,
     parse_design,
     parse_string,
+    route_design,
     upgrade_design,
 )
 from fasm_toolkit.cli import app
 from fasm_toolkit.design import (
+    Hop,
     Inpin,
+    Link,
     Macro,
     NetStatement,
     Outpin,
@@ -161,6 +165,41 @@ def _pins(statement: NetStatement) -> list[Pin]:
             return []
 
 
+def _opened(net: Net) -> Net:
+    """Put one gap from the driver to each sink in the place of the routes."""
+    pins = [pin for statement in net.statements for pin in _pins(statement)]
+    constants = [] if net.constant is None else [net.constant]
+    driver, *sinks = dict.fromkeys([*constants, *pins])
+    routes = [
+        Route(start=driver, hops=(Hop(link=Link.GAP, step=sink),)) for sink in sinks
+    ]
+    return replace(net, statements=tuple(NetStatement(kind=route) for route in routes))
+
+
+def _ends(design: Design) -> dict[str, set[Pin]]:
+    return {
+        item.name: {pin for statement in item.statements for pin in _pins(statement)}
+        for item in design.items
+        if isinstance(item, Net)
+    }
+
+
+def test_route_fills_every_net_of_the_counter(device: Device, lifted: Design) -> None:
+    items = [_opened(item) if isinstance(item, Net) else item for item in lifted.items]
+    opened = parse_design(replace(lifted, items=tuple(items)).to_string())
+    routed = route_design(opened, device=device)
+    assert opened.to_string().count(" ~> ") == 166
+    assert " ~> " not in routed.to_string()
+    assert _ends(routed) == _ends(lifted)
+    others = [item for item in routed.items if not isinstance(item, Net)]
+    assert others == [item for item in opened.items if not isinstance(item, Net)]
+    compile_design(routed, device=device)
+
+
+def test_route_leaves_a_routed_design_as_it_is(device: Device, lifted: Design) -> None:
+    assert route_design(lifted, device=device) == lifted
+
+
 def _macro_of(design: Design, tile: str) -> Macro:
     """Make a macro of the logic cells of a tile and the nets that stay between them."""
     cells = {
@@ -201,6 +240,33 @@ def test_copy_has_the_features_of_its_macro(
     }
     assert _settings(compile_design(copied, device=device)) == expected
     assert sum(expected.values()) == 31
+
+
+def test_gap_in_a_macro_is_filled_for_every_copy(
+    device: Device, lifted: Design
+) -> None:
+    source = _macro_of(lifted, "X1Y8")
+    items = [_opened(item) if isinstance(item, Net) else item for item in source.items]
+    tiles = ["X1Y8", "X1Y9", "X2Y8"]
+    place = Placement(
+        macro_name="cells", name="u", sites=tuple(f"{tile}.A" for tile in tiles)
+    )
+    opened = Design(
+        header=lifted.header, items=(replace(source, items=tuple(items)), place)
+    )
+    routed = route_design(parse_design(opened.to_string()), device=device)
+    assert " ~> " not in routed.to_string()
+    lines = _settings(compile_design(routed, device=device))
+    copies = [
+        {
+            (name.removeprefix(tile), address, value)
+            for name, address, value in lines
+            if name.startswith(f"{tile}.")
+        }
+        for tile in tiles
+    ]
+    assert copies[0] == copies[1] == copies[2]
+    assert sum(len(copy) for copy in copies) == lines.total()
 
 
 def _sites(device: Device) -> list[SiteId]:

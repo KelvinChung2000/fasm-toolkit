@@ -290,14 +290,14 @@ pub enum Link {
 }
 
 /// `port COPY PORT`, a port of a placed macro.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct PortRef {
     pub placement: CopyRef,
     pub port: String,
 }
 
 /// The name of one copy, or of the array in `"NAME[*]"`, which means all its copies.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum CopyRef {
     One(String),
     All(String),

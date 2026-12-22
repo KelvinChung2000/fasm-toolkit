@@ -4,9 +4,9 @@ use crate::device::{DeviceTypes, PyDevice, UnknownNameError, device_error};
 use crate::{FasmValidationError, load_error};
 use fasm::Design;
 use fasm_device::{
-    DesignError, Device, Hdl, LiftError, LiftWarning, NodeId, Occupancy, PipId, RouteSearch,
-    SiteId, Unroutable, WireId, anchors, compile, elaborate, footprint, lift, occupy, stub,
-    upgrade,
+    DesignError, Device, Hdl, LiftError, LiftWarning, NodeId, Occupancy, PipId, RouteOptions,
+    RouteSearch, SiteId, Unroutable, WireId, anchors, compile, elaborate, footprint, lift, occupy,
+    route, stub, upgrade,
 };
 use pyo3::intern;
 use pyo3::prelude::*;
@@ -112,6 +112,22 @@ pub fn elaborate_design<'py>(
     let device = &device.get().device;
     let elaborated = py.detach(|| elaborate(&design, device));
     types.design(&*elaborated.or_else(|error| Err(design_error(py, &error)?))?)
+}
+
+/// Return a design with a path in the place of each gap.
+#[pyfunction(name = "route")]
+#[pyo3(signature = (design, *, device, nets))]
+pub fn route_design<'py>(
+    design: &Bound<'py, PyAny>,
+    device: &Bound<'py, PyDevice>,
+    nets: Vec<String>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let py = design.py();
+    let types = DesignTypes::load(py)?;
+    let design = types.read_design(design)?;
+    let device = &device.get().device;
+    let routed = py.detach(|| route(&design, device, &RouteOptions { nets }));
+    types.design(&routed.or_else(|error| Err(design_error(py, &error)?))?)
 }
 
 /// Return the sites where a macro can be placed.
@@ -359,6 +375,7 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(compile_design, module)?)?;
     module.add_function(wrap_pyfunction!(compile_file, module)?)?;
     module.add_function(wrap_pyfunction!(elaborate_design, module)?)?;
+    module.add_function(wrap_pyfunction!(route_design, module)?)?;
     module.add_function(wrap_pyfunction!(find_anchors, module)?)?;
     module.add_function(wrap_pyfunction!(find_footprint, module)?)?;
     module.add_function(wrap_pyfunction!(write_stub, module)?)?;

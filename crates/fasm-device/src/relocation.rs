@@ -1,4 +1,4 @@
-use crate::{Device, SiteId, TileId, WireId};
+use crate::{Device, PipId, SiteId, TileId, WireId};
 
 /// The place in the grid where a tile would be, which has no tile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,5 +91,11 @@ impl Relocation {
     pub(crate) fn wire(self, wire: WireId, device: &Device) -> Result<WireId, WireMisfit> {
         let tile = (self.tile(device.tile_of(wire), device)).map_err(WireMisfit::Outside)?;
         (device.same_wire(wire, tile)).ok_or(WireMisfit::Missing { tile })
+    }
+
+    /// The PIP between the wires where those of `pip` move to, if there is one.
+    pub(crate) fn pip(self, pip: PipId, device: &Device) -> Option<PipId> {
+        let tile = self.tile(device.tile_of_pip(pip), device).ok()?;
+        device.same_pip(pip, tile)
     }
 }

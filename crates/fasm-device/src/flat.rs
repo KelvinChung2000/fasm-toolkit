@@ -153,10 +153,74 @@ impl<'a> NetParts<'a> {
     }
 }
 
+const CHECKED: &str = "the names of a route without faults are known";
 const ELABORATED: &str = "an elaborated design has no macros and no ports of copies";
 
+fn wire(device: &Device, tile: &str, wire: &str) -> Result<WireId, DeviceError> {
+    device.wire(device.tile(tile)?, wire)
+}
+
+/// The step of a route with its names found in the device. A wire step moves `tile`.
+pub(crate) fn read_hop<'a>(
+    device: &Device,
+    placement: &Placement<'_>,
+    step: &'a Step,
+    tile: &mut Option<&'a str>,
+) -> Result<Hop, Box<Fault>> {
+    Ok(match step {
+        Step::Port(_) => unreachable!("{ELABORATED}"),
+        Step::Pin(pin) => Hop::Pin(placement.pin(pin, device)?),
+        Step::Wire { tile: named, wire } => {
+            *tile = named.as_deref().or(*tile);
+            let Some(tile) = *tile else {
+                return Err(Fault::StepWithoutTile { wire: wire.clone() }.into());
+            };
+            Hop::Wire(self::wire(device, tile, wire)?)
+        }
+        Step::Through { site, entry, exit } => {
+            let site = device.site(site)?;
+            let from = device.pin(site, entry)?;
+            let to = device.pin(site, exit)?;
+            let pip =
+                (device.pip(from, to).ok()).filter(|&pip| device.site_through(pip) == Some(site));
+            Hop::Through(pip.ok_or_else(|| Fault::NoPathThrough {
+                through: crate::Through {
+                    site: device.site_name(site).to_owned(),
+                    entry: entry.clone(),
+                    exit: exit.clone(),
+                },
+                known: device.paths_through(site),
+            })?)
+        }
+    })
+}
+
+/// The wires where a route is before and after each of its hops, or the constant at its start.
+/// The route has no faults.
+pub(crate) fn way_points(
+    device: &Device,
+    placement: &Placement<'_>,
+    route: &Route,
+) -> (Position, Vec<Hop>) {
+    let (start, mut tile) = match &route.start {
+        RouteStart::Pin(pin) => {
+            let wire = placement.pin(pin, device).expect(CHECKED);
+            (Position::Wire(wire), None)
+        }
+        RouteStart::Constant(constant) => (Position::Constant(*constant), None),
+        RouteStart::Wire(name) => {
+            let wire = wire(device, &name.tile, &name.wire).expect(CHECKED);
+            (Position::Wire(wire), Some(name.tile.as_str()))
+        }
+        RouteStart::Port(_) => unreachable!("{ELABORATED}"),
+    };
+    let hops = (route.hops.iter())
+        .map(|hop| read_hop(device, placement, &hop.step, &mut tile).expect(CHECKED));
+    (start, hops.collect())
+}
+
 /// The names of the start of a route, for a fault.
-fn start_name(start: &RouteStart) -> String {
+pub(crate) fn start_name(start: &RouteStart) -> String {
     match start {
         RouteStart::Pin(pin) => pin.to_string(),
         RouteStart::Wire(wire) => wire.to_string(),
@@ -166,12 +230,20 @@ fn start_name(start: &RouteStart) -> String {
 }
 
 /// The names of a step, for a fault.
-fn step_name(step: &Step, tile: Option<&str>) -> String {
+pub(crate) fn step_name(step: &Step, tile: Option<&str>) -> String {
     match step {
         Step::Pin(pin) => pin.to_string(),
         Step::Wire { wire, .. } => format!("{} {wire}", tile.unwrap_or_default()),
         Step::Through { site, entry, .. } => format!("{site} {entry}"),
         Step::Port(port) => port.to_string(),
+    }
+}
+
+/// The names of a step as the start of the next one, for a fault.
+pub(crate) fn exit_name(step: &Step, tile: Option<&str>) -> String {
+    match step {
+        Step::Through { site, exit, .. } => format!("{site} {exit}"),
+        step => step_name(step, tile),
     }
 }
 
@@ -464,7 +536,9 @@ impl<'a> Flattener<'a, '_> {
         }
         if let (Some(port), []) = (&net.port, drivers.as_slice()) {
             let wire = match &port.at {
-                PortPlace::Wire(name) => self.wire(&name.tile, &name.wire).map_err(Box::from),
+                PortPlace::Wire(name) => {
+                    wire(self.device, &name.tile, &name.wire).map_err(Box::from)
+                }
                 PortPlace::Pin(pin) => self.placement.pin(pin, self.device),
             };
             let wire = self.faults.reporting(span, wire);
@@ -500,10 +574,6 @@ impl<'a> Flattener<'a, '_> {
         self.device.pip(source, destination)
     }
 
-    fn wire(&self, tile: &str, wire: &str) -> Result<WireId, DeviceError> {
-        self.device.wire(self.device.tile(tile)?, wire)
-    }
-
     fn hidden_through(&self, pip: PipId) -> Fault {
         Fault::HiddenThrough {
             pip: self.device.pip_name(pip),
@@ -530,7 +600,7 @@ impl<'a> Flattener<'a, '_> {
         let (start, mut tile) = match &route.start {
             RouteStart::Pin(_) | RouteStart::Constant(_) => (None, None),
             RouteStart::Wire(name) => {
-                let part = (self.wire(&name.tile, &name.wire)?, name);
+                let part = (wire(self.device, &name.tile, &name.wire)?, name);
                 (Some(Placed { part, span }), Some(name.tile.as_str()))
             }
             RouteStart::Port(_) => unreachable!("{ELABORATED}"),
@@ -543,12 +613,12 @@ impl<'a> Flattener<'a, '_> {
         let mut is_loose = true;
         let mut from = None;
         for fasm::Hop { link, step } in &route.hops {
-            let hop = self.hop(step, &mut tile)?;
+            let hop = read_hop(self.device, self.placement, step, &mut tile)?;
             let before = from.replace((step, tile));
             if *link == Link::Gap {
                 let from = before.map_or_else(
                     || start_name(&route.start),
-                    |(step, tile)| step_name(step, tile),
+                    |(step, tile)| exit_name(step, tile),
                 );
                 let to = step_name(step, tile);
                 net.gaps.push(Fault::OpenGap { from, to });
@@ -568,36 +638,6 @@ impl<'a> Flattener<'a, '_> {
         }
         net.loose_wires.extend(start.filter(|_| is_loose));
         Ok(())
-    }
-
-    /// The step with its names found in the device. A wire step moves `tile`.
-    fn hop(&self, step: &'a Step, tile: &mut Option<&'a str>) -> Result<Hop, Box<Fault>> {
-        Ok(match step {
-            Step::Port(_) => unreachable!("{ELABORATED}"),
-            Step::Pin(pin) => Hop::Pin(self.placement.pin(pin, self.device)?),
-            Step::Wire { tile: named, wire } => {
-                *tile = named.as_deref().or(*tile);
-                let Some(tile) = *tile else {
-                    return Err(Fault::StepWithoutTile { wire: wire.clone() }.into());
-                };
-                Hop::Wire(self.wire(tile, wire)?)
-            }
-            Step::Through { site, entry, exit } => {
-                let site = self.device.site(site)?;
-                let from = self.device.pin(site, entry)?;
-                let to = self.device.pin(site, exit)?;
-                let pip = (self.device.pip(from, to).ok())
-                    .filter(|&pip| self.device.site_through(pip) == Some(site));
-                Hop::Through(pip.ok_or_else(|| Fault::NoPathThrough {
-                    through: crate::Through {
-                        site: self.device.site_name(site).to_owned(),
-                        entry: entry.clone(),
-                        exit: exit.clone(),
-                    },
-                    known: self.device.paths_through(site),
-                })?)
-            }
-        })
     }
 
     fn blocked(&self, blocked: Blocked, from: Position, to: String) -> Fault {

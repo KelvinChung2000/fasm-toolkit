@@ -19,6 +19,7 @@ from fasm_toolkit.compiler import (
     Occupancy,
     elaborate_design,
     occupy,
+    route_design,
     upgrade_design,
 )
 from fasm_toolkit.design import Version, load_design, parse_design_file
@@ -219,6 +220,30 @@ def elaborate(file: DesignArg, chipdb: ChipdbOpt) -> None:
         device = Device.open(chipdb)
         text = elaborate_design(load_design(file), device=device).to_string()
     typer.echo(text, nl=False)
+
+
+@app.command(name="route")
+def route_command(
+    file: DesignArg,
+    chipdb: ChipdbOpt,
+    net: Annotated[
+        list[str] | None,
+        typer.Option(
+            metavar="PATTERN",
+            help="Net to fill, with * for any text. Repeat it for more. [default: all]",
+        ),
+    ] = None,
+) -> None:
+    """Fill the gaps (~>) and the open chains of a FASM++ design.
+
+    Each gap gets a free path with the fewest PIPs, in the order of the text. No net
+    moves to make room, so the order can decide which gaps have a path. A path in a
+    macro is free in every copy. The rest of the text stays as it is.
+    """
+    with _exit_on_faults(file, as_json=False):
+        device = Device.open(chipdb)
+        routed = route_design(load_design(file), device=device, nets=net or ())
+    typer.echo(routed.to_string(), nl=False)
 
 
 @app.command(name="stub")

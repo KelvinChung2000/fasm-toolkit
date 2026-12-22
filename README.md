@@ -223,7 +223,9 @@ net "clk" fixed {
   with `port "seg[0]" "en"`, and ends at the port of every copy with `port "seg[*]" "en"`.
 - `chain` joins ports of each copy to ports of the next copy. Both sides have the same number
   of ports. The two ports are on one node, PIPs without bits join them, or a net outside does.
-- `~>` in a route is a gap, a part whose path is not known yet. `compile` reports each gap.
+  `route` adds a net where nothing joins them.
+- `~>` in a route is a gap, a part whose path is not known yet. `route` fills it, and
+  `compile` reports it.
 - `reserve` keeps nets and instances out of a site, a wire, or the tiles between two corners.
   A wire that is on one node with a reserved wire is reserved too. The wires after `except` stay
   free. `compile` holds the nets and instances of the same file to it, but not plain FASM lines.
@@ -240,6 +242,31 @@ A fault in a copy names the line in the macro and the `place` line, such as
 `lib.fasmpp:7 (via place "u2" on line 16)`. With `--json`, it has the key `via`, and the key
 `file` if the line is in an included file. A macro that nothing places is checked where it is
 written. `upgrade` does not take macros, so run `elaborate` first.
+
+### Gaps
+
+`route` writes the design with a path in the place of each gap (`~>`). A `chain` whose ports
+nothing joins gets a net below it:
+
+```
+fasm-toolkit route bus.fasmpp --chipdb chipdb.bin --net clk --net "seg*" > routed.fasmpp
+```
+
+`--net` picks the nets by name, where `*` is any text. Without it, `route` fills every net.
+The rest of the text stays as it is, comments included, but an included file is written out in
+place of its `include`. A second `route` changes nothing.
+
+- Each path has the fewest PIPs that are free, in the order of the text. It avoids the wires
+  of other nets, what a `reserve` keeps, and features that give one bit two values.
+- `route` moves no net to make room. If a gap has no free path, change the order of the nets,
+  or write some of the steps.
+- A gap in a macro is filled where the macro is written, with a path that is free in every
+  copy. A `reserve` holds for that path too.
+- A gap to `port "seg[*]" "en"` becomes one route for each copy.
+- PIPs that need features in other tiles, such as those of a clock network, are not searched.
+
+A gap without a path is a fault that names both ends and what is in the way. `route` then
+writes nothing. From Python, call `route_design(design, device=device, nets=["clk"])`.
 
 ### Macros in synthesis and in place and route
 
@@ -546,5 +573,5 @@ General*. The release workflow can also be run manually via
 
 ## Status and roadmap
 
-FASM++ has instances and routed nets. Macros, grouping and low-level bitstream
+FASM++ has instances, routed nets, macros and gaps that `route` fills. Low-level bitstream
 hooks are planned.

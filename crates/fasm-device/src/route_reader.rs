@@ -30,6 +30,14 @@ pub(crate) enum Hop {
 }
 
 impl Hop {
+    /// The wire where the route is after the step.
+    pub(crate) fn exit(self, device: &Device) -> WireId {
+        match self {
+            Self::Wire(wire) | Self::Pin(wire) => wire,
+            Self::Through(pip) => device.endpoints(pip).1,
+        }
+    }
+
     /// The wire where the path to the step ends.
     pub(crate) fn entry(self, device: &Device) -> WireId {
         match self {

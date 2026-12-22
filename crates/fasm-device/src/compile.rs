@@ -5,8 +5,8 @@ use crate::flat::{Driver, FlatItem, FlatNet, InstancePart, Placed, Placement, St
 use crate::reserve::{Bound, Reservations, file_of};
 use crate::words::{Claim, Words};
 use crate::{
-    DesignError, Device, DeviceError, Diagnostic, Fault, NodeId, PipId, Repr, SiteId, WireDriver,
-    WireId,
+    DesignError, Device, DeviceError, Diagnostic, Fault, NodeId, PipId, PipKind, Repr, SiteId,
+    WireDriver, WireId,
 };
 use fasm::{Annotation, Design, Instance, Item, Line, Pin, PipName, SetFeature, Span, Version};
 use num_bigint::BigUint;
@@ -61,7 +61,7 @@ impl<'d> Occupancy<'d> {
         if self.device.site_through(pip).is_some_and(is_taken) {
             return false;
         }
-        self.device.configuration(pip).is_ok()
+        self.device.kind(pip) != PipKind::Undocumented
     }
 }
 
@@ -72,10 +72,10 @@ pub(crate) struct Arc<'a> {
 }
 
 pub(crate) struct RoutedNet<'a> {
-    net: &'a str,
+    pub(crate) net: &'a str,
     pub(crate) driver: Driver<'a>,
     pub(crate) sinks: Vec<Placed<'a, &'a Pin>>,
-    loose_wires: Vec<StartWire<'a>>,
+    pub(crate) loose_wires: Vec<StartWire<'a>>,
     roots: HashSet<NodeId>,
     pub(crate) arcs: Vec<Arc<'a>>,
     /// Whether a part is a fault or a gap, so that no check of the paths helps.
@@ -86,6 +86,9 @@ pub(crate) struct RoutedNet<'a> {
 pub(crate) struct Checked<'a> {
     pub(crate) placement: Placement<'a>,
     pub(crate) nets: Vec<RoutedNet<'a>>,
+    pub(crate) occupancy: Occupancy<'a>,
+    /// `None` in version 1.
+    pub(crate) bits: Option<Bits<'a>>,
     open: Vec<Diagnostic>,
 }
 
@@ -107,7 +110,7 @@ struct BitOwner {
 }
 
 /// What each feature of a design gives to the bits of the tiles.
-struct Bits<'a> {
+pub(crate) struct Bits<'a> {
     sources: Sources<'a>,
     uses: Vec<Placed<'a, FeatureId>>,
     owners: FxHashMap<(u32, u32), BitOwner>,
@@ -122,9 +125,15 @@ impl<'a> Bits<'a> {
         }
     }
 
+    /// Whether no feature gives a bit another value than `pip` does.
+    pub(crate) fn agrees(&self, pip: PipId, device: &Device) -> bool {
+        pip_bits(pip, device)
+            .all(|(bit, value)| (self.owners.get(&bit)).is_none_or(|owner| owner.value == value))
+    }
+
     /// Gives the bits of `feature` where `value` is set. Returns one fault for each earlier
     /// feature that gives a bit another value.
-    fn set(
+    pub(crate) fn set(
         &mut self,
         feature: Placed<'a, FeatureId>,
         value: &BigUint,
@@ -157,6 +166,15 @@ impl<'a> Bits<'a> {
         self.uses.push(feature);
         faults
     }
+}
+
+/// The bits that switch `pip` on, each by its tile and its number, and the value of each.
+pub(crate) fn pip_bits(pip: PipId, device: &Device) -> impl Iterator<Item = ((u32, u32), bool)> {
+    device.pip_features(pip).flat_map(|feature| {
+        let bits = device.feature_data(feature).bits.iter();
+        bits.filter(|bit| bit.address == 0)
+            .map(move |bit| ((feature.tile.0, bit.number), bit.value))
+    })
 }
 
 struct Compiler<'a, 'd> {
@@ -635,17 +653,26 @@ pub(crate) fn check<'a>(
         for net in nets.iter().filter(|net| !net.incomplete) {
             compiler.check_routing(net);
         }
-        (compiler.placement, nets, compiler.faults.found)
+        compiler.nets = nets;
+        compiler
     };
     let mut write = write;
-    let (placement, nets, found) =
-        checked(&elaborated.design, &elaborated.ports, checks, &mut write);
+    let Compiler {
+        placement,
+        nets,
+        occupancy,
+        bits,
+        faults,
+        ..
+    } = checked(&elaborated.design, &elaborated.ports, checks, &mut write);
     let of_unplaced = (elaborated.unplaced.iter())
-        .flat_map(|source| checked(source, &[], Version::V2, &mut drop).2);
-    let open = settled_but_open(found.into_iter().chain(of_unplaced).collect())?;
+        .flat_map(|source| checked(source, &[], Version::V2, &mut drop).faults.found);
+    let open = settled_but_open(faults.found.into_iter().chain(of_unplaced).collect())?;
     Ok(Checked {
         placement,
         nets,
+        occupancy,
+        bits,
         open,
     })
 }

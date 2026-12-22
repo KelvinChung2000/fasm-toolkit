@@ -32,6 +32,7 @@ from fasm_toolkit import (
     parse_design,
     parse_design_file,
     parse_string,
+    route_design,
 )
 from fasm_toolkit.cli import app
 from fasm_toolkit.design import (
@@ -520,6 +521,82 @@ def test_elaborate_writes_out_the_copies(
     command = ["elaborate", str(main), "--chipdb", str(chipdb)]
     result = CliRunner().invoke(app, command)
     assert (result.exit_code, result.stdout) == (0, _WITHOUT_MACROS)
+
+
+_OPEN = """\
+fasmpp 2
+design "d" part "part-1"
+
+inst "i" PAD at PAD_X0Y0 {
+}
+
+inst "o" MIX at MIX_X0Y0 {
+}
+
+net "n" {
+  # to the table
+  route "i" Z ~> INT_X0Y0 MEET # near
+}
+
+net "m" {
+  route "o" O ~> INT_X0Y0 B
+}
+"""
+
+_FILLED = _OPEN.replace('"i" Z ~> INT_X0Y0', '"i" Z -> INT_X0Y0 TWIN0 ->')
+_NO_PATH = (
+    'no path leads from "o" O to INT_X0Y0 B. PIPs that need features in other tiles '
+    "are not searched. Write the steps, or choose another end"
+)
+
+
+def test_route_fills_the_gaps_of_the_named_nets(
+    device: Device, chipdb: Path, tmp_path: Path
+) -> None:
+    routed = route_design(parse_design(_OPEN), device=device, nets=["n*"])
+    assert routed.to_string() == _FILLED
+    main = tmp_path / "open.fasmpp"
+    main.write_text(_OPEN)
+    command = ["route", str(main), "--chipdb", str(chipdb), "--net", "n"]
+    result = CliRunner().invoke(app, command)
+    assert (result.exit_code, result.stdout) == (0, _FILLED)
+
+
+@pytest.mark.parametrize(
+    ("nets", "line", "code", "message"),
+    [
+        pytest.param([], 16, "no-path", _NO_PATH, id="no-path"),
+        pytest.param(
+            ["x*"],
+            None,
+            "unknown-net",
+            "no net is called 'x*'. Correct the name, or put `*` for any text",
+            id="unknown-net",
+        ),
+    ],
+)
+def test_route_names_what_it_cannot_fill(
+    device: Device,
+    chipdb: Path,
+    tmp_path: Path,
+    nets: list[str],
+    line: int | None,
+    code: str,
+    message: str,
+) -> None:
+    with pytest.raises(DesignError) as caught:
+        route_design(parse_design(_OPEN), device=device, nets=nets)
+    (fault,) = caught.value.diagnostics
+    assert (fault.message, fault.code, fault.line) == (message, code, line)
+    main = tmp_path / "open.fasmpp"
+    main.write_text(_OPEN)
+    options = [option for net in nets for option in ("--net", net)]
+    result = CliRunner().invoke(
+        app, ["route", str(main), "--chipdb", str(chipdb), *options]
+    )
+    assert (result.exit_code, result.stdout) == (1, "")
+    place = main if line is None else f"{main}:{line}"
+    assert result.stderr == f"{place}: {message}\n"
 
 
 def test_fault_of_a_copy_names_both_places(

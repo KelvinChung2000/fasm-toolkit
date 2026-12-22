@@ -9,11 +9,12 @@ use crate::route_writer::{End, Track, hops, through_step};
 use crate::{DesignError, Device, Diagnostic, Fault, PinDirection, PortWire, SiteId, WireId};
 use fasm::{
     Chain, CopyId, CopyRef, Design, FileId, Hop, Instance, InstanceStatement, Item, Link, Macro,
-    Net, NetStatement, NetStatementKind, Pin, PipName, PlacedCopy, Placement, Port, PortPlace,
-    PortRef, Route, RouteStart, Span, Step, Version, WireName,
+    MacroItem, Net, NetStatement, NetStatementKind, Pin, PipName, PlacedCopy, Placement, Port,
+    PortPlace, PortRef, Route, RouteStart, Span, Step, Version, WireName,
 };
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use std::iter;
 
 /// A design whose macros are written out.
@@ -26,6 +27,66 @@ pub(crate) struct Elaborated<'a> {
     pub(crate) open: Vec<Diagnostic>,
     /// The wires of the ports of all copies.
     pub(crate) ports: Vec<WireId>,
+    /// The routes with a gap in `design`.
+    pub(crate) gaps: Vec<GapRoute<'a>>,
+    /// The pairs of ports whose chains are not closed.
+    pub(crate) pairs: Vec<OpenPair<'a>>,
+}
+
+/// A route with a gap that is written out.
+pub(crate) struct GapRoute<'a> {
+    /// The statement in the design or in a macro that the route comes from.
+    pub(crate) source: &'a NetStatement,
+    /// The names of the route at its new place. It has the hops of `source` up to its last one,
+    /// which can stand for several ports.
+    pub(crate) route: Route,
+    pub(crate) relocation: Relocation,
+    /// The place of its net among the nets of the design.
+    pub(crate) net: usize,
+    /// The full name of the copy, or `None` outside a copy.
+    pub(crate) copy: Option<String>,
+    pub(crate) span: Option<Span>,
+}
+
+/// Two ports that a chain should join. A route can lead from the first to the second.
+pub(crate) struct OpenPair<'a> {
+    pub(crate) chain: &'a Chain,
+    pub(crate) ends: [PortRef; 2],
+    pub(crate) joins: Joins<'a>,
+}
+
+/// The net where the route of an [`OpenPair`] belongs.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Joins<'a> {
+    /// A net that names one of the ports, or a port that other pairs join to them.
+    Net(ByAddress<'a, Net>),
+    /// A new net for all pairs of the same design or macro with this number.
+    New(usize),
+}
+
+/// Two parts of a design are the same if they are at one address.
+pub(crate) struct ByAddress<'a, T>(pub(crate) &'a T);
+
+impl<T> Clone for ByAddress<'_, T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> Copy for ByAddress<'_, T> {}
+
+impl<T> PartialEq for ByAddress<'_, T> {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self.0, other.0)
+    }
+}
+
+impl<T> Eq for ByAddress<'_, T> {}
+
+impl<T> Hash for ByAddress<'_, T> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        std::ptr::from_ref(self.0).hash(state);
+    }
 }
 
 impl Elaborated<'_> {
@@ -54,24 +115,38 @@ pub(crate) fn expand<'a>(
     design: &'a Design,
     device: &Device,
 ) -> Result<Elaborated<'a>, DesignError> {
-    check_parts(design, device)?;
     if (design.items.iter()).all(|item| macro_statement(item).is_none()) {
+        check_parts(design, device)?;
         return Ok(Elaborated {
             design: Cow::Borrowed(design),
             unplaced: Vec::new(),
             open: Vec::new(),
             ports: Vec::new(),
+            gaps: Vec::new(),
+            pairs: Vec::new(),
         });
     }
+    write_out(design, device)
+}
+
+/// [`expand`] for a design that needs its gaps listed, which may have no macros.
+pub(crate) fn write_out<'a>(
+    design: &'a Design,
+    device: &Device,
+) -> Result<Elaborated<'a>, DesignError> {
+    check_parts(design, device)?;
     let (macros, found) = read_macros(design)?;
     let mut elaborator = Elaborator::new(design, device, &macros, found);
     let flat = elaborator.design(&macros.top, None);
     let ports = std::mem::take(&mut elaborator.ports);
+    let gaps = std::mem::take(&mut elaborator.gaps);
     let unplaced = (macros.unplaced.iter())
         .map(|parts| elaborator.design(parts, Some(Relocation::NONE)))
         .collect();
     let open = settled_but_open(elaborator.found)?;
     Ok(Elaborated {
+        pairs: elaborator.pairs,
+        gaps,
         ports,
         unplaced,
         open,
@@ -163,9 +238,26 @@ impl<'a> Library<'a> {
         let alone = alone.expect("a macro without a fault is written out");
         let parts = Elaborated {
             open,
+            pairs: elaborator.pairs,
             ..alone.parts
         };
         Ok(Alone { parts, ..alone })
+    }
+
+    /// The macros with a gap in their nets or in those of a copy that they place, in the order
+    /// of the text.
+    pub(crate) fn with_gaps(&self) -> impl Iterator<Item = &'a Macro> {
+        (self.macros.sources.iter().copied()).filter(|source| self.has_gap(source))
+    }
+
+    fn has_gap(&self, source: &Macro) -> bool {
+        source.items.iter().any(|item| match item {
+            MacroItem::Net(net) => net.statements.iter().any(is_open),
+            MacroItem::Place(place) => {
+                (self.macros.get(&place.macro_name)).is_some_and(|source| self.has_gap(source))
+            }
+            MacroItem::Instance(_) | MacroItem::Chain(_) | MacroItem::Comment(_) => false,
+        })
     }
 
     /// Every macro where its text puts it.
@@ -177,6 +269,12 @@ impl<'a> Library<'a> {
         settled(elaborator.found)?;
         Ok(alone)
     }
+}
+
+/// Whether `statement` is a route with a gap.
+pub(crate) fn is_open(statement: &NetStatement) -> bool {
+    matches!(&statement.kind, Some(NetStatementKind::Route(route))
+        if route.hops.iter().any(|hop| hop.link == Link::Gap))
 }
 
 /// Fails if the device does not serve the part of the design or of a file that it includes.
@@ -315,7 +413,8 @@ impl<T: Into<Fault>> From<T> for Stop {
 }
 
 /// A net that may be part of another one.
-struct JoinedNet {
+struct JoinedNet<'a> {
+    source: &'a Net,
     net: Net,
     /// The nets that are part of this one.
     members: Vec<NetPlace>,
@@ -358,6 +457,13 @@ impl ChainEnd<'_> {
             port: self.port.to_owned(),
         }
     }
+}
+
+/// Two ports of a chain that nothing joins, and their nets.
+struct OpenEnds<'a> {
+    chain: &'a Chain,
+    ports: [PortRef; 2],
+    nets: [NetPlace; 2],
 }
 
 /// A step of a route at its new place.
@@ -455,7 +561,11 @@ struct Elaborator<'a, 'm> {
     macros: &'m Macros<'a>,
     copies: Vec<PlacedCopy>,
     found: Vec<Diagnostic>,
-    nets: Vec<JoinedNet>,
+    nets: Vec<JoinedNet<'a>>,
+    /// The routes with a gap. The `net` of each is a place in `nets` until they are written.
+    gaps: Vec<GapRoute<'a>>,
+    pairs: Vec<OpenPair<'a>>,
+    open_ends: Vec<OpenEnds<'a>>,
     /// The sites of the instances in macros. One that is already a fault is `None`.
     sites: HashMap<String, Option<SiteId>>,
     needs: Vec<Need>,
@@ -477,6 +587,9 @@ impl<'a, 'm> Elaborator<'a, 'm> {
             copies: Vec::new(),
             found,
             nets: Vec::new(),
+            gaps: Vec::new(),
+            pairs: Vec::new(),
+            open_ends: Vec::new(),
             sites: HashMap::new(),
             needs: Vec::new(),
             ports: Vec::new(),
@@ -557,6 +670,8 @@ impl<'a, 'm> Elaborator<'a, 'm> {
                 unplaced: Vec::new(),
                 open: Vec::new(),
                 ports: Vec::new(),
+                gaps: std::mem::take(&mut self.gaps),
+                pairs: Vec::new(),
             },
             needs: std::mem::take(&mut self.needs),
         })
@@ -565,17 +680,28 @@ impl<'a, 'm> Elaborator<'a, 'm> {
     /// Forgets the design or the macro before.
     fn start(&mut self) {
         self.nets.clear();
+        self.gaps.clear();
         self.sites.clear();
         self.needs.clear();
     }
 
     /// A design with the items of `slots`, which has no macros.
     fn written(&mut self, slots: Vec<Slot>) -> Design {
+        let mut order = vec![0; self.nets.len()];
+        let mut count = 0;
         let item = |slot| match slot {
             Slot::Item(item) => Some(item),
-            Slot::Net(net) => self.joined(net).map(Item::Net),
+            Slot::Net(place) => {
+                let net = self.joined(place)?;
+                order[place] = count;
+                count += 1;
+                Some(Item::Net(net))
+            }
         };
         let items = slots.into_iter().filter_map(item).collect();
+        for index in 0..self.gaps.len() {
+            self.gaps[index].net = order[self.owner(self.gaps[index].net)];
+        }
         Design {
             header: self.source.header.clone(),
             items,
@@ -658,6 +784,7 @@ impl<'a, 'm> Elaborator<'a, 'm> {
                 self.chain(chain, scope, &copies, first);
             }
         }
+        self.group_open_ends(first);
         self.check_inputs(&copies, first);
         Body {
             slots: slots.into_iter().flatten().collect(),
@@ -849,7 +976,13 @@ impl<'a, 'm> Elaborator<'a, 'm> {
 
     /// Adds `net` to [`Elaborator::nets`] with the nets of the ports that it names. The nets
     /// from `first` on are of the same design or macro.
-    fn net(&mut self, net: &Net, scope: &Scope, copies: &Copies<'a>, first: NetPlace) -> NetPlace {
+    fn net(
+        &mut self,
+        net: &'a Net,
+        scope: &Scope,
+        copies: &Copies<'a>,
+        first: NetPlace,
+    ) -> NetPlace {
         let place = self.nets.len();
         let mut statements = Vec::with_capacity(net.statements.len());
         let mut uses = Vec::new();
@@ -868,6 +1001,18 @@ impl<'a, 'm> Elaborator<'a, 'm> {
             let kinds = self.net_statement(kind, scope, copies, &mut used);
             let kinds = self.reporting(span.as_ref(), kinds).unwrap_or_default();
             uses.extend(used.into_iter().map(|used| (used, span.clone())));
+            if is_open(statement)
+                && let Some(NetStatementKind::Route(route)) = kinds.first()
+            {
+                self.gaps.push(GapRoute {
+                    source: statement,
+                    route: route.clone(),
+                    relocation: scope.relocation.unwrap_or(Relocation::NONE),
+                    net: place,
+                    copy: scope.copy.map(|_| scope.path.clone()),
+                    span: span.clone(),
+                });
+            }
             statements.extend(kinds.into_iter().map(|kind| NetStatement {
                 kind: Some(kind),
                 comment: comment.take(),
@@ -878,6 +1023,7 @@ impl<'a, 'm> Elaborator<'a, 'm> {
             .iter()
             .filter_map(|statement| statement.kind.as_ref());
         self.nets.push(JoinedNet {
+            source: net,
             is_open: false,
             has_driver: net.constant.is_some() || { kinds }.any(states_driver),
             net: Net {
@@ -1098,7 +1244,7 @@ impl<'a, 'm> Elaborator<'a, 'm> {
 
     /// Joins the ports of each copy to those of the next one. The nets from `first` on are of
     /// the same design or macro.
-    fn chain(&mut self, chain: &Chain, scope: &Scope, copies: &Copies<'a>, first: NetPlace) {
+    fn chain(&mut self, chain: &'a Chain, scope: &Scope, copies: &Copies<'a>, first: NetPlace) {
         let span = scope.span(&chain.span);
         let span = span.as_ref();
         let Some(names) = self.reporting(span, copies.array(&chain.array)) else {
@@ -1114,6 +1260,10 @@ impl<'a, 'm> Elaborator<'a, 'm> {
         }
         for (from, to) in iter::zip(chain.from.ports(), chain.to.ports()) {
             for copy in names.windows(2) {
+                let ports = [(&copy[0], &from), (&copy[1], &to)].map(|(copy, port)| PortRef {
+                    placement: CopyRef::One(copy.clone()),
+                    port: port.clone(),
+                });
                 let ends = [(&copy[0], &from), (&copy[1], &to)].map(|(copy, port)| {
                     let (copy, bound) = copies.port(copy, port)?;
                     let copy = &copy.name;
@@ -1123,15 +1273,19 @@ impl<'a, 'm> Elaborator<'a, 'm> {
                 let (Some(from), Some(to)) = (from, to) else {
                     break;
                 };
-                self.join_ends([from, to], span, first);
+                let nets = [&from, &to].map(|end| self.owner(end.bound.net));
+                if !self.join_ends([from, to], span, first) {
+                    self.open_ends.push(OpenEnds { chain, ports, nets });
+                }
             }
         }
     }
 
-    fn join_ends(&mut self, ends: [ChainEnd<'_>; 2], span: Option<&Span>, first: NetPlace) {
+    /// Joins two ports, or returns false and reports an open chain if no PIPs join them.
+    fn join_ends(&mut self, ends: [ChainEnd<'_>; 2], span: Option<&Span>, first: NetPlace) -> bool {
         let nets @ [left, right] = [&ends[0], &ends[1]].map(|end| self.owner(end.bound.net));
         if left == right {
-            return;
+            return true;
         }
         let [from, to] = ends;
         if left >= first && right >= first {
@@ -1141,7 +1295,7 @@ impl<'a, 'm> Elaborator<'a, 'm> {
                 net: right,
             };
             self.report_two_nets(used, nets, span);
-            return;
+            return true;
         }
         let starts_at_to = self.nets[right].has_driver && !self.nets[left].has_driver;
         let (start, end) = if starts_at_to {
@@ -1156,7 +1310,7 @@ impl<'a, 'm> Elaborator<'a, 'm> {
             self.report(Fault::OpenChain { from, to }, span);
             self.nets[left].is_open = true;
             self.nets[right].is_open = true;
-            return;
+            return false;
         };
         let track = Track {
             start: Position::Wire(start.bound.wire),
@@ -1189,6 +1343,68 @@ impl<'a, 'm> Elaborator<'a, 'm> {
             comment: None,
             span: span.cloned(),
         });
+        true
+    }
+
+    /// Finds the net for the route of each pair of ports that the chains of a design or a macro
+    /// leave open, and which port comes first. The nets from `first` on are of the same design
+    /// or macro.
+    fn group_open_ends(&mut self, first: NetPlace) {
+        let open = std::mem::take(&mut self.open_ends);
+        let mut groups: HashMap<NetPlace, NetPlace> = HashMap::new();
+        let group = |groups: &HashMap<_, _>, mut net| {
+            while let Some(&next) = groups.get(&net) {
+                net = next;
+            }
+            net
+        };
+        for OpenEnds { nets, .. } in &open {
+            let [left, right] = nets.map(|net| group(&groups, net));
+            if left != right {
+                groups.insert(left.min(right), left.max(right));
+            }
+        }
+        let is_driven = |net: NetPlace| {
+            let JoinedNet {
+                net: joined,
+                has_driver,
+                ..
+            } = &self.nets[net];
+            *has_driver || (net >= first && joined.port.is_some())
+        };
+        let mut driven: HashMap<NetPlace, bool> = (open.iter().flat_map(|open| open.nets))
+            .map(|net| (net, is_driven(net)))
+            .collect();
+        let mut is_reversed = vec![false; open.len()];
+        let mut waiting: Vec<_> = (0..open.len()).collect();
+        loop {
+            let before = waiting.len();
+            waiting.retain(|&index| {
+                let [left, right] = open[index].nets;
+                let ends = [driven[&left], driven[&right]];
+                is_reversed[index] = ends == [false, true];
+                driven.extend(
+                    ends.contains(&true)
+                        .then_some([(left, true), (right, true)])
+                        .into_iter()
+                        .flatten(),
+                );
+                !ends.contains(&true)
+            });
+            if waiting.len() == before {
+                break;
+            }
+        }
+        for (OpenEnds { chain, ports, nets }, is_reversed) in iter::zip(open, is_reversed) {
+            let owner = group(&groups, nets[0]);
+            let joins = match owner >= first {
+                true => Joins::Net(ByAddress(self.nets[owner].source)),
+                false => Joins::New(owner),
+            };
+            let [from, to] = ports;
+            let ends = if is_reversed { [to, from] } else { [from, to] };
+            self.pairs.push(OpenPair { chain, ends, joins });
+        }
     }
 
     /// Reports each input port of a copy that no net joins to a driver, unless a chain that
