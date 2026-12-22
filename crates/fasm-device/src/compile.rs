@@ -1,157 +1,16 @@
-use crate::{Device, DeviceError, NodeId, PipId, Repr, SiteId, Target};
-use fasm::{
-    Constant, Design, Instance, InstanceStatement, Item, Line, Net, NetStatementKind, Pin, PipName,
-    Span, Version,
-};
+use crate::device::FeatureId;
+use crate::fault::Faults;
+use crate::flat::{Driver, FlatItem, FlatNet, InstancePart, Placed, Placement, StartWire, flatten};
+use crate::words::{Claim, Words};
+use crate::{DesignError, Device, DeviceError, Fault, NodeId, PipId, SiteId, WireDriver};
+use fasm::{Annotation, Design, Instance, Item, Line, Pin, PipName, SetFeature, Span, Version};
+use num_bigint::BigUint;
+use rustc_hash::FxHashMap;
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
-use std::fmt::{self, Display, Formatter};
-use thiserror::Error;
 
-/// What drives a wire in a design.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum WireDriver {
-    /// A plain FASM line that switches on a PIP.
-    Feature(String),
-    Outpin {
-        instance: String,
-        pin: String,
-    },
-    Pip {
-        pip: PipName,
-        net: String,
-    },
-}
-
-impl Display for WireDriver {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Feature(feature) => f.write_str(feature),
-            Self::Outpin { instance, pin } => write!(f, "outpin \"{instance}\" {pin}"),
-            Self::Pip { pip, net } => write!(f, "PIP {pip} of net {}", Repr(net)),
-        }
-    }
-}
-
-fn served(parts: &[String]) -> String {
-    match parts {
-        [part] => format!("is {part}"),
-        _ => format!("serves {}", parts.join(", ")),
-    }
-}
-
-/// One fault in a design. The text matches fasm-toolkit's Python messages.
-#[derive(Debug, Clone, PartialEq, Eq, Error)]
-pub enum Fault {
-    #[error(
-        "FASM++ {} does not compile yet. Write the design as FASM++ {}, with `outpin`, `inpin` \
-         and `pip` in nets and FASM features in instances",
-        Version::V2,
-        Version::V1
-    )]
-    UnsupportedVersion,
-    #[error("the design targets {design}, but the device {}", served(.parts))]
-    WrongPart { design: String, parts: Vec<String> },
-    #[error(transparent)]
-    Device(#[from] DeviceError),
-    #[error("site {site} is a {actual}, not a {expected}")]
-    WrongSiteType {
-        site: String,
-        actual: String,
-        expected: String,
-    },
-    #[error("instance {} is placed twice", Repr(.instance))]
-    PlacedTwice { instance: String },
-    #[error("site {site} already holds {}", Repr(.holder))]
-    SiteTaken { site: String, holder: String },
-    #[error(
-        "net {} has {drivers} drivers. Give it one outpin, or make it a gnd or vcc net",
-        Repr(.net)
-    )]
-    NotOneDriver { net: String, drivers: usize },
-    #[error("{driver} drives a wire that {other} already drives")]
-    SecondDriver {
-        driver: WireDriver,
-        other: WireDriver,
-    },
-    #[error("no instance is called {}", Repr(.name))]
-    UnknownInstance { name: String },
-    #[error("PIP {pip} passes through the site of {}", Repr(.holder))]
-    ThroughUsedSite { pip: PipName, holder: String },
-    #[error("net {} does not reach PIP {pip}", Repr(.net))]
-    UnreachedPip {
-        net: String,
-        pip: PipName,
-        suggestions: Vec<PipName>,
-    },
-    #[error("net {} does not reach inpin \"{instance}\" {pin}", Repr(.net))]
-    UnreachedSink {
-        net: String,
-        instance: String,
-        pin: String,
-        suggestions: Vec<PipName>,
-    },
-}
-
-impl Fault {
-    /// The PIPs that each join the net at this fault.
-    pub fn suggestions(&self) -> &[PipName] {
-        match self {
-            Self::UnreachedPip { suggestions, .. } | Self::UnreachedSink { suggestions, .. } => {
-                suggestions
-            }
-            _ => &[],
-        }
-    }
-}
-
-/// A fault and the statement it is about. `span` is `None` when only a feature is
-/// known.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Diagnostic {
-    pub fault: Fault,
-    pub span: Option<Span>,
-}
-
-impl Diagnostic {
-    pub fn line(&self) -> Option<usize> {
-        self.span.as_ref().map(|span| span.line)
-    }
-}
-
-/// The fault, then the PIPs that would join its net.
-impl Display for Diagnostic {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.fault)?;
-        if let Some((first, rest)) = self.fault.suggestions().split_first() {
-            write!(f, ". To connect it, add pip {first}")?;
-            for pip in rest {
-                write!(f, " or pip {pip}")?;
-            }
-        }
-        Ok(())
-    }
-}
-
-/// Every fault found in a design, sorted by line. Faults without a line come first.
-#[derive(Debug, Clone, PartialEq, Eq, Error)]
-pub struct DesignError {
-    pub diagnostics: Vec<Diagnostic>,
-}
-
-impl Display for DesignError {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        for (index, diagnostic) in self.diagnostics.iter().enumerate() {
-            if index > 0 {
-                f.write_str("\n")?;
-            }
-            match diagnostic.line() {
-                Some(line) => write!(f, "line {line}: {diagnostic}")?,
-                None => write!(f, "{diagnostic}")?,
-            }
-        }
-        Ok(())
-    }
-}
+/// The annotation that names the part of a FASM file.
+pub(crate) const PART_ANNOTATION: &str = "part";
 
 /// What a design uses of a device. A new one is empty.
 ///
@@ -188,38 +47,89 @@ impl<'d> Occupancy<'d> {
     }
 }
 
-#[derive(Clone, Copy)]
-struct Placed<'a, T> {
-    part: T,
-    span: Option<&'a Span>,
-}
-
-#[derive(Clone, Copy)]
-enum Driver<'a> {
-    Pin(Placed<'a, &'a Pin>),
-    Constant(Constant),
-}
-
 struct Arc<'a> {
-    pip: Placed<'a, &'a PipName>,
+    pip: Placed<'a, PipId>,
     source: NodeId,
     destination: NodeId,
 }
 
-struct Route<'a> {
+struct RoutedNet<'a> {
     net: &'a str,
     driver: Driver<'a>,
     sinks: Vec<Placed<'a, &'a Pin>>,
+    loose_wires: Vec<StartWire<'a>>,
     roots: HashSet<NodeId>,
     arcs: Vec<Arc<'a>>,
 }
 
+/// A feature that sets a bit of a tile, and the value that it gives the bit.
+struct BitOwner {
+    use_index: usize,
+    value: bool,
+}
+
+/// What each feature of a design gives to the bits of the tiles.
+#[derive(Default)]
+struct Bits<'a> {
+    uses: Vec<Placed<'a, FeatureId>>,
+    owners: FxHashMap<(u32, u32), BitOwner>,
+}
+
+impl<'a> Bits<'a> {
+    /// Gives the bits of `feature` where `value` is set. Returns one fault for each earlier
+    /// feature that gives a bit another value.
+    fn set(
+        &mut self,
+        feature: Placed<'a, FeatureId>,
+        value: &BigUint,
+        device: &Device,
+    ) -> Vec<Fault> {
+        let FeatureId { tile, .. } = feature.part;
+        let mut faults = Vec::new();
+        let mut others = Vec::new();
+        for bit in &device.feature_data(feature.part).bits {
+            if !value.bit(bit.address.into()) {
+                continue;
+            }
+            let owner = self.owners.entry((tile.0, bit.number)).or_insert(BitOwner {
+                use_index: self.uses.len(),
+                value: bit.value,
+            });
+            if owner.value == bit.value || others.contains(&owner.use_index) {
+                continue;
+            }
+            others.push(owner.use_index);
+            let other = &self.uses[owner.use_index];
+            faults.push(Fault::BitConflict {
+                feature: device.feature_full_name(feature.part),
+                other: device.feature_full_name(other.part),
+                other_span: other.span.cloned(),
+                tile: device.tile_name(tile).to_owned(),
+                bit: bit.number,
+            });
+        }
+        self.uses.push(feature);
+        faults
+    }
+}
+
 struct Compiler<'a, 'd> {
     device: &'d Device,
-    diagnostics: Vec<Diagnostic>,
-    sites: HashMap<&'a str, SiteId>,
+    faults: Faults,
+    placement: Placement<'a>,
+    words: Words<'a>,
     occupancy: Occupancy<'d>,
-    routes: Vec<Route<'a>>,
+    /// `None` in version 1, which does not compare bits.
+    bits: Option<Bits<'a>>,
+    nets: Vec<RoutedNet<'a>>,
+}
+
+/// The line that names the part of the FASM, and is not a feature.
+fn part_stamp(part: &str) -> Line {
+    Line {
+        annotations: vec![Annotation::from_text(PART_ANNOTATION, part)],
+        ..Line::default()
+    }
 }
 
 fn reachable(roots: &HashSet<NodeId>, arcs: &[Arc<'_>]) -> HashSet<NodeId> {
@@ -242,21 +152,11 @@ fn reachable(roots: &HashSet<NodeId>, arcs: &[Arc<'_>]) -> HashSet<NodeId> {
     reached
 }
 
-impl<'a, 'd> Compiler<'a, 'd> {
-    fn report(&mut self, fault: impl Into<Fault>, span: Option<&Span>) {
-        self.diagnostics.push(Diagnostic {
-            fault: fault.into(),
-            span: span.cloned(),
-        });
-    }
-
-    fn reporting<T>(&mut self, span: Option<&Span>, result: Result<T, DeviceError>) -> Option<T> {
-        result.map_err(|error| self.report(error, span)).ok()
-    }
-
+impl<'a, 'd: 'a> Compiler<'a, 'd> {
     fn place(&mut self, instance: &'a Instance) {
         let span = instance.span.as_ref();
-        let Some(site) = self.reporting(span, self.device.site(&instance.site)) else {
+        let found = self.device.site(&instance.site);
+        let Some(site) = self.faults.reporting(span, found) else {
             return;
         };
         let actual = self.device.site_type(site);
@@ -266,152 +166,130 @@ impl<'a, 'd> Compiler<'a, 'd> {
                 actual: actual.to_owned(),
                 expected: instance.site_type.clone(),
             };
-            self.report(fault, span);
+            self.faults.report(fault, span);
         }
-        if self.sites.contains_key(instance.name.as_str()) {
+        if self.placement.add(instance, site) {
             let fault = Fault::PlacedTwice {
                 instance: instance.name.clone(),
             };
-            self.report(fault, span);
+            self.faults.report(fault, span);
         }
         if let Some(holder) = self.occupancy.sites.get(&site) {
             let fault = Fault::SiteTaken {
                 site: instance.site.clone(),
                 holder: holder.clone(),
             };
-            self.report(fault, span);
+            self.faults.report(fault, span);
         }
-        self.sites.insert(&instance.name, site);
         self.occupancy.sites.insert(site, instance.name.clone());
     }
 
-    fn drive(&mut self, node: NodeId, driver: WireDriver, span: Option<&Span>) {
-        if let Some(other) = self.occupancy.drivers.get(&node) {
-            let fault = Fault::SecondDriver {
-                driver: driver.clone(),
-                other: other.clone(),
-            };
-            self.report(fault, span);
-        }
-        self.occupancy.drivers.entry(node).or_insert(driver);
-    }
-
-    fn plain_line(&mut self, line: &Line) -> Line {
-        if let Some(feature) = &line.set_feature
-            && let Some(Target::Pip(pip)) = self.reporting(None, self.device.resolve(feature))
-        {
-            let (_, destination) = self.device.endpoints(pip);
-            let driver = WireDriver::Feature(feature.feature().to_owned());
-            self.drive(self.device.node(destination), driver, None);
-        }
-        line.clone()
-    }
-
-    fn instance_lines(&mut self, instance: &Instance) -> Vec<Line> {
-        let mut lines = Vec::new();
-        for statement in &instance.statements {
-            match statement {
-                InstanceStatement::Line(statement) => {
-                    lines.push(self.instance_line(&statement.line, instance));
-                }
-                InstanceStatement::Setting(setting) => {
-                    self.report(Fault::UnsupportedVersion, setting.span.as_ref());
-                }
-                InstanceStatement::Lut(lut) => {
-                    self.report(Fault::UnsupportedVersion, lut.span.as_ref());
-                }
+    /// Returns whether nothing else drives `node`.
+    fn drive(&mut self, node: NodeId, driver: WireDriver, span: Option<&Span>) -> bool {
+        match self.occupancy.drivers.entry(node) {
+            Entry::Vacant(entry) => {
+                entry.insert(driver);
+                true
+            }
+            Entry::Occupied(entry) => {
+                let other = entry.get().clone();
+                self.faults
+                    .report(Fault::SecondDriver { driver, other }, span);
+                false
             }
         }
-        lines
     }
 
-    fn instance_line(&mut self, line: &Line, instance: &Instance) -> Line {
-        let (Some(feature), Some(&site)) =
-            (&line.set_feature, self.sites.get(instance.name.as_str()))
-        else {
-            return line.clone();
-        };
-        let placed = self
-            .device
-            .site_feature(site, feature.feature())
-            .map_err(DeviceError::from)
-            .map(|name| feature.renamed(name))
-            .and_then(|placed| self.device.resolve(&placed).map(|_| placed));
-        match self.reporting(instance.span.as_ref(), placed) {
-            Some(placed) => Line {
-                set_feature: Some(placed),
-                ..line.clone()
-            },
-            None => line.clone(),
+    fn set_bits(&mut self, feature: FeatureId, value: &BigUint, span: Option<&'a Span>) {
+        if let Some(bits) = &mut self.bits {
+            let part = feature;
+            for fault in bits.set(Placed { part, span }, value, self.device) {
+                self.faults.report(fault, span);
+            }
         }
     }
 
-    fn pin_node(&mut self, Placed { part: pin, span }: Placed<'_, &Pin>) -> Option<NodeId> {
-        let Some(&site) = self.sites.get(pin.instance.as_str()) else {
-            let fault = Fault::UnknownInstance {
-                name: pin.instance.clone(),
-            };
-            self.report(fault, span);
-            return None;
+    /// The feature of a line, which must agree with the settings and LUT equations.
+    fn line_feature(&mut self, feature: &SetFeature, span: Option<&'a Span>) -> Option<FeatureId> {
+        let found = self.device.find_feature(feature);
+        let found = self.faults.reporting(span, found)?;
+        if self.bits.is_some() {
+            let claim = Claim::line(feature, span);
+            let agrees = self.words.check(found, &claim, self.device);
+            self.faults.reporting(span, agrees)?;
+        }
+        Some(found)
+    }
+
+    fn set_line_bits(&mut self, id: FeatureId, feature: &SetFeature, span: Option<&'a Span>) {
+        if self.bits.is_some() {
+            self.set_bits(id, &Claim::line(feature, span).value, span);
+        }
+    }
+
+    fn plain_line(&mut self, Placed { part: line, span }: Placed<'a, &Line>) {
+        let Some(feature) = &line.set_feature else {
+            return;
         };
-        let wire = self.reporting(span, self.device.pin(site, &pin.name))?;
-        Some(self.device.node(wire))
+        let Some(id) = self.line_feature(feature, span) else {
+            return;
+        };
+        let is_only_driver = self.device.pip_of(id).is_none_or(|pip| {
+            let (_, destination) = self.device.endpoints(pip);
+            let driver = WireDriver::Feature(feature.feature().to_owned());
+            self.drive(self.device.node(destination), driver, span)
+        });
+        if is_only_driver {
+            self.set_line_bits(id, feature, span);
+        }
     }
 
-    fn pip_id(&self, pip: &PipName) -> Result<PipId, DeviceError> {
-        let tile = self.device.tile(&pip.tile)?;
-        let source = self.device.wire(tile, &pip.source)?;
-        let destination = self.device.wire(tile, &pip.destination)?;
-        self.device.pip(source, destination)
+    fn instance_part(&mut self, Placed { part, span }: Placed<'a, InstancePart<'a>>) -> Line {
+        match part {
+            InstancePart::Line(line) => {
+                if let Some(feature) = &line.set_feature
+                    && let Some(id) = self.line_feature(feature, span)
+                {
+                    self.set_line_bits(id, feature, span);
+                }
+                line.into_owned()
+            }
+            InstancePart::Feature(feature) => {
+                self.set_bits(feature, &BigUint::from(1u8), span);
+                self.device.enabled(feature).into()
+            }
+            InstancePart::Word(feature) => {
+                let word = self.words.set_feature(feature, self.device);
+                let value = self.words.value(feature).clone();
+                self.set_bits(feature, &value, span);
+                word.into()
+            }
+        }
     }
 
-    fn net(&mut self, net: &'a Net) -> Vec<Line> {
+    fn net(&mut self, net: FlatNet<'a>) -> Vec<Line> {
         let mut lines = vec![Line {
             comment: Some(format!(" net {}", net.name)),
             ..Line::default()
         }];
-        let mut outpins = Vec::new();
-        let mut sinks = Vec::new();
-        let mut pips = Vec::new();
-        for statement in &net.statements {
-            let span = statement.span.as_ref();
-            match &statement.kind {
-                Some(NetStatementKind::Outpin(part)) => outpins.push(Placed { part, span }),
-                Some(NetStatementKind::Inpin(part)) => sinks.push(Placed { part, span }),
-                Some(NetStatementKind::Pip(part)) => pips.push(Placed { part, span }),
-                Some(NetStatementKind::Route(_)) => self.report(Fault::UnsupportedVersion, span),
-                None => {}
-            }
-        }
-        let driver = match (net.constant, outpins.as_slice()) {
-            (None, &[pin]) => Driver::Pin(pin),
-            (Some(constant), []) => Driver::Constant(constant),
-            (constant, outpins) => {
-                let fault = Fault::NotOneDriver {
-                    net: net.name.clone(),
-                    drivers: outpins.len() + usize::from(constant.is_some()),
-                };
-                self.report(fault, net.span.as_ref());
-                return lines;
-            }
-        };
         let mut roots = HashSet::new();
-        let mut arcs = Vec::new();
-        if let Driver::Pin(pin) = driver
-            && let Some(root) = self.pin_node(pin)
+        let mut arcs = Vec::with_capacity(net.pips.len());
+        let Placed { part: driver, span } = net.driver;
+        if let Driver::Pin {
+            pin,
+            wire: Some(wire),
+        } = driver
         {
+            let root = self.device.node(wire);
             roots.insert(root);
             let driver = WireDriver::Outpin {
-                instance: pin.part.instance.clone(),
-                pin: pin.part.name.clone(),
+                instance: pin.instance.clone(),
+                pin: pin.name.clone(),
             };
-            self.drive(root, driver, pin.span);
+            self.drive(root, driver, span);
         }
-        for placed in pips {
-            let Placed { part: name, span } = placed;
-            let Some(pip) = self.reporting(span, self.pip_id(name)) else {
-                continue;
-            };
+        for placed in net.pips {
+            let Placed { part: pip, span } = placed;
             let (source_wire, destination_wire) = self.device.endpoints(pip);
             let (source, destination) = (
                 self.device.node(source_wire),
@@ -428,46 +306,59 @@ impl<'a, 'd> Compiler<'a, 'd> {
                 roots.insert(source);
             }
             let driver = WireDriver::Pip {
-                pip: name.clone(),
-                net: net.name.clone(),
+                pip: self.device.pip_name(pip),
+                net: net.name.to_owned(),
             };
-            self.drive(destination, driver, span);
+            let is_only_driver = self.drive(destination, driver, span);
             if let Some(through) = self.device.site_through(pip)
                 && let Some(holder) = self.occupancy.sites.get(&through)
             {
                 let fault = Fault::ThroughUsedSite {
-                    pip: name.clone(),
+                    pip: self.device.pip_name(pip),
                     holder: holder.clone(),
                 };
-                self.report(fault, span);
+                self.faults.report(fault, span);
             }
             let configuration = self.device.configuration(pip).map_err(DeviceError::from);
-            if let Some(features) = self.reporting(span, configuration) {
+            if let Some(features) = self.faults.reporting(span, configuration) {
                 lines.extend(features.into_iter().map(Line::from));
+                if self.bits.is_some() && is_only_driver {
+                    for feature in self.device.pip_features(pip) {
+                        self.set_bits(feature, &BigUint::from(1u8), span);
+                    }
+                }
             }
         }
-        self.routes.push(Route {
-            net: &net.name,
-            driver,
-            sinks,
-            roots,
-            arcs,
-        });
+        if !net.incomplete {
+            self.nets.push(RoutedNet {
+                net: net.name,
+                driver,
+                sinks: net.sinks,
+                loose_wires: net.loose_wires,
+                roots,
+                arcs,
+            });
+        }
         lines
     }
 
-    fn lines(&mut self, item: &'a Item) -> Vec<Line> {
+    fn lines(&mut self, item: FlatItem<'a>) -> Vec<Line> {
         match item {
-            Item::Line(statement) => vec![self.plain_line(&statement.line)],
-            Item::Instance(instance) => self.instance_lines(instance),
-            Item::Net(net) => self.net(net),
+            FlatItem::Line(placed) => {
+                self.plain_line(placed);
+                vec![placed.part.clone()]
+            }
+            FlatItem::Instance(parts) => (parts.into_iter())
+                .map(|part| self.instance_part(part))
+                .collect(),
+            FlatItem::Net(net) => self.net(net),
         }
     }
 
     fn joining(&self, node: NodeId, driver: Driver<'_>, reached: &HashSet<NodeId>) -> Vec<PipName> {
         let starts = |source| match driver {
             Driver::Constant(constant) => self.device.tie_off(source) == Some(constant),
-            Driver::Pin(_) => false,
+            Driver::Pin { .. } => false,
         };
         self.device
             .uphill(node)
@@ -482,7 +373,7 @@ impl<'a, 'd> Compiler<'a, 'd> {
     }
 
     /// Reports where the net breaks, but not the PIPs beyond each break.
-    fn check_routing(&mut self, route: &Route<'a>) {
+    fn check_routing(&mut self, route: &RoutedNet<'a>) {
         let reached = reachable(&route.roots, &route.arcs);
         let driven: HashSet<_> = route.arcs.iter().map(|arc| arc.destination).collect();
         let unreached: Vec<_> = (route.arcs.iter())
@@ -494,13 +385,15 @@ impl<'a, 'd> Compiler<'a, 'd> {
         for arc in if breaks.is_empty() { unreached } else { breaks } {
             let fault = Fault::UnreachedPip {
                 net: route.net.to_owned(),
-                pip: arc.pip.part.clone(),
+                pip: self.device.pip_name(arc.pip.part),
                 suggestions: self.joining(arc.source, route.driver, &reached),
             };
-            self.report(fault, arc.pip.span);
+            self.faults.report(fault, arc.pip.span);
         }
         for &sink in &route.sinks {
-            if let Some(node) = self.pin_node(sink)
+            let wire = self.placement.pin(sink.part, self.device);
+            let wire = self.faults.reporting(sink.span, wire);
+            if let Some(node) = wire.map(|wire| self.device.node(wire))
                 && !reached.contains(&node)
                 && !driven.contains(&node)
             {
@@ -510,85 +403,87 @@ impl<'a, 'd> Compiler<'a, 'd> {
                     pin: sink.part.name.clone(),
                     suggestions: self.joining(node, route.driver, &reached),
                 };
-                self.report(fault, sink.span);
+                self.faults.report(fault, sink.span);
+            }
+        }
+        for &Placed {
+            part: (wire, name),
+            span,
+        } in &route.loose_wires
+        {
+            let node = self.device.node(wire);
+            if !reached.contains(&node) && !driven.contains(&node) {
+                let fault = Fault::UnreachedWire {
+                    net: route.net.to_owned(),
+                    wire: name.clone(),
+                    suggestions: self.joining(node, route.driver, &reached),
+                };
+                self.faults.report(fault, span);
             }
         }
     }
 
     fn start(design: &'a Design, device: &'d Device) -> Result<(Self, Vec<Line>), DesignError> {
-        if design.version() == Version::V2 {
-            let fault = Fault::UnsupportedVersion;
-            return Err(DesignError {
-                diagnostics: vec![Diagnostic { fault, span: None }],
-            });
-        }
         if let Some(header) = &design.header
             && !device.parts().contains(&header.part)
         {
-            let fault = Fault::WrongPart {
+            return Err(DesignError::from(Fault::WrongPart {
                 design: header.part.clone(),
                 parts: device.parts().to_vec(),
-            };
-            return Err(DesignError {
-                diagnostics: vec![Diagnostic { fault, span: None }],
-            });
+            }));
         }
+        let version = design.version();
         let mut compiler = Self {
             device,
-            diagnostics: Vec::new(),
-            sites: HashMap::new(),
+            faults: Faults::default(),
+            placement: Placement::default(),
+            words: Words::default(),
             occupancy: Occupancy::new(device),
-            routes: Vec::new(),
+            bits: (version == Version::V2).then(Bits::default),
+            nets: Vec::new(),
         };
         for item in &design.items {
             if let Item::Instance(instance) = item {
                 compiler.place(instance);
             }
         }
-        let lines = (design.items.iter())
-            .flat_map(|item| compiler.lines(item))
-            .collect();
+        let flat = flatten(design, device, &compiler.placement, &mut compiler.faults);
+        compiler.words = flat.words;
+        let stamp = (design.header.as_ref())
+            .filter(|_| version == Version::V2)
+            .map(|header| part_stamp(&header.part));
+        let mut lines = Vec::from_iter(stamp);
+        lines.extend((flat.items.into_iter()).flat_map(|item| compiler.lines(item)));
         Ok((compiler, lines))
-    }
-
-    fn faults(&mut self) -> Result<(), DesignError> {
-        if self.diagnostics.is_empty() {
-            return Ok(());
-        }
-        let mut diagnostics = std::mem::take(&mut self.diagnostics);
-        diagnostics.sort_by_key(|diagnostic| diagnostic.line().unwrap_or(0));
-        Err(DesignError { diagnostics })
     }
 }
 
-/// The FASM of `design`. Fails with every fault: an unknown name, a site used twice,
-/// a wire with two drivers or a pin that its net does not reach.
+/// The FASM of `design`. Fails with every fault, such as an unknown name, a site used twice,
+/// a wire with two drivers or a pin that its net does not reach. The FASM of version 2 starts
+/// with an annotation that names the part.
 pub fn compile(design: &Design, device: &Device) -> Result<Vec<Line>, DesignError> {
     let (mut compiler, lines) = Compiler::start(design, device)?;
-    for route in std::mem::take(&mut compiler.routes) {
-        compiler.check_routing(&route);
+    for net in std::mem::take(&mut compiler.nets) {
+        compiler.check_routing(&net);
     }
-    compiler.faults()?;
+    compiler.faults.into_result()?;
     Ok(lines)
 }
 
 /// What `design` uses of `device`. Its nets may be incomplete, but every other fault
 /// fails as [`compile`] fails.
 pub fn occupy<'d>(design: &Design, device: &'d Device) -> Result<Occupancy<'d>, DesignError> {
-    let (mut compiler, _) = Compiler::start(design, device)?;
-    compiler.faults()?;
-    for route in &compiler.routes {
-        if let Driver::Pin(_) = route.driver {
-            let root = *route
-                .roots
-                .iter()
-                .next()
-                .expect("an outpin without a fault has a node");
-            compiler
-                .occupancy
-                .reached
-                .insert(root, reachable(&route.roots, &route.arcs));
+    let (compiler, _) = Compiler::start(design, device)?;
+    compiler.faults.into_result()?;
+    let mut occupancy = compiler.occupancy;
+    for net in &compiler.nets {
+        if let Driver::Pin {
+            wire: Some(wire), ..
+        } = net.driver
+        {
+            let reached = reachable(&net.roots, &net.arcs);
+            occupancy.reached.insert(device.node(wire), reached);
         }
     }
-    Ok(compiler.occupancy)
+    Ok(occupancy)
 }

@@ -31,6 +31,8 @@ INT_X0Y0.C.B
 INT_X0Y0.B.A
 """
 
+_STAMP = '{ part = "part-b" }\n# routing for net q\n'
+
 _FASMPP = f"""\
 {_HEADER}
 inst "SLICE_X2Y0" SLICEL at SLICE_X2Y0 {{
@@ -94,15 +96,33 @@ def test_part_of_the_fasm_must_be_known(
         lift_design(file, device=source_first, name="top", part=part)
 
 
-def test_cli_lift_asks_for_one_of_two_parts(
-    source_first_chipdb: Path, tmp_path: Path
+@pytest.mark.parametrize(
+    ("text", "options", "exit_code", "output"),
+    [
+        (_FASM, [], 1, "the device serves part-a, part-b"),
+        (f"{_STAMP}X0Y0.Q.OUT\n", [], 0, 'design "top" part "part-b"\n'),
+        (
+            f"{_STAMP}X0Y0.Q.OUT\n",
+            ["--part", "part-a"],
+            1,
+            "the FASM is for part 'part-b', not 'part-a'",
+        ),
+    ],
+)
+def test_cli_lift_of_a_device_with_two_parts(
+    source_first_chipdb: Path,
+    tmp_path: Path,
+    text: str,
+    options: list[str],
+    exit_code: int,
+    output: str,
 ) -> None:
     path = tmp_path / "top.fasm"
-    path.write_text(_FASM, encoding="utf-8")
-    command = ["lift", str(path), "--chipdb", str(source_first_chipdb)]
+    path.write_text(text, encoding="utf-8")
+    command = ["lift", str(path), "--chipdb", str(source_first_chipdb), *options]
     result = CliRunner().invoke(app, command)
-    assert result.exit_code == 1
-    assert "the device serves part-a, part-b" in result.stderr
+    assert result.exit_code == exit_code
+    assert output in result.output
 
 
 @pytest.mark.parametrize(

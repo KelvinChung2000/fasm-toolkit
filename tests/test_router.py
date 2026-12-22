@@ -130,6 +130,7 @@ def test_design_with_a_wrong_name_is_not_searched(device: Device) -> None:
         ),
     ],
 )
+@pytest.mark.parametrize("version", [1, 2])
 def test_cli_route(
     chipdb: Path,
     tmp_path: Path,
@@ -137,9 +138,11 @@ def test_cli_route(
     options: list[str],
     exit_code: int,
     output: str,
+    version: int,
 ) -> None:
     path = tmp_path / "top.fasmpp"
-    path.write_text(f"{_HEADER}{_INSTANCES}{_NET}", encoding="utf-8")
+    text = f"{_HEADER}{_INSTANCES}{_NET}".replace("fasmpp 1", f"fasmpp {version}")
+    path.write_text(text, encoding="utf-8")
     command = ["query", "route", *pins, "--chipdb", str(chipdb)]
     command += [str(path) if option == "FILE" else option for option in options]
     result = CliRunner().invoke(app, command)

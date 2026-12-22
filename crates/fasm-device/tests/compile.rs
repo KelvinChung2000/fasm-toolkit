@@ -2,6 +2,7 @@ use fasm::{Constant, Item, Net};
 use fasm_device::{DesignError, Device, compile, occupy};
 use himbaechel_chipdb::chipdb::FormatVersion;
 use rstest::{fixture, rstest};
+use std::collections::HashSet;
 
 mod common;
 use common::{source_first, two_tile};
@@ -67,67 +68,87 @@ fn design_compiles_to_fasm(
 #[case::part(
     "part \"part-1\"",
     "part \"other\"",
-    "the design targets other, but the device is part-1"
+    "the design targets other, but the device is part-1",
+    "wrong-part"
 )]
 #[case::plain_feature(
     "LUT.INIT[0]",
     "LUT.TYPO",
-    "tile type INT has no feature 'LUT.TYPO' (from INT_X0Y0.LUT.TYPO)"
+    "tile type INT has no feature 'LUT.TYPO' (from INT_X0Y0.LUT.TYPO)",
+    "unknown-feature"
 )]
 #[case::instance_feature(
     "  AFF.ZINI",
     "  AFF.TYPO",
-    "line 4: tile type INT has no feature 'SLICEL_X0.AFF.TYPO' (from INT_X0Y0.SLICEL_X0.AFF.TYPO)"
+    "line 4: tile type INT has no feature 'SLICEL_X0.AFF.TYPO' (from INT_X0Y0.SLICEL_X0.AFF.TYPO)",
+    "unknown-feature"
 )]
 #[case::site(
     "SLICE_X2Y0",
     "SLICE_X9Y9",
-    "line 4: the device has no site 'SLICE_X9Y9'"
+    "line 4: the device has no site 'SLICE_X9Y9'",
+    "unknown-site"
 )]
 #[case::site_type(
     "SLICEL at SLICE_X2Y0",
     "SLICEM at SLICE_X2Y0",
-    "line 4: site SLICE_X2Y0 is a SLICEL, not a SLICEM"
+    "line 4: site SLICE_X2Y0 is a SLICEL, not a SLICEM",
+    "wrong-site-type"
 )]
 #[case::site_taken(
     "SLICE_X3Y0",
     "SLICE_X2Y0",
-    "line 7: site SLICE_X2Y0 already holds 'ff'"
+    "line 7: site SLICE_X2Y0 already holds 'ff'",
+    "site-taken"
 )]
-#[case::placed_twice("inst \"lut\"", "inst \"ff\"", "line 7: instance 'ff' is placed twice")]
+#[case::placed_twice(
+    "inst \"lut\"",
+    "inst \"ff\"",
+    "line 7: instance 'ff' is placed twice",
+    "placed-twice"
+)]
 #[case::unknown_instance(
     "inpin \"lut\"",
     "inpin \"typo\"",
-    "line 12: no instance is called 'typo'"
+    "line 12: no instance is called 'typo'",
+    "unknown-instance"
 )]
 #[case::second_driver(
     "inpin",
     "pip INT_X0Y0 VCC -> B\n  inpin",
-    "line 14: PIP INT_X0Y0 A -> B of net 'q' drives a wire that PIP INT_X0Y0 VCC -> B of net 'q' already drives"
+    "line 14: PIP INT_X0Y0 A -> B of net 'q' drives a wire that PIP INT_X0Y0 VCC -> B of net 'q' already drives",
+    "second-driver"
 )]
 #[case::missing_pip(
     "  pip INT_X0Y0 A -> B\n",
     "",
-    "line 13: net 'q' does not reach PIP INT_X0Y0 B -> C. To connect it, add pip INT_X0Y0 A -> B"
+    "line 13: net 'q' does not reach PIP INT_X0Y0 B -> C. To connect it, add pip INT_X0Y0 A -> B",
+    "unreached-pip"
 )]
 #[case::reversed_pip(
     "A -> B",
     "B -> A",
-    "line 13: the device has no PIP from INT_X0Y0/B to INT_X0Y0/A"
+    "line 13: the device has no PIP from INT_X0Y0/B to INT_X0Y0/A",
+    "unknown-pip"
 )]
 #[case::through_used_site(
     "LUT_OUT -> CLK_IN",
     "LUT_IN -> LUT_OUT",
-    "line 18: PIP INT_X0Y0 LUT_IN -> LUT_OUT passes through the site of 'lut'"
+    "line 18: PIP INT_X0Y0 LUT_IN -> LUT_OUT passes through the site of 'lut'",
+    "through-used-site"
 )]
 fn faulty_design_does_not_compile(
     #[values(device(FormatVersion::V6), device(FormatVersion::V9))] device: Device,
     #[case] old: &str,
     #[case] new: &str,
     #[case] fault: &str,
+    #[case] code: &str,
 ) {
-    let text = faults(&device, &edited(old, new)).to_string();
+    let error = faults(&device, &edited(old, new));
+    let text = error.to_string();
     assert!(text.contains(fault), "{text}");
+    let codes = (error.diagnostics.iter()).map(|found| found.fault.code());
+    assert!(codes.collect::<Vec<_>>().contains(&code), "{error:?}");
 }
 
 #[rstest]
@@ -227,27 +248,6 @@ fn source_first_device() -> Device {
     Device::from_bytes(&source_first::file(FormatVersion::V6)).unwrap()
 }
 
-const VERSION_2_FAULT: &str = "FASM++ 2 does not compile yet. Write the design as FASM++ 1, with \
-                               `outpin`, `inpin` and `pip` in nets and FASM features in instances";
-
-#[rstest]
-#[case::two_tile(
-    device(FormatVersion::V6),
-    "part \"part-1\"\ninst \"i\" SLICEL at SLICE_X2Y0 {\n  attr TYPO = 1\n  lut TYPO O = A1\n}\n"
-)]
-#[case::source_first(
-    source_first_device(),
-    "part \"part-a\"\nnet \"n\" {\n  route X0Y0 TYPO -> TYPO\n}\nX0Y0.TYPO\n"
-)]
-#[case::other_part(source_first_device(), "part \"typo\"\n")]
-fn version_2_is_one_fault(#[case] device: Device, #[case] text: &str) {
-    let text = format!("fasmpp 2\ndesign \"d\" {text}");
-    let design = fasm::parse_design(&text).unwrap();
-    let compiled = compile(&design, &device).unwrap_err();
-    assert_eq!(compiled.to_string(), VERSION_2_FAULT);
-    assert_eq!(occupy(&design, &device).err(), Some(compiled));
-}
-
 #[rstest]
 #[case::two_tile(device(FormatVersion::V6), "SLICEL at SLICE_X2Y0")]
 #[case::source_first(source_first_device(), "FF at X0Y0.A.FF")]
@@ -262,8 +262,17 @@ fn version_2_statement_in_a_version_1_design_is_a_fault(
     .unwrap();
     design.header = None;
     let error = compile(&design, &device).unwrap_err();
-    let expected = [4, 5, 8].map(|line| format!("line {line}: {VERSION_2_FAULT}"));
+    let expected = [(4, "attr"), (5, "lut"), (8, "route")].map(|(line, statement)| {
+        format!(
+            "line {line}: `{statement}` needs FASM++ 2. Give the design a header with that version"
+        )
+    });
     assert_eq!(error.to_string(), expected.join("\n"));
+    let codes = (error.diagnostics.iter()).map(|found| found.fault.code());
+    assert_eq!(
+        codes.collect::<HashSet<_>>(),
+        HashSet::from(["needs-version-2"])
+    );
 }
 
 #[rstest]

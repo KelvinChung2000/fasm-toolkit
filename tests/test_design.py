@@ -1,7 +1,6 @@
 """FASM++ parsing and compilation."""
 
 import json
-from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -276,14 +275,71 @@ def test_function_of_any_depth_is_read_and_written() -> None:
     assert parse_design(text).to_string() == text
 
 
-@pytest.mark.parametrize("fabric", ["device", "source_first"])
-@pytest.mark.parametrize("use", [compile_design, occupy])
-def test_version_2_does_not_compile_yet(
-    request: pytest.FixtureRequest, fabric: str, use: Callable[..., object]
+_VERSION_2_DESIGNS = [
+    pytest.param(
+        "device",
+        """\
+fasmpp 2
+design "demo" part "part-1"
+inst "ff" SLICEL at SLICE_X2Y0 {
+  attr AFF.ZINI = ON
+}
+inst "lut" SLICEL at SLICE_X3Y0 {
+  lut ALUT O6 = A1 & A2
+}
+net "q" {
+  route "ff" AQ -> INT_X0Y0 B -> "lut" AX
+}
+""",
+        """\
+{ part = "part-1" }
+INT_X0Y0.SLICEL_X0.AFF.ZINI
+INT_X0Y0.SLICEL_X1.ALUT.INIT[3:0] = 4'h8
+# net q
+INT_X0Y0.B.A
+INT_X0Y0.C.B
+""",
+        id="two-tile",
+    ),
+    pytest.param(
+        "source_first",
+        """\
+fasmpp 2
+design "demo" part "part-b"
+inst "ff" FF at X0Y0.A.FF {
+  attr ENABLE = ON
+}
+inst "lut" LUT4 at X1Y0.A {
+  lut LUT O = I0 & I1 & I2 & I3
+}
+net "q" {
+  route "ff" Q -> X0Y0 OUT -> "lut" I0
+}
+""",
+        """\
+{ part = "part-b" }
+X0Y0.A.FF.ENABLE
+X1Y0.A.INIT[15:0] = 16'h8000
+# net q
+X0Y0.Q.OUT
+X1Y0.IN.I0
+""",
+        id="source-first",
+    ),
+]
+
+
+@pytest.mark.parametrize(("fabric", "text", "fasm"), _VERSION_2_DESIGNS)
+def test_version_2_compiles_to_fasm(
+    request: pytest.FixtureRequest, fabric: str, text: str, fasm: str
 ) -> None:
-    with pytest.raises(DesignError, match=r"FASM\+\+ 2 does not compile") as caught:
-        use(parse_design(_VERSION_2), device=request.getfixturevalue(fabric))
-    assert [fault.line for fault in caught.value.diagnostics] == [None]
+    device = request.getfixturevalue(fabric)
+    design = parse_design(text)
+    compiled = compile_design(design, device=device)
+    assert compiled.to_string() == fasm
+    occupancy = occupy(design, device=device)
+    assert sorted(occupancy.sites.values()) == ["ff", "lut"]
+    assert len(occupancy.drivers) == 3
 
 
 @pytest.mark.parametrize(
@@ -460,9 +516,23 @@ def test_cli_compile(chipdb: Path, tmp_path: Path) -> None:
                 {
                     "message": "net 'q' does not reach PIP INT_X0Y0 B -> C",
                     "line": 13,
+                    "code": "unreached-pip",
                     "suggestions": [
                         {"tile": "INT_X0Y0", "source": "A", "destination": "B"}
                     ],
+                }
+            ],
+        ),
+        (
+            'outpin "ff" AQ',
+            "outpin",
+            [
+                {
+                    "message": "Parse error - unexpected end of line at line 11, "
+                    "column 9, expected a quoted name",
+                    "line": None,
+                    "code": "syntax",
+                    "suggestions": [],
                 }
             ],
         ),
@@ -473,6 +543,7 @@ def test_cli_compile(chipdb: Path, tmp_path: Path) -> None:
                 {
                     "message": "no design statement names a part",
                     "line": None,
+                    "code": "invalid-text",
                     "suggestions": [],
                 }
             ],
@@ -489,6 +560,19 @@ def test_cli_compile_writes_faults_as_json(
     assert result.exit_code == 1
     assert result.stdout == ""
     assert json.loads(result.stderr) == faults
+
+
+def test_cli_compile_without_fasm_names_writes_a_fault_as_json(
+    tmp_path: Path,
+) -> None:
+    design, chipdb = tmp_path / "demo.fasmpp", tmp_path / "chipdb.bin"
+    design.write_text(_DESIGN, encoding="utf-8")
+    chipdb.write_bytes(b"no chip data")
+    command = ["compile", str(design), "--chipdb", str(chipdb), "--json"]
+    result = CliRunner().invoke(app, command)
+    assert result.exit_code == 1
+    (fault,) = json.loads(result.stderr)
+    assert (fault["line"], fault["code"]) == (None, "device-database")
 
 
 @pytest.mark.parametrize(

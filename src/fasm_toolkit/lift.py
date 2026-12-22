@@ -17,7 +17,8 @@ def lift_design(
 
     nextpnr's ``# routing for net`` comments name the nets. A net that passes
     through a LUT becomes one net per driver, called ``net@site.pin``. ``part``
-    may be None only if ``device`` serves one part.
+    may be None if ``file`` has the annotation ``part``, as the FASM of version 2
+    has, or if ``device`` serves one part.
     """
     design, undriven = _native.lift(file, device=device, name=name, part=part)
     for net, pips in undriven:

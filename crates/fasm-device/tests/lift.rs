@@ -130,26 +130,69 @@ fn fasm_without_net_comments_is_rejected(device: Device) {
 }
 
 #[rstest]
-#[case::the_only_part(two_tile::file(FormatVersion::V6), None, Ok("part-1"))]
-#[case::first_of_two(source_first::file(FormatVersion::V6), Some("part-a"), Ok("part-a"))]
-#[case::second_of_two(source_first::file(FormatVersion::V6), Some("part-b"), Ok("part-b"))]
+#[case::the_only_part(two_tile::file(FormatVersion::V6), "", None, Ok("part-1"))]
+#[case::first_of_two(
+    source_first::file(FormatVersion::V6),
+    "",
+    Some("part-a"),
+    Ok("part-a")
+)]
+#[case::second_of_two(
+    source_first::file(FormatVersion::V6),
+    "",
+    Some("part-b"),
+    Ok("part-b")
+)]
 #[case::not_given(
     source_first::file(FormatVersion::V6),
+    "",
     None,
     Err("the device serves part-a, part-b. Pass one of them as the part")
 )]
 #[case::unknown(
     two_tile::file(FormatVersion::V6),
+    "",
     Some("other"),
     Err("the device has no part 'other'. It serves part-1")
 )]
+#[case::of_the_fasm(
+    source_first::file(FormatVersion::V6),
+    "{ part = \"part-b\" }\n",
+    None,
+    Ok("part-b")
+)]
+#[case::given_and_of_the_fasm(
+    two_tile::file(FormatVersion::V6),
+    "{ part = \"part-1\" }\n",
+    Some("part-1"),
+    Ok("part-1")
+)]
+#[case::other_than_the_fasm(
+    source_first::file(FormatVersion::V6),
+    "{ part = \"part-b\" }\n",
+    Some("part-a"),
+    Err("the FASM is for part 'part-b', not 'part-a'. Pass the part of the FASM, or leave it out")
+)]
+#[case::unknown_in_the_fasm(
+    two_tile::file(FormatVersion::V6),
+    "{ part = \"other\" }\n",
+    None,
+    Err("the device has no part 'other'. It serves part-1")
+)]
+#[case::annotation_of_a_feature(
+    two_tile::file(FormatVersion::V6),
+    "INT_X0Y0.LUT.INIT[0] { part = \"other\" }\n",
+    None,
+    Ok("part-1")
+)]
 fn header_names_a_part_of_the_device(
     #[case] file: Vec<u8>,
+    #[case] text: &str,
     #[case] part: Option<&str>,
     #[case] expected: Result<&str, &str>,
 ) {
     let device = Device::from_bytes(&file).unwrap();
-    let lines = fasm::parse("# routing for net n\n").unwrap();
+    let lines = fasm::parse(&format!("{text}# routing for net n\n")).unwrap();
     let written = lift(&lines, &device, "top", part)
         .map(|lifted| lifted.design.header.unwrap().part)
         .map_err(|error| error.to_string());

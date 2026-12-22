@@ -43,7 +43,8 @@ fn design_error(py: Python<'_>, error: &DesignError) -> PyResult<PyErr> {
                 .map(|name| types.pip_name(name))
                 .collect::<PyResult<_>>()?;
             let suggestions = PyTuple::new(py, suggestions)?;
-            diagnostic.call1((found.fault.to_string(), found.line(), suggestions))
+            let message = found.fault.to_string();
+            diagnostic.call1((message, found.line(), found.fault.code(), suggestions))
         })
         .collect::<PyResult<_>>()?;
     let error = compiler.getattr(intern!(py, "DesignError"))?;
@@ -229,7 +230,7 @@ pub fn lift_lines<'py>(
     let lifted = py
         .detach(|| lift(&read, device.as_ref(), name, part))
         .map_err(|error| match error {
-            LiftError::NoNets | LiftError::PartNotGiven { .. } => {
+            LiftError::NoNets | LiftError::PartNotGiven { .. } | LiftError::WrongPart { .. } => {
                 FasmValidationError::new_err(error.to_string())
             }
             LiftError::UnknownPart { .. } => UnknownNameError::new_err(error.to_string()),

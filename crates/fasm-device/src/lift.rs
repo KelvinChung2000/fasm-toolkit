@@ -1,10 +1,10 @@
+use crate::compile::PART_ANNOTATION;
 use crate::{
-    Device, DeviceError, NodeId, PinDirection, PipId, PipKind, Repr, SiteId, SitePin, Target,
-    Unsupported,
+    Device, DeviceError, NodeId, PinDirection, PipId, Repr, SiteId, SitePin, Target, Unsupported,
 };
 use fasm::{
-    Constant, Design, Header, Instance, InstanceStatement, Item, Line, Net, NetStatement,
-    NetStatementKind, Pin, SetFeature, Version,
+    Annotation, Constant, Design, Header, Instance, InstanceStatement, Item, Line, Net,
+    NetStatement, NetStatementKind, Pin, SetFeature, Version,
 };
 use indexmap::IndexMap;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -20,6 +20,12 @@ pub enum LiftError {
     PartNotGiven { parts: Vec<String> },
     #[error("the device has no part {}. It serves {}", Repr(.part), .parts.join(", "))]
     UnknownPart { part: String, parts: Vec<String> },
+    #[error(
+        "the FASM is for part {}, not {}. Pass the part of the FASM, or leave it out",
+        Repr(.stamped),
+        Repr(.wanted)
+    )]
+    WrongPart { stamped: String, wanted: String },
     #[error(transparent)]
     Device(#[from] DeviceError),
 }
@@ -125,20 +131,6 @@ impl Lifter<'_> {
         Ok(through)
     }
 
-    /// The PIP without bits that must drive `node`, if there is one.
-    fn only_way_in(&self, node: NodeId) -> Option<PipId> {
-        let uphill = self.device.uphill(node);
-        let kinds: Vec<_> = uphill.iter().map(|&pip| self.device.kind(pip)).collect();
-        let defaults: Vec<_> = (0..kinds.len())
-            .filter(|&index| kinds[index] == PipKind::Default)
-            .collect();
-        match (defaults.as_slice(), kinds.as_slice()) {
-            ([index], _) => Some(uphill[*index]),
-            (_, [PipKind::Always]) => Some(uphill[0]),
-            _ => None,
-        }
-    }
-
     /// The pin or constant on `node` that drives it, if there is one.
     fn driver(&self, node: NodeId) -> Result<Option<Source>, DeviceError> {
         let mut outputs = (self.device.pins(node).into_iter())
@@ -164,7 +156,7 @@ impl Lifter<'_> {
             if driven.contains(&node) || self.driver(node)?.is_some() {
                 continue;
             }
-            if let Some(way_in) = self.only_way_in(node) {
+            if let Some(way_in) = self.device.only_way_in(node) {
                 driven.insert(node);
                 result.push(way_in);
                 pending.push(way_in);
@@ -315,12 +307,32 @@ fn set_feature(line: &Line) -> &SetFeature {
     line.set_feature.as_ref().expect("a line with a feature")
 }
 
-fn design_part(device: &Device, part: Option<&str>) -> Result<String, LiftError> {
+/// The part that each annotation line `{ part = "..." }` names, as [`compile`](crate::compile)
+/// writes it.
+fn part_stamps(lines: &[Line]) -> impl Iterator<Item = String> {
+    (lines.iter())
+        .filter(|line| line.set_feature.is_none())
+        .flat_map(|line| &line.annotations)
+        .filter(|annotation| annotation.name() == PART_ANNOTATION)
+        .map(Annotation::text)
+}
+
+fn design_part(
+    device: &Device,
+    lines: &[Line],
+    mut part: Option<String>,
+) -> Result<String, LiftError> {
+    for stamped in part_stamps(lines) {
+        if let Some(wanted) = part.filter(|part| *part != stamped) {
+            return Err(LiftError::WrongPart { stamped, wanted });
+        }
+        part = Some(stamped);
+    }
     let parts = device.parts();
     match (part, parts) {
-        (Some(part), _) if parts.iter().any(|served| served == part) => Ok(part.to_owned()),
+        (Some(part), _) if parts.contains(&part) => Ok(part),
         (Some(part), _) => Err(LiftError::UnknownPart {
-            part: part.to_owned(),
+            part,
             parts: parts.to_vec(),
         }),
         (None, [only]) => Ok(only.clone()),
@@ -333,15 +345,16 @@ fn design_part(device: &Device, part: Option<&str>) -> Result<String, LiftError>
 /// The FASM++ design `name` that compiles to the bits of `lines`.
 ///
 /// nextpnr's `# routing for net` comments name the nets. A net that passes through a
-/// LUT becomes one net per driver, called `net@site.pin`. `part` may be `None` only if
-/// the device serves one part.
+/// LUT becomes one net per driver, called `net@site.pin`. `part` may be `None` if the FASM
+/// has the annotation `part`, as [`compile`](crate::compile) writes it for version 2, or if the
+/// device serves one part.
 pub fn lift(
     lines: &[Line],
     device: &Device,
     name: &str,
     part: Option<&str>,
 ) -> Result<Lifted, LiftError> {
-    let part = design_part(device, part)?;
+    let part = design_part(device, lines, part.map(str::to_owned))?;
     let mut lifter = Lifter {
         device,
         features: HashMap::new(),

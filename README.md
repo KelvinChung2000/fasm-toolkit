@@ -109,7 +109,8 @@ device.
 rejects an unknown name, a site used twice, a wire with two drivers and a pin or
 PIP that its net does not reach. Where a net breaks, it suggests each PIP that would
 join it. To repair a misspelt PIP, delete its line and add the suggestion once. `--json`
-writes the faults and suggestions to stderr as JSON.
+writes the faults and suggestions to stderr as JSON. The `code` of a fault, such as
+`unreached-pip`, is one word for its kind.
 
 `lift` makes a FASM++ design from the FASM that nextpnr writes:
 
@@ -117,7 +118,8 @@ writes the faults and suggestions to stderr as JSON.
 fasm-toolkit lift top.fasm --chipdb chipdb.bin > top.fasmpp
 ```
 
-If the chip database serves more than one part, name the part with `--part`.
+If the chip database serves more than one part, name the part with `--part`, unless the
+FASM names it.
 Compiling it gives the same bits. A net that passes through a LUT becomes one net per
 driver, called `net@site.pin`. `lift` adds the PIPs without bits that nextpnr leaves
 out between a net and its driver. Instances take the names of their sites.
@@ -155,9 +157,8 @@ network.
 
 ### FASM++ 2
 
-`fasmpp 2` in the first line turns on three more statements. `parse_design` reads them and
-`Design.to_string` writes them. **`compile`, `occupy` and `query route --design` do not take
-version 2 yet.**
+`fasmpp 2` in the first line turns on three more statements and more checks. **`lift` still
+writes version 1.**
 
 ```
 fasmpp 2
@@ -180,10 +181,23 @@ net "n" {
   quotes around an option that is not a name, such as `"1.0"`.
 - `lut LUT OUTPUT = FUNCTION` is the equation of one LUT output. `~` binds tightest, then
   `&`, `^` and `|`. A function has at most 256 levels of `~` and parentheses.
+- LUT equations and the number of the same LUT may stand side by side. `compile` rejects
+  them if they disagree on an entry of the table, and otherwise writes one line.
 - `route` is a path. It starts at a pin, a wire or the constant `gnd` or `vcc`. Each step
   is a pin, a wire, or `through SITE ENTRY EXIT` for a path through a site.
 - A wire without a tile is in the tile of the last wire before it.
-- `outpin` is optional and may stand anywhere in the net.
+- `outpin` is optional and may stand anywhere in the net. A pin or a constant at the start
+  of a route is the driver of the net too.
+
+A wire step stands for the one PIP in its tile that drives the wire from where the route
+is. A step to another wire of the same node adds no PIP. You may leave out a PIP that is
+always on if it is the only way in, and the default PIP of a wire. `compile` adds it. If several PIPs fit a step, `compile`
+lists them, and you write the source wire of one of them as a step before it. A `pip` may
+not pass through a site. Write a `through` step instead.
+
+`compile` also rejects two features that give one bit of a tile different values. The FASM
+of version 2 starts with the line `{ part = "xc7a35tcsg324-1" }`, and `lift` reads the part
+from it.
 
 ## Chip databases
 

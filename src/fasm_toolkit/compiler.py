@@ -19,11 +19,13 @@ from fasm_toolkit.file import FasmFile
 class Diagnostic:
     """One fault in a design. ``line`` is None if only the feature is known.
 
+    ``code`` is one word for the kind of fault, such as ``second-driver``.
     Adding any one of ``suggestions`` to the net joins it at this fault.
     """
 
     message: str
     line: int | None
+    code: str
     suggestions: tuple[PipName, ...] = ()
 
     def __str__(self) -> str:
@@ -57,7 +59,8 @@ def occupy(design: Design, *, device: Device) -> Occupancy:
 def compile_design(design: Design, *, device: Device) -> FasmFile:
     """Return the FASM of ``design``.
 
-    Raises :class:`DesignError` with every fault: an unknown name, a site used
+    The FASM of version 2 starts with the annotation ``part``. Raises
+    :class:`DesignError` with every fault, such as an unknown name, a site used
     twice, a wire with two drivers or a pin that its net does not reach.
     """
     lines = _native.compile_design(design, device=device)

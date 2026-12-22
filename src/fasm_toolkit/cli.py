@@ -16,7 +16,12 @@ from fasm_toolkit._native import Device, compile_text
 from fasm_toolkit.compiler import DesignError, Diagnostic, Occupancy, occupy
 from fasm_toolkit.design import parse_design_file
 from fasm_toolkit.device import NodeId, PinDirection, PipId, PipKind
-from fasm_toolkit.errors import FasmError, FasmValidationError
+from fasm_toolkit.errors import (
+    DeviceDatabaseError,
+    FasmError,
+    FasmSyntaxError,
+    FasmValidationError,
+)
 from fasm_toolkit.lift import lift_design
 from fasm_toolkit.parser import parse_file
 from fasm_toolkit.router import find_routes
@@ -55,6 +60,11 @@ ChipdbOpt = Annotated[
 TileArg = Annotated[str, typer.Argument(help="Tile, such as INT_R_X41Y50.")]
 WireArg = Annotated[str, typer.Argument(help="Wire in the tile, such as IMUX1.")]
 
+_INPUT_CODES: dict[type[FasmError], str] = {
+    DeviceDatabaseError: "device-database",
+    FasmSyntaxError: "syntax",
+    FasmValidationError: "invalid-text",
+}
 _LOG_LEVELS = {0: "WARNING", 1: "INFO"}
 
 
@@ -151,7 +161,8 @@ def compile_command(
         _report(file, exc.diagnostics, as_json=as_json)
         raise typer.Exit(code=1) from exc
     except FasmError as exc:
-        _report(file, (Diagnostic(message=str(exc), line=None),), as_json=as_json)
+        fault = Diagnostic(str(exc), line=None, code=_INPUT_CODES[type(exc)])
+        _report(file, (fault,), as_json=as_json)
         raise typer.Exit(code=1) from exc
     typer.echo(text, nl=False)
 
@@ -163,7 +174,8 @@ def lift(
     part: Annotated[
         str | None,
         typer.Option(
-            help="Part of the FASM. Needed if the chip database serves more than one."
+            help="Part of the FASM. Needed if the FASM has no part annotation and the "
+            "chip database serves more than one part."
         ),
     ] = None,
     name: Annotated[

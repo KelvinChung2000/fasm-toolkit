@@ -53,6 +53,7 @@ dependencies = [
  "hashbrown",
  "himbaechel-chipdb",
  "indexmap",
+ "num-bigint",
  "rstest",
  "rustc-hash",
  "tempfile",
