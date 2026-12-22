@@ -96,31 +96,56 @@ impl Expression {
             Self::Or(..) => Binding::Or,
         }
     }
+}
 
-    fn within(&self, loosest: Binding) -> impl Display {
-        fmt::from_fn(move |f| {
-            if self.binding() < loosest {
-                write!(f, "({self})")
-            } else {
-                self.fmt(f)
-            }
-        })
-    }
+enum Token<'e> {
+    Text(&'static str),
+    /// A function that needs parentheses if it binds looser than this.
+    Function(&'e Expression, Binding),
 }
 
 /// The function with as few parentheses as possible. Operators group from the left.
 impl Display for Expression {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        let (left, operator, right, tighter) = match self {
-            Self::Constant(value) => return write!(f, "{}", u8::from(*value)),
-            Self::Input(name) => return f.write_str(name),
-            Self::Not(operand) => return write!(f, "~{}", operand.within(Binding::Not)),
-            Self::And(left, right) => (left, '&', right, Binding::Not),
-            Self::Xor(left, right) => (left, '^', right, Binding::And),
-            Self::Or(left, right) => (left, '|', right, Binding::Xor),
-        };
-        let (left, right) = (left.within(self.binding()), right.within(tighter));
-        write!(f, "{left} {operator} {right}")
+        let mut pending = vec![Token::Function(self, Binding::Or)];
+        while let Some(token) = pending.pop() {
+            let (function, loosest) = match token {
+                Token::Function(function, loosest) => (function, loosest),
+                Token::Text(text) => {
+                    f.write_str(text)?;
+                    continue;
+                }
+            };
+            let binding = function.binding();
+            if binding < loosest {
+                f.write_str("(")?;
+                pending.push(Token::Text(")"));
+            }
+            let (left, operator, right, tighter) = match function {
+                Self::Constant(value) => {
+                    write!(f, "{}", u8::from(*value))?;
+                    continue;
+                }
+                Self::Input(name) => {
+                    f.write_str(name)?;
+                    continue;
+                }
+                Self::Not(operand) => {
+                    f.write_str("~")?;
+                    pending.push(Token::Function(operand, Binding::Not));
+                    continue;
+                }
+                Self::And(left, right) => (left, " & ", right, Binding::Not),
+                Self::Xor(left, right) => (left, " ^ ", right, Binding::And),
+                Self::Or(left, right) => (left, " | ", right, Binding::Xor),
+            };
+            pending.extend([
+                Token::Function(right, tighter),
+                Token::Text(operator),
+                Token::Function(left, binding),
+            ]);
+        }
+        Ok(())
     }
 }
 

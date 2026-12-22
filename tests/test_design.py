@@ -30,6 +30,7 @@ from fasm_toolkit import (
 from fasm_toolkit.cli import app
 from fasm_toolkit.design import (
     And,
+    Expression,
     Inpin,
     Input,
     Lut,
@@ -262,6 +263,17 @@ def test_statement_that_no_text_gives_is_not_written(
     instance = Instance(name="i", site_type="S", site="X", statements=(statement,))
     with pytest.raises(error, match=message):
         Design(header=None, items=(instance,)).to_string()
+
+
+def test_function_of_any_depth_is_read_and_written() -> None:
+    function: Expression = Input("A")
+    for _ in range(10_000):
+        function = Or(function, Input("B"))
+    instance = Instance("i", "S", "X", statements=(Lut("L", "O", function),))
+    design = Design(header=Header(Version.V2, "d", "p"), items=(instance,))
+    text = design.to_string()
+    assert text.count(" | B") == 10_000
+    assert parse_design(text).to_string() == text
 
 
 @pytest.mark.parametrize("fabric", ["device", "source_first"])

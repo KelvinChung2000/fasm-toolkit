@@ -10,8 +10,7 @@ use crate::parser::{
 use std::ops::Range;
 use winnow::ascii::{digit1, line_ending, space0, space1};
 use winnow::combinator::{
-    alt, cut_err, delimited, dispatch, eof, fail, not, opt, peek, preceded, repeat,
-    separated_foldl1, terminated,
+    alt, cut_err, delimited, dispatch, eof, fail, not, opt, peek, preceded, repeat, terminated,
 };
 use winnow::error::ContextError;
 use winnow::prelude::*;
@@ -19,6 +18,7 @@ use winnow::token::{one_of, take_till, take_while};
 
 const SETTING: &str = "attr";
 const LUT: &str = "lut";
+const MOST_LEVELS: usize = 256;
 
 struct SourceLine<'s> {
     text: &'s str,
@@ -432,24 +432,48 @@ fn setting<'s>(input: &mut &'s str) -> ModalResult<(String, SettingText<'s>)> {
     .parse_next(input)
 }
 
-fn joined<'s>(
-    operand: impl ModalParser<&'s str, Expression, ContextError>,
-    operator: char,
-    join: fn(Box<Expression>, Box<Expression>) -> Expression,
-) -> impl ModalParser<&'s str, Expression, ContextError> {
-    separated_foldl1(
-        operand,
-        (space0, operator, space0),
-        move |left, _, right| join(Box::new(left), Box::new(right)),
-    )
+/// An operator that waits for its right operand. A later one binds tighter.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Operator {
+    Open,
+    Or,
+    Xor,
+    And,
+    Not,
 }
 
-fn operand(input: &mut &str) -> ModalResult<Expression> {
+/// Applies the last operators in `waiting` that bind as tight as `loosest`.
+fn apply(waiting: &mut Vec<Operator>, values: &mut Vec<Expression>, loosest: Operator) {
+    while let Some(operator) = waiting.pop_if(|operator| *operator >= loosest) {
+        let mut operand = || Box::new(values.pop().expect("an operator has its operands"));
+        let right = operand();
+        let value = match operator {
+            Operator::Open => unreachable!("only `)` takes `(` away"),
+            Operator::Not => Expression::Not(right),
+            Operator::And => Expression::And(operand(), right),
+            Operator::Xor => Expression::Xor(operand(), right),
+            Operator::Or => Expression::Or(operand(), right),
+        };
+        values.push(value);
+    }
+}
+
+fn prefix(input: &mut &str) -> ModalResult<Operator> {
+    alt(('~'.value(Operator::Not), '('.value(Operator::Open))).parse_next(input)
+}
+
+fn infix(input: &mut &str) -> ModalResult<Operator> {
+    alt((
+        '&'.value(Operator::And),
+        '^'.value(Operator::Xor),
+        '|'.value(Operator::Or),
+    ))
+    .parse_next(input)
+}
+
+fn atom(input: &mut &str) -> ModalResult<Expression> {
     let constant = terminated(one_of(['0', '1']), not(one_of(is_word)));
-    let closing = cut_err((space0, ')'.context(expected("an operator or `)`"))));
     cut_err(alt((
-        preceded(('~', space0), operand).map(|operand| Expression::Not(Box::new(operand))),
-        delimited(('(', space0), function, closing),
         constant.map(|digit| Expression::Constant(digit == '1')),
         identifier.map(|input| Expression::Input(input.to_owned())),
         fail.context(expected("a LUT input, `0`, `1`, `~` or `(`")),
@@ -457,10 +481,37 @@ fn operand(input: &mut &str) -> ModalResult<Expression> {
     .parse_next(input)
 }
 
+/// Keeps its own stack, so the text cannot exhaust the one of the thread.
 fn function(input: &mut &str) -> ModalResult<Expression> {
-    let conjunction = joined(operand, '&', Expression::And);
-    let difference = joined(conjunction, '^', Expression::Xor);
-    joined(difference, '|', Expression::Or).parse_next(input)
+    let mut values = Vec::new();
+    let mut waiting = Vec::new();
+    loop {
+        let levels = waiting
+            .iter()
+            .filter(|&&operator| matches!(operator, Operator::Not | Operator::Open));
+        if levels.count() == MOST_LEVELS {
+            cut_err(not(prefix))
+                .context(expected("at most 256 levels of `~` and `(`"))
+                .parse_next(input)?;
+        }
+        if let Some(operator) = opt(terminated(prefix, space0)).parse_next(input)? {
+            waiting.push(operator);
+            continue;
+        }
+        values.push(atom.parse_next(input)?);
+        let operator = loop {
+            if let Some(operator) = opt(delimited(space0, infix, space0)).parse_next(input)? {
+                break operator;
+            }
+            apply(&mut waiting, &mut values, Operator::Or);
+            if waiting.pop().is_none() {
+                return Ok(values.pop().expect("a function has a value"));
+            }
+            cut_err((space0, ')'.context(expected("an operator or `)`")))).parse_next(input)?;
+        };
+        apply(&mut waiting, &mut values, operator);
+        waiting.push(operator);
+    }
 }
 
 fn lut(input: &mut &str) -> ModalResult<(String, String, Expression)> {

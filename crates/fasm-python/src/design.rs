@@ -39,6 +39,12 @@ pub struct DesignTypes<'py> {
     vcc: Bound<'py, PyAny>,
 }
 
+enum ExpressionPart {
+    Atom(Expression),
+    Not,
+    Join(fn(Box<Expression>, Box<Expression>) -> Expression),
+}
+
 fn line_of(span: &Option<Span>) -> Option<usize> {
     span.as_ref().map(|span| span.line)
 }
@@ -158,18 +164,28 @@ impl<'py> DesignTypes<'py> {
             .call1((&setting.name, value, &setting.comment, line))
     }
 
-    fn expression(&self, expression: &Expression) -> PyResult<Bound<'py, PyAny>> {
-        let (operator, left, right) = match expression {
-            Expression::Constant(value) => {
-                return Ok(PyBool::new(self.input.py(), *value).to_owned().into_any());
-            }
-            Expression::Input(name) => return self.input.call1((name,)),
-            Expression::Not(operand) => return self.not.call1((self.expression(operand)?,)),
-            Expression::And(left, right) => (&self.and, left, right),
-            Expression::Xor(left, right) => (&self.xor, left, right),
-            Expression::Or(left, right) => (&self.or, left, right),
-        };
-        operator.call1((self.expression(left)?, self.expression(right)?))
+    fn expression(&self, function: &Expression) -> PyResult<Bound<'py, PyAny>> {
+        let py = self.input.py();
+        let mut built = Vec::new();
+        for part in function.postorder() {
+            let mut operand = || built.pop().expect("the operands come first");
+            let part = match part {
+                Expression::Constant(value) => PyBool::new(py, *value).to_owned().into_any(),
+                Expression::Input(name) => self.input.call1((name,))?,
+                Expression::Not(_) => self.not.call1((operand(),))?,
+                Expression::And(..) | Expression::Xor(..) | Expression::Or(..) => {
+                    let (right, left) = (operand(), operand());
+                    let operator = match part {
+                        Expression::And(..) => &self.and,
+                        Expression::Xor(..) => &self.xor,
+                        _ => &self.or,
+                    };
+                    operator.call1((left, right))?
+                }
+            };
+            built.push(part);
+        }
+        Ok(built.pop().expect("a function has at least one part"))
     }
 
     fn net(&self, net: &Net) -> PyResult<Bound<'py, PyAny>> {
@@ -308,17 +324,46 @@ impl<'py> DesignTypes<'py> {
     }
 
     fn read_expression(&self, source: &Bound<'py, PyAny>) -> PyResult<Expression> {
+        let mut parts = Vec::new();
+        let mut pending = vec![source.clone()];
+        while let Some(part) = pending.pop() {
+            let (part, operands) = self.read_expression_part(&part)?;
+            parts.push(part);
+            pending.extend(operands);
+        }
+        let mut read = Vec::new();
+        for part in parts.into_iter().rev() {
+            let mut operand = || Box::new(read.pop().expect("the operands come first"));
+            let part = match part {
+                ExpressionPart::Atom(atom) => atom,
+                ExpressionPart::Not => Expression::Not(operand()),
+                ExpressionPart::Join(join) => {
+                    let right = operand();
+                    join(operand(), right)
+                }
+            };
+            read.push(part);
+        }
+        Ok(read.pop().expect("a function has at least one part"))
+    }
+
+    /// One part of an expression and its operands, the left one first.
+    fn read_expression_part(
+        &self,
+        source: &Bound<'py, PyAny>,
+    ) -> PyResult<(ExpressionPart, Vec<Bound<'py, PyAny>>)> {
         let py = source.py();
         if let Ok(value) = source.cast::<PyBool>() {
-            return Ok(Expression::Constant(value.is_true()));
+            let atom = Expression::Constant(value.is_true());
+            return Ok((ExpressionPart::Atom(atom), Vec::new()));
         }
         if source.is_instance(&self.input)? {
-            let name = source.getattr(intern!(py, "name"))?.extract()?;
-            return Ok(Expression::Input(name));
+            let atom = Expression::Input(source.getattr(intern!(py, "name"))?.extract()?);
+            return Ok((ExpressionPart::Atom(atom), Vec::new()));
         }
-        let operand = |name| self.read_expression(&source.getattr(name)?).map(Box::new);
         if source.is_instance(&self.not)? {
-            return Ok(Expression::Not(operand(intern!(py, "operand"))?));
+            let operand = source.getattr(intern!(py, "operand"))?;
+            return Ok((ExpressionPart::Not, vec![operand]));
         }
         let operators = [
             (&self.and, Expression::And as fn(_, _) -> _),
@@ -327,8 +372,9 @@ impl<'py> DesignTypes<'py> {
         ];
         for (class, join) in operators {
             if source.is_instance(class)? {
-                let left = operand(intern!(py, "left"))?;
-                return Ok(join(left, operand(intern!(py, "right"))?));
+                let left = source.getattr(intern!(py, "left"))?;
+                let right = source.getattr(intern!(py, "right"))?;
+                return Ok((ExpressionPart::Join(join), vec![left, right]));
             }
         }
         Err(unexpected(source, "an expression"))

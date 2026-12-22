@@ -179,7 +179,7 @@ net "n" {
 - `attr NAME = VALUE` is a setting of the site. The value is an option or a number. Put
   quotes around an option that is not a name, such as `"1.0"`.
 - `lut LUT OUTPUT = FUNCTION` is the equation of one LUT output. `~` binds tightest, then
-  `&`, `^` and `|`.
+  `&`, `^` and `|`. A function has at most 256 levels of `~` and parentheses.
 - `route` is a path. It starts at a pin, a wire or the constant `gnd` or `vcc`. Each step
   is a pin, a wire, or `through SITE ENTRY EXIT` for a path through a site.
 - A wire without a tile is in the tile of the last wire before it.

@@ -138,6 +138,27 @@ pub enum Expression {
     Or(Box<Expression>, Box<Expression>),
 }
 
+impl Expression {
+    /// The function and all its parts, each after its operands and the left one first. A
+    /// loop over them is safe for a function of any depth, but recursion is not.
+    pub fn postorder(&self) -> Vec<&Expression> {
+        let mut parts = Vec::new();
+        let mut pending = vec![self];
+        while let Some(part) = pending.pop() {
+            parts.push(part);
+            match part {
+                Self::Constant(_) | Self::Input(_) => {}
+                Self::Not(operand) => pending.push(operand),
+                Self::And(left, right) | Self::Xor(left, right) | Self::Or(left, right) => {
+                    pending.extend([&**left, &**right]);
+                }
+            }
+        }
+        parts.reverse();
+        parts
+    }
+}
+
 /// A pin of an instance.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Pin {

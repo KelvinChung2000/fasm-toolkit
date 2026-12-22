@@ -561,6 +561,59 @@ fn function_survives_the_text(#[case] function: &str, #[case] expected: Expressi
 }
 
 #[rstest]
+#[case::parentheses("(", ")")]
+#[case::not("~", "")]
+#[case::both("~ (", ")")]
+fn function_has_a_limit_on_nesting(#[case] open: &str, #[case] close: &str) {
+    let levels = 256 / open.replace(' ', "").len();
+    let nested = |levels: usize| {
+        let function = format!("{}A{}", open.repeat(levels), close.repeat(levels));
+        parse_design(&in_instance(
+            V2,
+            &format!("lut L O = {function} & {function}"),
+        ))
+    };
+    assert!(nested(levels).is_ok());
+    let error = nested(10_000).unwrap_err().to_string();
+    let column = 13 + levels * open.len();
+    let place = format!("unexpected '{}' at line 5, column {column}", &open[..1]);
+    assert_eq!(
+        error,
+        format!("{place}, expected at most 256 levels of `~` and `(`")
+    );
+}
+
+#[rstest]
+#[case::not(|inner| Not(inner), "~".repeat(10_000) + "A")]
+#[case::left(|inner| And(inner, input("B")), "A".to_owned() + &" & B".repeat(10_000))]
+#[case::right(
+    |inner| Or(input("B"), inner),
+    "B | (".repeat(9_999) + "B | A" + &")".repeat(9_999)
+)]
+fn function_of_any_depth_is_written(
+    #[case] grow: fn(Box<Expression>) -> Expression,
+    #[case] text: String,
+) {
+    let function = (0..10_000).fold(*input("A"), |inner, _| grow(Box::new(inner)));
+    assert_eq!(function.to_string(), text);
+}
+
+#[test]
+fn postorder_gives_operands_first() {
+    let text = in_instance(V2, "lut L O = ~A & (B | 1)");
+    let InstanceStatement::Lut(lut) = only_instance_statement(&text) else {
+        panic!("{text}")
+    };
+    let parts: Vec<_> = lut
+        .function
+        .postorder()
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(parts, ["A", "~A", "B", "1", "B | 1", "~A & (B | 1)"]);
+}
+
+#[rstest]
 #[case::wire_after_a_pin_and_a_through(
     "route T A -> \"i\" P -> through X1Y2.A I O -> B",
     RouteStart::Wire(WireName { tile: "T".into(), wire: "A".into() }),
