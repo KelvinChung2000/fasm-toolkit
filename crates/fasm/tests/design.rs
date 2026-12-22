@@ -110,6 +110,18 @@ fn malformed_statements_are_rejected(#[case] text: &str) {
     assert!(matches!(parse_design(text), Err(ParseError::Syntax { .. })));
 }
 
+#[rstest]
+#[case::missing("{", "'{' at line 1, column 15, expected a site name")]
+#[case::leading_dot(".A {", "'.' at line 1, column 15, expected a site name")]
+#[case::trailing_dot("X1Y2. {", "' ' at line 1, column 20, expected a name after `.`")]
+#[case::double_dot("X1Y2..A {", "'.' at line 1, column 20, expected a name after `.`")]
+#[case::digit_after_a_dot("X1Y2.0 {", "'0' at line 1, column 20, expected a name after `.`")]
+#[case::space_before_a_dot("X1Y2 .A {", "'.' at line 1, column 20, expected {")]
+fn malformed_site_name_is_rejected(#[case] site: &str, #[case] fault: &str) {
+    let error = parse_design(&format!("inst \"i\" S at {site}\n}}\n")).unwrap_err();
+    assert_eq!(error.to_string(), format!("unexpected {fault}"));
+}
+
 #[test]
 fn unknown_version_is_rejected() {
     let error = parse_design("fasmpp 2\ndesign \"a\" part \"b\"\n").unwrap_err();
@@ -127,6 +139,9 @@ fn unknown_version_is_rejected() {
 #[rstest]
 #[case::header_and_lines("fasmpp 1\ndesign \"a\\\\\" part \"p\"\n\nA\nB\n")]
 #[case::instance_comment("inst \"i\" S at X {\n  # kept\n  A[1:0] = 2'b10\n}\n")]
+#[case::dotted_site(
+    "inst \"i\" LUT4 at X1Y2.A {\n}\n\ninst \"j\" FF at X1Y2.A.FF {\n  ENABLE\n}\n"
+)]
 #[case::signal_net("net \"n\" {\n  outpin \"i\" O\n  inpin \"j\" I\n  pip T A -> B\n}\n")]
 #[case::constant_net_after_a_line("A\n\nnet \"n\" vcc {\n}\n")]
 fn written_text_is_unchanged(#[case] text: &str) {

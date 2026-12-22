@@ -1,4 +1,3 @@
-use fasm::{Design, Driver, Header, Instance, Item, Net, Pin, Pip, PipName};
 use fasm_device::{DesignError, Device, compile};
 use rstest::{fixture, rstest};
 
@@ -174,67 +173,34 @@ fn suggestions_would_compile(device: Device, #[case] text: &str, #[case] suggest
     assert_eq!(found, suggestions);
 }
 
-fn instance(name: &str, site_type: &str, site: &str, features: &str) -> Item {
-    Item::Instance(Instance {
-        name: name.to_owned(),
-        site_type: site_type.to_owned(),
-        site: site.to_owned(),
-        lines: fasm::parse(features).unwrap(),
-        span: None,
-    })
-}
-
-fn pin((instance, name): (&str, &str)) -> Pin {
-    Pin {
-        instance: instance.to_owned(),
-        name: name.to_owned(),
-        span: None,
-    }
-}
-
-fn net(name: &str, driver: (&str, &str), sink: (&str, &str), pips: &[(&str, &str, &str)]) -> Item {
-    Item::Net(Net {
-        name: name.to_owned(),
-        driver: Driver::Pin(pin(driver)),
-        sinks: vec![pin(sink)],
-        pips: pips
-            .iter()
-            .map(|&(tile, source, destination)| Pip {
-                name: PipName {
-                    tile: tile.to_owned(),
-                    source: source.to_owned(),
-                    destination: destination.to_owned(),
-                },
-                span: None,
-            })
-            .collect(),
-        span: None,
-    })
-}
-
 #[test]
 fn design_on_a_source_first_fabric_compiles_to_fasm() {
     let device = Device::from_bytes(&source_first::file()).unwrap();
-    let design = Design {
-        header: Some(Header {
-            name: "demo".to_owned(),
-            part: "part-a".to_owned(),
-        }),
-        items: vec![
-            instance("ff", "FF", "X0Y0.A.FF", "ENABLE\n"),
-            instance("lut", "LUT4", "X1Y0.A", "INIT[15:0] = 16'h8000\n"),
-            instance("sink", "FF", "X1Y0.A.FF", ""),
-            net(
-                "q",
-                ("ff", "Q"),
-                ("lut", "I0"),
-                &[("X0Y0", "Q", "OUT"), ("X1Y0", "IN", "I0")],
-            ),
-            net("d", ("lut", "O"), ("sink", "D"), &[("X1Y0", "O", "D")]),
-        ],
-    };
+    let design = r#"fasmpp 1
+design "demo" part "part-a"
+inst "ff" FF at X0Y0.A.FF {
+  ENABLE
+}
+inst "lut" LUT4 at X1Y0.A {
+  INIT[15:0] = 16'h8000
+}
+inst "sink" FF at X1Y0.A.FF {
+}
+net "q" {
+  outpin "ff" Q
+  inpin "lut" I0
+  pip X0Y0 Q -> OUT
+  pip X1Y0 IN -> I0
+}
+net "d" {
+  outpin "lut" O
+  inpin "sink" D
+  pip X1Y0 O -> D
+}
+"#;
+    let lines = compile(&fasm::parse_design(design).unwrap(), &device).unwrap();
     assert_eq!(
-        fasm::to_text(compile(&design, &device).unwrap()),
+        fasm::to_text(lines),
         "\
 X0Y0.A.FF.ENABLE
 X1Y0.A.INIT[15:0] = 16'h8000

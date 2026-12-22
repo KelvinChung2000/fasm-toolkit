@@ -159,8 +159,9 @@ X0Y0.Q.OUT
 X1Y0.IN.I0
 ";
     let lifted = lift(&fasm::parse(fasm).unwrap(), &device, "top", Some("part-a")).unwrap();
+    let text = lifted.design.to_string();
     assert_eq!(
-        lifted.design.to_string(),
+        text,
         r#"fasmpp 1
 design "top" part "part-a"
 
@@ -180,5 +181,6 @@ net "q" {
 }
 "#
     );
+    assert_eq!(fasm::parse_design(&text).unwrap(), lifted.design);
     assert_eq!(lifted.warnings, []);
 }

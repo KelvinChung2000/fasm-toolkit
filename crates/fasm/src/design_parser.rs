@@ -5,7 +5,7 @@ use crate::error::{ParseError, ValidationError};
 use crate::parser::{expected, identifier, is_word, parse_line, syntax_error};
 use std::ops::Range;
 use winnow::ascii::{digit1, line_ending, space0, space1};
-use winnow::combinator::{alt, delimited, eof, not, opt, preceded, repeat, terminated};
+use winnow::combinator::{alt, cut_err, delimited, eof, not, opt, preceded, repeat, terminated};
 use winnow::error::ContextError;
 use winnow::prelude::*;
 use winnow::token::{one_of, take_till, take_while};
@@ -171,6 +171,17 @@ fn name(input: &mut &str) -> ModalResult<String> {
         .parse_next(input)
 }
 
+fn site_name(input: &mut &str) -> ModalResult<String> {
+    let segment = cut_err(identifier.context(expected("a name after `.`")));
+    (
+        identifier.context(expected("a site name")),
+        repeat::<_, _, (), _, _>(0.., ('.', segment)),
+    )
+        .take()
+        .map(str::to_owned)
+        .parse_next(input)
+}
+
 fn keyword<'s>(word: &'static str) -> impl ModalParser<&'s str, &'s str, ContextError> {
     word.context(expected(word))
 }
@@ -223,7 +234,7 @@ fn instance_statement(input: &mut &str) -> ModalResult<(String, String, String)>
             string,
             preceded(space0, name),
             delimited(space0, keyword("at"), space0),
-            name,
+            site_name,
             preceded(space0, keyword("{")),
         ),
     )

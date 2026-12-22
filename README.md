@@ -144,6 +144,7 @@ searched, nor are PIPs that need features in other tiles, such as those of a clo
 network.
 
 - Feature names inside `inst` leave out the tile and site prefix.
+- A site name may have dots, such as `X1Y2.A`.
 - A `gnd` or `vcc` net, such as `net "zero" gnd {`, starts at tie-off sites and has
   no `outpin`.
 - A PIP may pass through a site. `compile` adds the features that the chip database
