@@ -82,19 +82,19 @@ FASM++ is a superset of FASM that also describes placed instances and routed
 nets. It compiles to plain FASM.
 
 ```
-fasmpp 1
-design "blinky" part "xc7a35tcsg324-1"
+fasmpp 2
+design "demo" part "xc7a35tcsg324-1"
 
-inst "counter" SLICEM at SLICE_X64Y50 {
+inst "l0" SLICEL at SLICE_X64Y56 {
+  attr AFFMUX = O6
+  attr ALUT.INIT = 64'hF0F0
+  lut BLUT O6 = A1 & ~A2 | A3 ^ (A4 | 0)
   AFF.ZINI
 }
 
-net "r_count[0]" {
-  outpin "counter" AQ
-  inpin "counter" A3
-  pip CLBLM_R_X41Y50 CLBLM_M_AQ -> CLBLM_LOGIC_OUTS4
-  pip INT_R_X41Y50 LOGIC_OUTS4 -> IMUX1
-  pip CLBLM_R_X41Y50 CLBLM_IMUX1 -> CLBLM_M_A3
+net "n" {
+  route "l0" AQ -> INT_R_X41Y56 IMUX1 -> "l0" A3
+  route INT_R_X41Y56 LOGIC_OUTS4 -> SE6BEG0 -> through OLOGIC_X1Y51 D1 OQ -> "io" O
 }
 ```
 
@@ -106,8 +106,9 @@ fasm-toolkit compile design.fasmpp --chipdb chipdb.bin > design.fasm
 device.
 
 `compile` lists every fault with its line and writes nothing if it finds one. It
-rejects an unknown name, a site used twice, a wire with two drivers and a pin or
-PIP that its net does not reach. Where a net breaks, it suggests each PIP that would
+rejects an unknown name, a site used twice, a wire with two drivers, a pin or
+PIP that its net does not reach, and two features that give one bit of a tile different
+values. Where a net breaks, it suggests each PIP that would
 join it. To repair a misspelt PIP, delete its line and add the suggestion once. `--json`
 writes the faults and suggestions to stderr as JSON. The `code` of a fault, such as
 `unreached-pip`, is one word for its kind.
@@ -119,8 +120,8 @@ fasm-toolkit lift top.fasm --chipdb chipdb.bin > top.fasmpp
 ```
 
 If the chip database serves more than one part, name the part with `--part`, unless the
-FASM names it.
-Compiling it gives the same bits. A net that passes through a LUT becomes one net per
+FASM names it. What `compile` writes for version 2 does, in its first line
+`{ part = "xc7a35tcsg324-1" }`. Compiling the design gives the same bits. A net that passes through a LUT becomes one net per
 driver, called `net@site.pin`. `lift` adds the PIPs without bits that nextpnr leaves
 out between a net and its driver. Instances take the names of their sites.
 
@@ -140,42 +141,12 @@ fasm-toolkit query route SLICE_X64Y54 AQ SLICE_X65Y51 B2 \
 ```
 
 It avoids the wires and sites that the design uses and starts anywhere that the net
-already reaches. To move a route, delete its PIPs first. Leave out `--design` to search
+already reaches. To move a route, delete it first. Leave out `--design` to search
 an empty device. Fewest PIPs does not mean lowest delay. Routes through LUTs are not
 searched, nor are PIPs that need features in other tiles, such as those of a clock
 network.
 
-- Feature names inside `inst` leave out the tile and site prefix.
-- A site name may have dots, such as `X1Y2.A`.
-- A `gnd` or `vcc` net, such as `net "zero" gnd {`, starts at tie-off sites and has
-  no `outpin`.
-- A PIP may pass through a site. `compile` adds the features that the chip database
-  lists for that route, and rejects a route without them.
-- Plain FASM lines are allowed anywhere outside a net.
-
-[tests/data/blinky.fasmpp](tests/data/blinky.fasmpp) is a complete design.
-
-### FASM++ 2
-
-`fasmpp 2` in the first line turns on three more statements and more checks. **`lift` still
-writes version 1.**
-
-```
-fasmpp 2
-design "demo" part "xc7a35tcsg324-1"
-
-inst "l0" SLICEL at SLICE_X64Y56 {
-  attr AFFMUX = O6
-  attr ALUT.INIT = 64'hF0F0
-  lut BLUT O6 = A1 & ~A2 | A3 ^ (A4 | 0)
-  AFF.ZINI
-}
-
-net "n" {
-  route "l0" AQ -> INT_R_X41Y56 IMUX1 -> "l0" A3
-  route INT_R_X41Y56 LOGIC_OUTS4 -> SE6BEG0 -> through OLOGIC_X1Y51 D1 OQ -> "io" O
-}
-```
+### Instances
 
 - `attr NAME = VALUE` is a setting of the site. The value is an option or a number. Put
   quotes around an option that is not a name, such as `"1.0"`.
@@ -183,21 +154,63 @@ net "n" {
   `&`, `^` and `|`. A function has at most 256 levels of `~` and parentheses.
 - LUT equations and the number of the same LUT may stand side by side. `compile` rejects
   them if they disagree on an entry of the table, and otherwise writes one line.
+- Any other line is FASM. Its feature name leaves out the tile and site prefix.
+- A site name may have dots, such as `X1Y2.A`.
+- Plain FASM lines are allowed anywhere outside a net.
+
+### Nets
+
 - `route` is a path. It starts at a pin, a wire or the constant `gnd` or `vcc`. Each step
   is a pin, a wire, or `through SITE ENTRY EXIT` for a path through a site.
 - A wire without a tile is in the tile of the last wire before it.
-- `outpin` is optional and may stand anywhere in the net. A pin or a constant at the start
-  of a route is the driver of the net too.
+- A pin or a constant at the start of a route is the driver of the net. A net without such a
+  route names its driver with `outpin "l0" AQ`.
+- `inpin "l0" A3` is a pin that the net must reach, and `pip TILE SOURCE -> DESTINATION` is one
+  PIP. The end of a route and its steps say the same.
+- A `gnd` or `vcc` net, such as `net "zero" gnd {`, starts at tie-off sites.
+- `compile` adds the features that the chip database lists for a path through a site, and
+  rejects a path without them.
 
 A wire step stands for the one PIP in its tile that drives the wire from where the route
 is. A step to another wire of the same node adds no PIP. You may leave out a PIP that is
-always on if it is the only way in, and the default PIP of a wire. `compile` adds it. If several PIPs fit a step, `compile`
-lists them, and you write the source wire of one of them as a step before it. A `pip` may
-not pass through a site. Write a `through` step instead.
+always on if it is the only way in, and the default PIP of a wire. `compile` adds it. If
+several PIPs fit a step, `compile` lists them, and you write the source wire of one of them as
+a step before it. A `pip` may not pass through a site. Write a `through` step instead.
 
-`compile` also rejects two features that give one bit of a tile different values. The FASM
-of version 2 starts with the line `{ part = "xc7a35tcsg324-1" }`, and `lift` reads the part
-from it.
+### Version 1
+
+A file that starts with `fasmpp 1` has no `attr`, `lut` and `route`. Its nets list each PIP:
+
+```
+fasmpp 1
+design "blinky" part "xc7a35tcsg324-1"
+
+inst "counter" SLICEM at SLICE_X64Y50 {
+  AFF.ZINI
+}
+
+net "r_count[0]" {
+  outpin "counter" AQ
+  inpin "counter" A3
+  pip CLBLM_R_X41Y50 CLBLM_M_AQ -> CLBLM_LOGIC_OUTS4
+  pip INT_R_X41Y50 LOGIC_OUTS4 -> IMUX1
+  pip CLBLM_R_X41Y50 CLBLM_IMUX1 -> CLBLM_M_A3
+}
+```
+
+[tests/data/blinky.fasmpp](tests/data/blinky.fasmpp) is a complete design. `upgrade` rewrites
+such a file as version 2, with the same bits and PIPs:
+
+```
+fasm-toolkit upgrade blinky.fasmpp --chipdb chipdb.bin > blinky2.fasmpp
+```
+
+It writes one `route` for each sink. A line of an instance becomes an `attr` if exactly one
+setting says the same. LUT numbers do not become equations. Comments stay. `upgrade` fails if the
+design has a fault, also one that version 1 does not look for, such as two features that
+disagree on a bit. A file of version 2 gets the same form.
+
+`lift --fasmpp 1` writes version 1.
 
 ## Chip databases
 
@@ -226,7 +239,8 @@ for pip in device.uphill(node):
 error if they are not known.
 `device.luts(site)` and `device.settings(site)` return the LUTs and the settings of a site,
 and `device.lut` and `device.setting` find one by its name.
-`compile_design`, `lift_design`, `occupy` and `find_routes` take the same `Device`.
+`compile_design`, `lift_design`, `upgrade_design`, `occupy` and `find_routes` take the same
+`Device`.
 
 ### Adding FASM names
 
@@ -325,7 +339,8 @@ ANTLR is faster in two cases:
 ## Command line
 
 ```
-fasm-toolkit format FILE         # reformat, preserving intent
+fasm-toolkit format FILE         # reformat FASM or FASM++, preserving intent
+fasm-toolkit format --check FILE # exit with code 1 if format would change the file
 fasm-toolkit canonicalize FILE   # canonical form, sorted and de-duplicated
 fasm-toolkit merge FILE          # merge bit ranges and sort
 fasm-toolkit parse FILE          # print the parsed lines for inspection

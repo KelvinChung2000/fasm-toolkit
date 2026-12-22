@@ -110,6 +110,12 @@ pub enum Fault {
         Version::V2
     )]
     NeedsVersion2 { statement: &'static str },
+    #[error(
+        "the design has no header. Start it with `fasmpp {}` and a `design` line, or lift it if \
+         it is the FASM of nextpnr",
+        Version::V1
+    )]
+    NoHeader,
     #[error("the design targets {design}, but the device {}", served(.parts))]
     WrongPart { design: String, parts: Vec<String> },
     #[error(transparent)]
@@ -270,6 +276,7 @@ impl Fault {
     pub fn code(&self) -> &'static str {
         match self {
             Self::NeedsVersion2 { .. } => "needs-version-2",
+            Self::NoHeader => "no-header",
             Self::WrongPart { .. } => "wrong-part",
             Self::Device(error) => error.code(),
             Self::WrongSiteType { .. } => "wrong-site-type",

@@ -1,0 +1,249 @@
+use fasm::{Version, parse_design};
+use fasm_device::{compile, occupy, upgrade};
+use rstest::rstest;
+
+mod common;
+use common::names::{Names, SOURCE_FIRST, TWO_TILE, mix, net};
+
+fn header(version: Version) -> String {
+    format!("fasmpp {version}\ndesign \"d\" part \"PART\"\n")
+}
+
+impl Names {
+    /// Upgrades `items` of `version`. The result has the bits and the PIPs of the input, and
+    /// another upgrade does not change it.
+    fn assert_upgrades(&self, version: Version, items: &str, expected: &str) {
+        let device = self.device();
+        let text = self.fill(&(header(version) + items));
+        let design = parse_design(&text).unwrap();
+        let upgraded = upgrade(&design, &device).unwrap();
+        let expected = self.fill(&(header(Version::V2) + "\n" + expected));
+        assert_eq!(upgraded.to_string(), expected);
+        assert_eq!(parse_design(&expected).unwrap(), upgraded);
+        assert_eq!(upgrade(&upgraded, &device).unwrap(), upgraded);
+        let [before, after] = [&design, &upgraded].map(|design| compile(design, &device).unwrap());
+        assert_eq!(
+            fasm::to_canonical_text(&before),
+            fasm::to_canonical_text(&after)
+        );
+        let [before, after] =
+            [&design, &upgraded].map(|design| occupy(design, &device).unwrap().drivers);
+        assert_eq!(before, after);
+    }
+}
+
+const PAD: &str = "inst \"pad\" PAD at PAD_SITE {\n}\n\n";
+
+#[rstest]
+#[case::pip_without_bits_is_left_out(
+    "outpin \"pad\" Z\npip TILE PAD_OUT -> TWIN0\npip TILE TWIN0 -> TAP",
+    "route \"pad\" Z -> TILE TAP"
+)]
+#[case::wire_that_two_pips_drive_needs_one_more_step(
+    "outpin \"pad\" Z\ninpin \"pad\" D\npip TILE PAD_OUT -> TWIN0\npip TILE TWIN0 -> MEET",
+    "route \"pad\" Z -> TILE TWIN0 -> MEET -> \"pad\" D"
+)]
+#[case::pip_from_another_wire_of_the_node_names_its_source(
+    "outpin \"pad\" Z\ninpin \"pad\" D\npip TILE PAD_OUT -> TWIN0\npip TILE TWIN1 -> MEET",
+    "route \"pad\" Z -> TILE TWIN0 -> TWIN1 -> MEET -> \"pad\" D"
+)]
+#[case::pip_through_a_site(
+    "outpin \"pad\" Z\npip TILE TAP -> TAP_OUT\npip TILE TWIN0 -> TAP\npip TILE PAD_OUT -> TWIN0",
+    "route \"pad\" Z -> TILE TAP -> through MIX_SITE I O"
+)]
+#[case::branch_starts_at_the_wire_where_it_leaves(
+    "outpin \"pad\" Z\ninpin \"pad\" D\npip TILE PAD_OUT -> TWIN0\npip TILE TWIN0 -> TAP\n\
+     pip TILE TWIN0 -> MEET",
+    "route \"pad\" Z -> TILE TWIN0 -> MEET -> \"pad\" D\n  route TILE TWIN0 -> TAP"
+)]
+#[case::unused_driver("outpin \"pad\" Z", "outpin \"pad\" Z")]
+#[case::comments(
+    "outpin \"pad\" Z # a\n# b\npip TILE PAD_OUT -> TWIN0 # c\n# d\npip TILE TWIN0 -> TAP # e\n\
+     # f\npip TILE TWIN0 -> MEET\ninpin \"pad\" D # g\n# h",
+    "# a\n  # b\n  # c\n  # f\n  route \"pad\" Z -> TILE TWIN0 -> MEET -> \"pad\" D # g\n  \
+     # d\n  route TILE TWIN0 -> TAP # e\n  # h"
+)]
+#[case::comment_of_an_unused_driver("outpin \"pad\" Z # a\n# b", "outpin \"pad\" Z # a\n  # b")]
+fn paths_of_a_net_become_routes(
+    #[values(TWO_TILE, SOURCE_FIRST)] fabric: Names,
+    #[case] statements: &str,
+    #[case] routes: &str,
+) {
+    let expected = format!("{PAD}net \"n\" {{\n  {routes}\n}}\n");
+    fabric.assert_upgrades(Version::V1, &net(statements), &expected);
+}
+
+#[rstest]
+#[case::pin("outpin \"pad\" Z\npip TILE PAD_OUT -> TWIN0\npip TILE TWIN0 -> TAP\ninpin \"mix\" I")]
+#[case::steps_that_are_not_needed("route \"pad\" Z -> TILE TWIN0 -> TWIN1 -> TAP -> \"mix\" I")]
+#[case::routes_from_the_end(
+    "route TILE TAP -> \"mix\" I\nroute TILE TWIN0 -> TAP\noutpin \"pad\" Z"
+)]
+fn version_2_gets_the_same_form(
+    #[values(TWO_TILE, SOURCE_FIRST)] fabric: Names,
+    #[case] statements: &str,
+) {
+    let items = mix("") + &net(statements);
+    let expected = "inst \"mix\" MIX at MIX_SITE {\n}\n\n".to_owned()
+        + PAD
+        + "net \"n\" {\n  route \"pad\" Z -> TILE TAP -> \"mix\" I\n}\n";
+    let items = items.replace("{\n\n}", "{\n}");
+    fabric.assert_upgrades(Version::V2, &items, &expected);
+}
+
+#[rstest]
+#[case::pip_without_bits_is_named_if_the_reader_would_take_another(
+    TWO_TILE,
+    "SLICEL at SLICE_X3Y0",
+    "net \"n\" vcc {\n  inpin \"s\" AX\n  pip INT_X0Y0 VCC -> B\n  pip INT_X0Y0 B -> C\n}\n",
+    "net \"n\" vcc {\n  route vcc -> INT_X0Y0 B -> \"s\" AX\n}\n"
+)]
+#[case::constant_with_a_pip_that_has_bits(
+    TWO_TILE,
+    "SLICEL at SLICE_X3Y0",
+    "net \"n\" gnd {\n  pip INT_X0Y0 GND -> B\n  pip INT_X0Y0 B -> C\n  inpin \"s\" AX\n}\n",
+    "net \"n\" gnd {\n  route gnd -> INT_X0Y0 B -> \"s\" AX\n}\n"
+)]
+#[case::pip_from_another_wire_of_a_tie_off(
+    TWO_TILE,
+    "SLICEL at SLICE_X3Y0",
+    "net \"n\" gnd {\n  pip INT_X0Y0 GND -> B\n  pip INT_X0Y0 STRAP -> STRAP_OUT\n}\n",
+    "net \"n\" gnd {\n  route gnd -> INT_X0Y0 B\n  route gnd -> INT_X0Y0 GND -> STRAP_OUT\n}\n"
+)]
+#[case::unused_constant(
+    TWO_TILE,
+    "SLICEL at SLICE_X3Y0",
+    "net \"n\" gnd {\n  # a\n}\n",
+    "net \"n\" gnd {\n  # a\n}\n"
+)]
+#[case::path_through_a_buffer(
+    TWO_TILE,
+    "SLICEL at SLICE_X3Y0",
+    "net \"n\" {\n  outpin \"s\" A\n  pip INT_X0Y0 LUT_OUT -> CLK_IN\n  \
+     pip INT_X0Y0 CLK_IN -> CLK_OUT\n  pip INT_X0Y0 CLK_OUT -> SPINE\n}\n",
+    "net \"n\" {\n  route \"s\" A -> through BUFHCE_X1Y13 I O -> INT_X0Y0 SPINE\n}\n"
+)]
+#[case::node_in_two_tiles(
+    SOURCE_FIRST,
+    "LUT4 at X1Y0.A",
+    "inst \"ff\" FF at X0Y0.A.FF {\n}\nnet \"n\" {\n  outpin \"ff\" Q\n  inpin \"s\" I0\n  \
+     inpin \"s\" I3\n  pip X0Y0 Q -> OUT\n  pip X1Y0 IN -> I0\n  pip X1Y0 IN -> I3\n}\n",
+    "inst \"ff\" FF at X0Y0.A.FF {\n}\n\nnet \"n\" {\n  \
+     route \"ff\" Q -> X0Y0 OUT -> X1Y0 I0 -> \"s\" I0\n  route X1Y0 IN -> I3 -> \"s\" I3\n}\n"
+)]
+fn net_of_one_fabric_becomes_routes(
+    #[case] fabric: Names,
+    #[case] site: &str,
+    #[case] net: &str,
+    #[case] expected: &str,
+) {
+    let instance = format!("inst \"s\" {site} {{\n}}\n\n");
+    let [net, expected] = [net, expected].map(|net| instance.clone() + net);
+    fabric.assert_upgrades(Version::V1, &net, &expected);
+}
+
+#[rstest]
+#[case::constant_of_a_route(
+    "net \"n\" {\n  route vcc -> INT_X0Y0 B\n}\n",
+    "net \"n\" vcc {\n  route vcc -> INT_X0Y0 B\n}\n"
+)]
+#[case::comment_of_a_route_that_ends_at_a_wire(
+    "net \"n\" gnd {\n  route gnd -> INT_X0Y0 B -> C # a\n}\n",
+    "net \"n\" gnd {\n  route gnd -> INT_X0Y0 B -> C # a\n}\n"
+)]
+#[case::comment_of_a_route_without_pips(
+    "net \"n\" gnd {\n  # a\n  route gnd -> INT_X0Y0 GND # b\n  # c\n}\n",
+    "net \"n\" gnd {\n  # a\n  # b\n  # c\n}\n"
+)]
+fn net_of_version_2_gets_one_form(#[case] net: &str, #[case] expected: &str) {
+    TWO_TILE.assert_upgrades(Version::V2, net, expected);
+}
+
+const ONE_INSTANCE: &str = "inst \"i\" TYPE at SITE {\n  STATEMENTS\n}\n";
+
+#[rstest]
+#[case::whole_word("MIX", "INIT[7:0] = 8'h2D # a", "attr TABLE = 8'h2D # a")]
+#[case::plain_number("MIX", "INIT[7:0] = 45", "attr TABLE = 45")]
+#[case::zero("MIX", "INIT[7:0] = 8'h0", "attr TABLE = 8'h0")]
+#[case::part_of_a_word("MIX", "INIT[3:0] = 4'hF", "INIT[3:0] = 4'hF")]
+#[case::word_in_two_lines("MIX", "INIT[7:0] = 8'h1\n  INIT[1]", "INIT[7:0] = 8'h1\n  INIT[1]")]
+#[case::option_with_two_features("MIX", "L0\n  L1", "L0\n  L1")]
+#[case::option_with_one_feature("PAD", "FAST # a", "attr SPEED = FAST # a")]
+#[case::explicit_one("PAD", "SLOW = 1", "attr SPEED = SLOW")]
+#[case::explicit_zero("PAD", "SLOW = 0", "SLOW = 0")]
+#[case::option_twice("PAD", "FAST\n  FAST", "attr SPEED = FAST\n  attr SPEED = FAST")]
+#[case::two_options_of_one_setting("PAD", "FAST\n  SLOW", "FAST\n  SLOW")]
+#[case::feature_of_two_settings("PAD", "KEEPER", "KEEPER")]
+#[case::annotation("PAD", "FAST { a = \"b\" } # c", "FAST { a = \"b\" } # c")]
+#[case::own_comment("PAD", "# a\n  FAST", "# a\n  attr SPEED = FAST")]
+fn line_becomes_a_setting_that_says_the_same(
+    #[values(TWO_TILE, SOURCE_FIRST)] fabric: Names,
+    #[case] site_type: &str,
+    #[case] lines: &str,
+    #[case] statements: &str,
+) {
+    let instance = |statements: &str| {
+        (ONE_INSTANCE.replace("TYPE", site_type))
+            .replace("SITE", &format!("{site_type}_SITE"))
+            .replace("STATEMENTS", statements)
+    };
+    fabric.assert_upgrades(Version::V1, &instance(lines), &instance(statements));
+}
+
+#[rstest]
+fn statements_outside_instances_and_nets_stay(#[values(TWO_TILE, SOURCE_FIRST)] fabric: Names) {
+    let items = "# a\nTILE.CLOCK.RISING # b\nTILE.MIX_NAME.INIT[1]\n\n\
+                 inst \"mix\" MIX at MIX_SITE { # c\n  INIT[7:0] = 8'h1\n} # d\n\n\
+                 inst \"pad\" PAD at PAD_SITE {\n  FAST\n}\n";
+    let expected = items.replace("  FAST", "  attr SPEED = FAST");
+    fabric.assert_upgrades(Version::V1, items, &expected);
+}
+
+#[rstest]
+fn version_2_keeps_its_settings_and_equations(#[values(TWO_TILE, SOURCE_FIRST)] fabric: Names) {
+    let items = mix("  lut TABLE LOW = I0 # a\n  attr CLOCK = RISING\n  INIT[7:0] = 8'hAA")
+        + "\ninst \"pad\" PAD at PAD_SITE {\n  attr SPEED = SLOW\n  FAST\n}\n";
+    let expected = items.replace("INIT[7:0]", "attr TABLE");
+    fabric.assert_upgrades(Version::V2, &items, &expected);
+}
+
+#[rstest]
+#[case::no_header(
+    "",
+    "TILE.CLOCK.RISING\n",
+    "the design has no header. Start it with `fasmpp 1` and a `design` line, or lift it if it is \
+     the FASM of nextpnr",
+    &["no-header"]
+)]
+#[case::every_fault_of_version_1(
+    "1",
+    "TILE.TYPO\nnet \"n\" {\n  outpin \"typo\" Z\n}\n",
+    "tile type KIND has no feature 'TYPO' (from TILE.TYPO)\nline 5: no instance is called 'typo'",
+    &["unknown-feature", "unknown-instance"]
+)]
+#[case::bits_that_disagree(
+    "1",
+    "TILE.CLOCK.RISING\nTILE.CLOCK.FALLING\n",
+    "feature TILE.CLOCK.FALLING and TILE.CLOCK.RISING disagree on bit 53 of tile TILE. \
+     Remove one of them",
+    &["bit-conflict"]
+)]
+fn faulty_design(
+    #[values(TWO_TILE, SOURCE_FIRST)] fabric: Names,
+    #[case] version: &str,
+    #[case] items: &str,
+    #[case] faults: &str,
+    #[case] codes: &[&str],
+) {
+    let header = match version {
+        "" => String::new(),
+        _ => format!("fasmpp {version}\ndesign \"d\" part \"PART\"\n"),
+    };
+    let design = parse_design(&fabric.fill(&(header + items))).unwrap();
+    let error = upgrade(&design, &fabric.device()).unwrap_err();
+    assert_eq!(error.to_string(), fabric.fill(faults));
+    let found: Vec<_> = (error.diagnostics.iter())
+        .map(|found| found.fault.code())
+        .collect();
+    assert_eq!(found, codes);
+}

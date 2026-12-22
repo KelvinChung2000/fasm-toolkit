@@ -16,6 +16,7 @@ from fasm_toolkit.compiler import (
     Occupancy,
     compile_design,
     occupy,
+    upgrade_design,
 )
 from fasm_toolkit.design import (
     Design,
@@ -126,6 +127,7 @@ __all__ = [
     "parse_design_file",
     "parse_file",
     "parse_string",
+    "upgrade_design",
 ]
 
 logger.disable("fasm_toolkit")

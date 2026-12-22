@@ -56,6 +56,15 @@ def occupy(design: Design, *, device: Device) -> Occupancy:
     return _native.occupy(design, device=device)
 
 
+def upgrade_design(design: Design, *, device: Device) -> Design:
+    """Return the FASM++ 2 form of ``design``, which compiles to the same bits.
+
+    The paths of a net become routes, and lines of an instance become settings.
+    Raises :class:`DesignError` with every fault by the rules of version 2.
+    """
+    return _native.upgrade(design, device=device)
+
+
 def compile_design(design: Design, *, device: Device) -> FasmFile:
     """Return the FASM of ``design``.
 

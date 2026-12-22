@@ -2,7 +2,7 @@ from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 from fasm_toolkit.chipdb import FasmNames, Lut, Setting
-from fasm_toolkit.design import Design
+from fasm_toolkit.design import Design, Version
 from fasm_toolkit.device import (
     Constant,
     NodeId,
@@ -76,10 +76,16 @@ class Routes(Iterator[tuple[PipId, ...]]):
 
 def compile_design(design: Design, *, device: Device) -> tuple[FasmLine, ...]: ...
 def compile_text(text: str, *, device: Device) -> str: ...
+def upgrade(design: Design, *, device: Device) -> Design: ...
 def occupy(design: Design, *, device: Device) -> Occupancy: ...
 def find_routes(
     *, source: NodeId, sink: NodeId, occupancy: Occupancy, max_pips: int
 ) -> Routes: ...
 def lift(
-    lines: Iterable[FasmLine], *, device: Device, name: str, part: str | None
+    lines: Iterable[FasmLine],
+    *,
+    device: Device,
+    name: str,
+    part: str | None,
+    version: Version,
 ) -> tuple[Design, list[tuple[str, int]]]: ...

@@ -5,7 +5,7 @@ use crate::{FasmValidationError, parse_error};
 use fasm::Design;
 use fasm_device::{
     DesignError, Device, LiftError, LiftWarning, NodeId, Occupancy, PipId, RouteSearch, Unroutable,
-    WireId, compile, lift, occupy,
+    WireId, compile, lift, occupy, upgrade,
 };
 use pyo3::intern;
 use pyo3::prelude::*;
@@ -88,6 +88,21 @@ pub fn compile_text(text: &str, device: &Bound<'_, PyDevice>) -> PyResult<String
         ));
     }
     Ok(fasm::to_text(compiled(py, &design, &device.get().device)?))
+}
+
+/// Return the version 2 form of a design.
+#[pyfunction(name = "upgrade")]
+#[pyo3(signature = (design, *, device))]
+pub fn upgrade_design<'py>(
+    design: &Bound<'py, PyAny>,
+    device: &Bound<'py, PyDevice>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let py = design.py();
+    let types = DesignTypes::load(py)?;
+    let design = types.read_design(design)?;
+    let device = &device.get().device;
+    let upgraded = py.detach(|| upgrade(&design, device));
+    types.design(&upgraded.or_else(|error| Err(design_error(py, &error)?))?)
 }
 
 /// What a design uses of a device.
@@ -214,28 +229,32 @@ type LiftedDesign<'py> = (Bound<'py, PyAny>, Vec<(String, usize)>);
 
 /// Lift nextpnr FASM lines to a design and the nets left as plain lines.
 #[pyfunction(name = "lift")]
-#[pyo3(signature = (lines, *, device, name, part))]
+#[pyo3(signature = (lines, *, device, name, part, version))]
 pub fn lift_lines<'py>(
     lines: &Bound<'py, PyAny>,
     device: &Bound<'py, PyDevice>,
     name: &str,
     part: Option<&str>,
+    version: &Bound<'py, PyAny>,
 ) -> PyResult<LiftedDesign<'py>> {
     let py = lines.py();
     let types = DesignTypes::load(py)?;
     let read: Vec<_> = (lines.try_iter()?)
         .map(|line| read_line(&types.lines, &line?))
         .collect::<PyResult<_>>()?;
+    let version = types.read_version(version)?;
     let device = &device.get().device;
-    let lifted = py
-        .detach(|| lift(&read, device.as_ref(), name, part))
-        .map_err(|error| match error {
+    let lifted = py.detach(|| lift(&read, device.as_ref(), name, part, version));
+    let lifted = lifted.or_else(|error| {
+        Err(match error {
             LiftError::NoNets | LiftError::PartNotGiven { .. } | LiftError::WrongPart { .. } => {
                 FasmValidationError::new_err(error.to_string())
             }
             LiftError::UnknownPart { .. } => UnknownNameError::new_err(error.to_string()),
             LiftError::Device(error) => device_error(error),
-        })?;
+            LiftError::Design(error) => design_error(py, &error)?,
+        })
+    })?;
     let warnings = (lifted.warnings.into_iter())
         .map(|LiftWarning::NoDriver { net, pips }| (net, pips))
         .collect();
@@ -248,6 +267,7 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyRoutes>()?;
     module.add_function(wrap_pyfunction!(compile_design, module)?)?;
     module.add_function(wrap_pyfunction!(compile_text, module)?)?;
+    module.add_function(wrap_pyfunction!(upgrade_design, module)?)?;
     module.add_function(wrap_pyfunction!(occupy_design, module)?)?;
     module.add_function(wrap_pyfunction!(find_routes, module)?)?;
     module.add_function(wrap_pyfunction!(lift_lines, module)?)?;

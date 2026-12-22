@@ -13,8 +13,14 @@ import typer
 from loguru import logger
 
 from fasm_toolkit._native import Device, compile_text
-from fasm_toolkit.compiler import DesignError, Diagnostic, Occupancy, occupy
-from fasm_toolkit.design import parse_design_file
+from fasm_toolkit.compiler import (
+    DesignError,
+    Diagnostic,
+    Occupancy,
+    occupy,
+    upgrade_design,
+)
+from fasm_toolkit.design import Version, parse_design_file
 from fasm_toolkit.device import NodeId, PinDirection, PipId, PipKind
 from fasm_toolkit.errors import (
     DeviceDatabaseError,
@@ -39,6 +45,9 @@ app.add_typer(query_app, name="query")
 
 FileArg = Annotated[
     Path, typer.Argument(exists=True, dir_okay=False, help="FASM file to read.")
+]
+DesignArg = Annotated[
+    Path, typer.Argument(exists=True, dir_okay=False, help="FASM++ file to read.")
 ]
 VerboseOpt = Annotated[
     int,
@@ -96,13 +105,28 @@ def _exit_on_fasm_error() -> Generator[None]:
 
 
 @app.command(name="format")
-def format_command(file: FileArg) -> None:
-    """Reformat a FASM file (normalised whitespace, preserved intent)."""
+def format_command(
+    file: Annotated[
+        Path,
+        typer.Argument(exists=True, dir_okay=False, help="FASM or FASM++ file."),
+    ],
+    check: Annotated[
+        bool,
+        typer.Option(
+            "--check", help="Write nothing. Exit with code 1 if the file would change."
+        ),
+    ] = False,
+) -> None:
+    """Reformat a FASM or FASM++ file (normalised whitespace, preserved intent)."""
     with _exit_on_fasm_error():
-        fasm_file = parse_file(file)
-        logger.info("Formatting {} ({} line(s))", file, len(fasm_file))
-        text = fasm_file.to_string()
-    typer.echo(text, nl=False)
+        design = parse_design_file(file)
+        logger.info("Formatting {} ({} item(s))", file, len(design.items))
+        text = design.to_string()
+    if not check:
+        typer.echo(text, nl=False)
+    elif text.encode() != file.read_bytes():
+        logger.info("{} would change", file)
+        raise typer.Exit(code=1)
 
 
 @app.command()
@@ -143,20 +167,11 @@ def _report(file: Path, faults: tuple[Diagnostic, ...], *, as_json: bool) -> Non
         typer.echo(f"{place}: {fault}", err=True)
 
 
-@app.command(name="compile")
-def compile_command(
-    file: Annotated[
-        Path, typer.Argument(exists=True, dir_okay=False, help="FASM++ file to read.")
-    ],
-    chipdb: ChipdbOpt,
-    as_json: Annotated[
-        bool, typer.Option("--json", help="Write the faults to stderr as JSON.")
-    ] = False,
-) -> None:
-    """Compile a FASM++ design to FASM, or list every fault in it."""
+@contextmanager
+def _exit_on_faults(file: Path, *, as_json: bool) -> Generator[None]:
+    """Report each fault of the FASM++ ``file`` and exit with code 1."""
     try:
-        device = Device.open(chipdb)
-        text = compile_text(file.read_text(encoding="utf-8"), device=device)
+        yield
     except DesignError as exc:
         _report(file, exc.diagnostics, as_json=as_json)
         raise typer.Exit(code=1) from exc
@@ -164,6 +179,29 @@ def compile_command(
         fault = Diagnostic(str(exc), line=None, code=_INPUT_CODES[type(exc)])
         _report(file, (fault,), as_json=as_json)
         raise typer.Exit(code=1) from exc
+
+
+@app.command(name="compile")
+def compile_command(
+    file: DesignArg,
+    chipdb: ChipdbOpt,
+    as_json: Annotated[
+        bool, typer.Option("--json", help="Write the faults to stderr as JSON.")
+    ] = False,
+) -> None:
+    """Compile a FASM++ design to FASM, or list every fault in it."""
+    with _exit_on_faults(file, as_json=as_json):
+        device = Device.open(chipdb)
+        text = compile_text(file.read_text(encoding="utf-8"), device=device)
+    typer.echo(text, nl=False)
+
+
+@app.command()
+def upgrade(file: DesignArg, chipdb: ChipdbOpt) -> None:
+    """Rewrite a FASM++ design as version 2, with routes and settings."""
+    with _exit_on_faults(file, as_json=False):
+        device = Device.open(chipdb)
+        text = upgrade_design(parse_design_file(file), device=device).to_string()
     typer.echo(text, nl=False)
 
 
@@ -181,11 +219,23 @@ def lift(
     name: Annotated[
         str, typer.Option(help="Name of the design in the FASM++ file.")
     ] = "top",
+    version: Annotated[
+        Version, typer.Option("--fasmpp", help="Version of FASM++ to write.")
+    ] = Version.V2,
 ) -> None:
     """Lift FASM that nextpnr wrote to a FASM++ design."""
     with _exit_on_fasm_error():
         device = Device.open(chipdb)
-        design = lift_design(parse_file(file), device=device, name=name, part=part)
+        fasm = parse_file(file)
+        try:
+            design = lift_design(
+                fasm, device=device, name=name, part=part, version=version
+            )
+        except DesignError as exc:
+            raise FasmValidationError(
+                "the lifted design does not compile. Pass --fasmpp 1 to see it in "
+                f"version 1.\n{exc}"
+            ) from exc
         text = design.to_string()
     typer.echo(text, nl=False)
 

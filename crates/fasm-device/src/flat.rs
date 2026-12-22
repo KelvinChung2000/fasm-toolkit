@@ -588,7 +588,7 @@ enum DriverName<'a> {
 }
 
 /// `8'h0F` and `15` are the same value.
-fn same_value(left: &SettingValue, right: &SettingValue) -> bool {
+pub(crate) fn same_value(left: &SettingValue, right: &SettingValue) -> bool {
     match (left, right) {
         (SettingValue::Number(left), SettingValue::Number(right)) => {
             left.value().bits == right.value().bits

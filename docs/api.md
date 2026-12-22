@@ -51,6 +51,8 @@
 
 .. autofunction:: fasm_toolkit.lift_design
 
+.. autofunction:: fasm_toolkit.upgrade_design
+
 .. autofunction:: fasm_toolkit.occupy
 
 .. autoclass:: fasm_toolkit.Occupancy

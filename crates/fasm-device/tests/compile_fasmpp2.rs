@@ -1,72 +1,12 @@
-use fasm::{Design, Expression, InstanceStatement, Item, NetStatementKind, Step};
-use fasm_device::{Device, compile, occupy};
-use himbaechel_chipdb::chipdb::FormatVersion;
+use fasm::{Expression, InstanceStatement, Item, NetStatementKind, Step};
+use fasm_device::{compile, occupy};
 use rstest::rstest;
 use std::collections::{HashMap, HashSet};
 
 mod common;
-use common::{source_first, two_tile};
-
-/// The names that differ between the two fabrics. A text calls them `PART`, `TILE`,
-/// `MIX_SITE`, `PAD_SITE`, `MIX_NAME` and `KIND`, and the feature of a PIP `source>destination`.
-struct Names {
-    file: fn(FormatVersion) -> Vec<u8>,
-    words: [(&'static str, &'static str); 6],
-    source_first: bool,
-}
-
-const TWO_TILE: Names = Names {
-    file: two_tile::file,
-    words: [
-        ("PART", "part-1"),
-        ("TILE", "INT_X0Y0"),
-        ("MIX_SITE", "MIX_X0Y0"),
-        ("PAD_SITE", "PAD_X0Y0"),
-        ("MIX_NAME", "MIX_Y0"),
-        ("KIND", "INT"),
-    ],
-    source_first: false,
-};
-
-const SOURCE_FIRST: Names = Names {
-    file: source_first::file_with_pads,
-    words: [
-        ("PART", "part-b"),
-        ("TILE", "X0Y0"),
-        ("MIX_SITE", "X0Y0.M"),
-        ("PAD_SITE", "X0Y0.P"),
-        ("MIX_NAME", "M"),
-        ("KIND", "LOGIC"),
-    ],
-    source_first: true,
-};
+use common::names::{Names, SOURCE_FIRST, TWO_TILE, mix, net};
 
 impl Names {
-    fn device(&self) -> Device {
-        Device::from_bytes(&(self.file)(FormatVersion::V6)).unwrap()
-    }
-
-    fn fill(&self, text: &str) -> String {
-        let text = (self.words.iter()).fold(text.to_owned(), |text, (word, name)| {
-            text.replace(word, name)
-        });
-        ["TWIN0>MEET", "TWIN1>MEET", "TWIN0>TAP"]
-            .iter()
-            .fold(text, |text, pip| {
-                let (source, destination) = pip.split_once('>').unwrap();
-                let name = match self.source_first {
-                    true => format!("{source}.{destination}"),
-                    false => format!("{destination}.{source}"),
-                };
-                text.replace(pip, &name)
-            })
-    }
-
-    fn design(&self, statements: &str) -> Design {
-        let text = format!("fasmpp 2\ndesign \"d\" part \"PART\"\n{statements}");
-        fasm::parse_design(&self.fill(&text)).unwrap()
-    }
-
     /// The FASM of a design with `statements`, or its faults and their codes.
     fn compile(&self, statements: &str) -> Result<String, (String, Vec<&'static str>)> {
         compile(&self.design(statements), &self.device())
@@ -86,17 +26,6 @@ impl Names {
         let expected = self.fill(&format!("{{ part = \"PART\" }}\n{fasm}"));
         assert_eq!(self.compile(statements), Ok(expected));
     }
-}
-
-fn mix(statements: &str) -> String {
-    format!("inst \"mix\" MIX at MIX_SITE {{\n{statements}\n}}\n")
-}
-
-fn net(statements: &str) -> String {
-    format!(
-        "inst \"pad\" PAD at PAD_SITE {{\n}}\n\
-         net \"n\" {{\n{statements}\n}}\n"
-    )
 }
 
 #[rstest]

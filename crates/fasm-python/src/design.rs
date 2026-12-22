@@ -250,14 +250,16 @@ impl<'py> DesignTypes<'py> {
         })
     }
 
+    pub fn read_version(&self, member: &Bound<'py, PyAny>) -> PyResult<Version> {
+        (self.versions.iter())
+            .find_map(|(version, known)| known.is(member).then_some(*version))
+            .ok_or_else(|| unexpected(member, "a Version"))
+    }
+
     fn read_header(&self, source: &Bound<'py, PyAny>) -> PyResult<Header> {
         let py = source.py();
-        let member = source.getattr(intern!(py, "version"))?;
-        let version = (self.versions.iter())
-            .find_map(|(version, known)| known.is(&member).then_some(*version))
-            .ok_or_else(|| unexpected(&member, "a Version"))?;
         Ok(Header {
-            version,
+            version: self.read_version(&source.getattr(intern!(py, "version"))?)?,
             name: source.getattr(intern!(py, "name"))?.extract()?,
             part: source.getattr(intern!(py, "part"))?.extract()?,
             version_comment: source.getattr(intern!(py, "version_comment"))?.extract()?,

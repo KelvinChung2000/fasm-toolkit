@@ -21,7 +21,8 @@ print(fasm.to_string(canonical=True))  # CLB.A[1] / CLB.A[3], one bit per line
 ## Command line
 
 ```
-fasm-toolkit format FILE         # reformat, preserving intent
+fasm-toolkit format FILE         # reformat FASM or FASM++, preserving intent
+fasm-toolkit format --check FILE # exit with code 1 if format would change the file
 fasm-toolkit canonicalize FILE   # canonical form, sorted and de-duplicated
 fasm-toolkit merge FILE          # merge bit ranges and sort
 fasm-toolkit parse FILE          # print the parsed lines for inspection

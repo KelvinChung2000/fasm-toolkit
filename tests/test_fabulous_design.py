@@ -17,10 +17,13 @@ from fasm_toolkit import (
     FasmLine,
     Instance,
     Net,
+    Version,
     compile_design,
     lift_design,
+    occupy,
     parse_design,
     parse_string,
+    upgrade_design,
 )
 from fasm_toolkit.cli import app
 
@@ -66,6 +69,16 @@ def test_design_survives_the_round_trip(
     settings = _settings(compile_design(design, device=device))
     assert settings == _settings(routed)
     assert len(settings) == 765
+
+
+def test_version_2_has_the_pips_of_version_1(
+    device: Device, routed: FasmFile, lifted: Design
+) -> None:
+    first = lift_design(routed, device=device, name="counter", version=Version.V1)
+    assert upgrade_design(first, device=device) == lifted
+    expected = occupy(first, device=device).drivers
+    assert occupy(lifted, device=device).drivers == expected
+    assert sum(driver.startswith("PIP ") for driver in expected.values()) == 432
 
 
 def test_lifted_design_has_the_nets_and_sites_of_the_counter(lifted: Design) -> None:

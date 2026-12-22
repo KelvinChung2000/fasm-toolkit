@@ -1,6 +1,7 @@
 use crate::compile::PART_ANNOTATION;
 use crate::{
-    Device, DeviceError, NodeId, PinDirection, PipId, Repr, SiteId, SitePin, Target, Unsupported,
+    DesignError, Device, DeviceError, NodeId, PinDirection, PipId, Repr, SiteId, SitePin, Target,
+    Unsupported, upgrade,
 };
 use fasm::{
     Annotation, Constant, Design, Header, Instance, InstanceStatement, Item, Line, Net,
@@ -28,6 +29,8 @@ pub enum LiftError {
     WrongPart { stamped: String, wanted: String },
     #[error(transparent)]
     Device(#[from] DeviceError),
+    #[error("the lifted design does not compile. Lift it to version 1 to see it.\n{0}")]
+    Design(#[from] DesignError),
 }
 
 /// A part of the input that the design leaves as plain FASM.
@@ -343,7 +346,8 @@ fn design_part(
     }
 }
 
-/// The FASM++ design `name` that compiles to the bits of `lines`.
+/// The FASM++ design `name` of `version` that compiles to the bits of `lines`. Version 2 is
+/// the [`upgrade`] of version 1.
 ///
 /// nextpnr's `# routing for net` comments name the nets. A net that passes through a
 /// LUT becomes one net per driver, called `net@site.pin`. `part` may be `None` if the FASM
@@ -354,6 +358,7 @@ pub fn lift(
     device: &Device,
     name: &str,
     part: Option<&str>,
+    version: Version,
 ) -> Result<Lifted, LiftError> {
     let part = design_part(device, lines, part.map(str::to_owned))?;
     let mut lifter = Lifter {
@@ -406,16 +411,20 @@ pub fn lift(
         .collect();
     items.extend((lifter.plain.into_iter()).map(|line| Item::Line(line.into())));
     items.extend(lifter.nets.into_iter().map(Item::Net));
+    let design = Design {
+        header: Some(Header {
+            version: Version::V1,
+            name: name.to_owned(),
+            part,
+            version_comment: None,
+            design_comment: None,
+        }),
+        items,
+    };
     Ok(Lifted {
-        design: Design {
-            header: Some(Header {
-                version: Version::V1,
-                name: name.to_owned(),
-                part,
-                version_comment: None,
-                design_comment: None,
-            }),
-            items,
+        design: match version {
+            Version::V1 => design,
+            Version::V2 => upgrade(&design, device)?,
         },
         warnings: lifter.warnings,
     })

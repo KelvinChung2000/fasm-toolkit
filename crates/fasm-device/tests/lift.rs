@@ -1,4 +1,5 @@
-use fasm_device::{Device, LiftError, LiftWarning, lift};
+use fasm::Version;
+use fasm_device::{Device, LiftError, LiftWarning, lift, upgrade};
 use himbaechel_chipdb::chipdb::FormatVersion;
 use rstest::{fixture, rstest};
 
@@ -13,6 +14,14 @@ INT_X0Y0.SLICEL_X0.AFF.ZINI
 # routing for net q
 INT_X0Y0.C.B
 INT_X0Y0.B.A
+";
+
+const SOURCE_FIRST_FASM: &str = "\
+X0Y0.A.FF.ENABLE
+X1Y0.A.INIT[15:0] = 16'h8000
+# routing for net q
+X0Y0.Q.OUT
+X1Y0.IN.I0
 ";
 
 const FASMPP: &str = r#"fasmpp 1
@@ -44,7 +53,14 @@ fn device(#[default(FormatVersion::V6)] version: FormatVersion) -> Device {
 fn nextpnr_fasm_becomes_instances_and_nets(
     #[values(device(FormatVersion::V6), device(FormatVersion::V9))] device: Device,
 ) {
-    let lifted = lift(&fasm::parse(FASM).unwrap(), &device, "top", None).unwrap();
+    let lifted = lift(
+        &fasm::parse(FASM).unwrap(),
+        &device,
+        "top",
+        None,
+        Version::V1,
+    )
+    .unwrap();
     assert_eq!(lifted.design.to_string(), FASMPP);
     assert_eq!(lifted.warnings, []);
 }
@@ -97,7 +113,7 @@ fn routing_group(
     #[case] undriven_pips: usize,
 ) {
     let lines = fasm::parse(&format!("# routing for net n\n{features}")).unwrap();
-    let lifted = lift(&lines, &device, "top", None).unwrap();
+    let lifted = lift(&lines, &device, "top", None, Version::V1).unwrap();
     let text = lifted.design.to_string();
     let start = statements
         .iter()
@@ -124,7 +140,7 @@ fn routing_group(
 fn fasm_without_net_comments_is_rejected(device: Device) {
     let lines = fasm::parse("INT_X0Y0.B.A\n").unwrap();
     assert_eq!(
-        lift(&lines, &device, "top", None).unwrap_err(),
+        lift(&lines, &device, "top", None, Version::V1).unwrap_err(),
         LiftError::NoNets
     );
 }
@@ -193,7 +209,7 @@ fn header_names_a_part_of_the_device(
 ) {
     let device = Device::from_bytes(&file).unwrap();
     let lines = fasm::parse(&format!("{text}# routing for net n\n")).unwrap();
-    let written = lift(&lines, &device, "top", part)
+    let written = lift(&lines, &device, "top", part, Version::V1)
         .map(|lifted| lifted.design.header.unwrap().part)
         .map_err(|error| error.to_string());
     assert_eq!(written, expected.map(str::to_owned).map_err(str::to_owned));
@@ -204,14 +220,14 @@ fn nextpnr_fasm_of_a_source_first_fabric_becomes_a_design(
     #[values(FormatVersion::V6, FormatVersion::V9)] version: FormatVersion,
 ) {
     let device = Device::from_bytes(&source_first::file(version)).unwrap();
-    let fasm = "\
-X0Y0.A.FF.ENABLE
-X1Y0.A.INIT[15:0] = 16'h8000
-# routing for net q
-X0Y0.Q.OUT
-X1Y0.IN.I0
-";
-    let lifted = lift(&fasm::parse(fasm).unwrap(), &device, "top", Some("part-a")).unwrap();
+    let lifted = lift(
+        &fasm::parse(SOURCE_FIRST_FASM).unwrap(),
+        &device,
+        "top",
+        Some("part-a"),
+        Version::V1,
+    )
+    .unwrap();
     let text = lifted.design.to_string();
     assert_eq!(
         text,
@@ -236,4 +252,84 @@ net "q" {
     );
     assert_eq!(fasm::parse_design(&text).unwrap(), lifted.design);
     assert_eq!(lifted.warnings, []);
+}
+
+#[rstest]
+#[case::two_tile(
+    two_tile::file(FormatVersion::V6),
+    "part-1",
+    FASM,
+    r#"fasmpp 2
+design "top" part "part-1"
+
+inst "SLICE_X2Y0" SLICEL at SLICE_X2Y0 {
+  attr AFF.ZINI = ON
+}
+
+inst "SLICE_X3Y0" SLICEL at SLICE_X3Y0 {
+}
+
+INT_X0Y0.LUT.INIT[0]
+
+net "q" {
+  route "SLICE_X2Y0" AQ -> INT_X0Y0 B -> "SLICE_X3Y0" AX
+}
+"#
+)]
+#[case::source_first(
+    source_first::file(FormatVersion::V6),
+    "part-a",
+    SOURCE_FIRST_FASM,
+    r#"fasmpp 2
+design "top" part "part-a"
+
+inst "X0Y0.A.FF" FF at X0Y0.A.FF {
+  attr ENABLE = ON
+}
+
+inst "X1Y0.A" LUT4 at X1Y0.A {
+  attr INIT = 16'h8000
+}
+
+net "q" {
+  route "X0Y0.A.FF" Q -> X0Y0 OUT -> X1Y0 I0 -> "X1Y0.A" I0
+}
+"#
+)]
+fn version_2_is_the_upgrade_of_version_1(
+    #[case] file: Vec<u8>,
+    #[case] part: &str,
+    #[case] fasm: &str,
+    #[case] text: &str,
+) {
+    let device = Device::from_bytes(&file).unwrap();
+    let lines = fasm::parse(fasm).unwrap();
+    let [first, second] = [Version::V1, Version::V2]
+        .map(|version| lift(&lines, &device, "top", Some(part), version).unwrap());
+    assert_eq!(second.design.to_string(), text);
+    assert_eq!(second.design, upgrade(&first.design, &device).unwrap());
+    assert_eq!(second.warnings, first.warnings);
+}
+
+#[rstest]
+#[case::two_tile(two_tile::file(FormatVersion::V6), "INT_X0Y0", "part-1")]
+#[case::source_first(source_first::file_with_pads(FormatVersion::V6), "X0Y0", "part-a")]
+fn version_2_of_a_design_with_a_fault_is_an_error(
+    #[case] file: Vec<u8>,
+    #[case] tile: &str,
+    #[case] part: &str,
+) {
+    let device = Device::from_bytes(&file).unwrap();
+    let fasm = format!("{tile}.CLOCK.RISING\n{tile}.CLOCK.FALLING\n# routing for net n\n");
+    let lines = fasm::parse(&fasm).unwrap();
+    assert!(lift(&lines, &device, "top", Some(part), Version::V1).is_ok());
+    let error = lift(&lines, &device, "top", Some(part), Version::V2).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        format!(
+            "the lifted design does not compile. Lift it to version 1 to see it.\n\
+             feature {tile}.CLOCK.FALLING and {tile}.CLOCK.RISING disagree on bit 53 of tile \
+             {tile}. Remove one of them"
+        )
+    );
 }

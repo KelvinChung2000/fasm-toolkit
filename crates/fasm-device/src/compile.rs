@@ -47,19 +47,25 @@ impl<'d> Occupancy<'d> {
     }
 }
 
-struct Arc<'a> {
-    pip: Placed<'a, PipId>,
-    source: NodeId,
-    destination: NodeId,
+pub(crate) struct Arc<'a> {
+    pub(crate) pip: Placed<'a, PipId>,
+    pub(crate) source: NodeId,
+    pub(crate) destination: NodeId,
 }
 
-struct RoutedNet<'a> {
+pub(crate) struct RoutedNet<'a> {
     net: &'a str,
-    driver: Driver<'a>,
-    sinks: Vec<Placed<'a, &'a Pin>>,
+    pub(crate) driver: Driver<'a>,
+    pub(crate) sinks: Vec<Placed<'a, &'a Pin>>,
     loose_wires: Vec<StartWire<'a>>,
     roots: HashSet<NodeId>,
-    arcs: Vec<Arc<'a>>,
+    pub(crate) arcs: Vec<Arc<'a>>,
+}
+
+/// A design without faults. It has one net for each net of the design.
+pub(crate) struct Checked<'a> {
+    pub(crate) placement: Placement<'a>,
+    pub(crate) nets: Vec<RoutedNet<'a>>,
 }
 
 /// A feature that sets a bit of a tile, and the value that it gives the bit.
@@ -423,7 +429,14 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
         }
     }
 
-    fn start(design: &'a Design, device: &'d Device) -> Result<(Self, Vec<Line>), DesignError> {
+    /// Runs the checks of version `checks`, but not those of the paths. Gives each line of
+    /// the FASM to `write`.
+    fn start(
+        design: &'a Design,
+        device: &'d Device,
+        checks: Version,
+        write: impl FnMut(Line),
+    ) -> Result<Self, DesignError> {
         if let Some(header) = &design.header
             && !device.parts().contains(&header.part)
         {
@@ -432,14 +445,13 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
                 parts: device.parts().to_vec(),
             }));
         }
-        let version = design.version();
         let mut compiler = Self {
             device,
             faults: Faults::default(),
             placement: Placement::default(),
             words: Words::default(),
             occupancy: Occupancy::new(device),
-            bits: (version == Version::V2).then(Bits::default),
+            bits: (checks == Version::V2).then(Bits::default),
             nets: Vec::new(),
         };
         for item in &design.items {
@@ -450,11 +462,12 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
         let flat = flatten(design, device, &compiler.placement, &mut compiler.faults);
         compiler.words = flat.words;
         let stamp = (design.header.as_ref())
-            .filter(|_| version == Version::V2)
+            .filter(|header| header.version == Version::V2)
             .map(|header| part_stamp(&header.part));
-        let mut lines = Vec::from_iter(stamp);
-        lines.extend((flat.items.into_iter()).flat_map(|item| compiler.lines(item)));
-        Ok((compiler, lines))
+        (stamp.into_iter())
+            .chain((flat.items.into_iter()).flat_map(|item| compiler.lines(item)))
+            .for_each(write);
+        Ok(compiler)
     }
 }
 
@@ -462,18 +475,33 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
 /// a wire with two drivers or a pin that its net does not reach. The FASM of version 2 starts
 /// with an annotation that names the part.
 pub fn compile(design: &Design, device: &Device) -> Result<Vec<Line>, DesignError> {
-    let (mut compiler, lines) = Compiler::start(design, device)?;
-    for net in std::mem::take(&mut compiler.nets) {
-        compiler.check_routing(&net);
+    let mut lines = Vec::new();
+    check(design, device, design.version(), |line| lines.push(line))?;
+    Ok(lines)
+}
+
+/// Fails with the faults that [`compile`] finds by the rules of version `checks`. Gives each
+/// line of the FASM to `write`.
+pub(crate) fn check<'a>(
+    design: &'a Design,
+    device: &'a Device,
+    checks: Version,
+    write: impl FnMut(Line),
+) -> Result<Checked<'a>, DesignError> {
+    let mut compiler = Compiler::start(design, device, checks, write)?;
+    let nets = std::mem::take(&mut compiler.nets);
+    for net in &nets {
+        compiler.check_routing(net);
     }
     compiler.faults.into_result()?;
-    Ok(lines)
+    let placement = compiler.placement;
+    Ok(Checked { placement, nets })
 }
 
 /// What `design` uses of `device`. Its nets may be incomplete, but every other fault
 /// fails as [`compile`] fails.
 pub fn occupy<'d>(design: &Design, device: &'d Device) -> Result<Occupancy<'d>, DesignError> {
-    let (compiler, _) = Compiler::start(design, device)?;
+    let compiler = Compiler::start(design, device, design.version(), drop)?;
     compiler.faults.into_result()?;
     let mut occupancy = compiler.occupancy;
     for net in &compiler.nets {
