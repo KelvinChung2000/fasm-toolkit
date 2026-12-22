@@ -222,7 +222,7 @@ net "clk" fixed {
   so on. The instance `l0` of the first one is `seg[0]/l0`. A route names a port of a copy
   with `port "seg[0]" "en"`, and ends at the port of every copy with `port "seg[*]" "en"`.
 - `chain` joins ports of each copy to ports of the next copy. Both sides have the same number
-  of ports. The two ports are on one node, or a net outside joins them.
+  of ports. The two ports are on one node, PIPs without bits join them, or a net outside does.
 - `~>` in a route is a gap, a part whose path is not known yet. `compile` reports each gap.
 - `reserve` keeps nets and instances out of a site, a wire, or the tiles between two corners.
   The wires after `except` stay free.

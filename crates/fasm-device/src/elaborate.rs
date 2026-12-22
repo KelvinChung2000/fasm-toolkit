@@ -4,6 +4,8 @@ use crate::macros::{
     Macros, Part, anchor_of, copy_names, macro_statement, parts_of_macro, ports_of,
 };
 use crate::relocation::{OutsideGrid, Relocation, SiteMisfit, WireMisfit};
+use crate::route_reader::{self, Position, way_in};
+use crate::route_writer::{End, Track, hops, through_step};
 use crate::{DesignError, Device, Diagnostic, Fault, PinDirection, PortWire, SiteId, WireId};
 use fasm::{
     Chain, CopyId, CopyRef, Design, Hop, Instance, InstanceStatement, Item, Link, Macro, Net,
@@ -1113,14 +1115,6 @@ impl<'a, 'm> Elaborator<'a, 'm> {
             return;
         }
         let [from, to] = ends;
-        let [node, other] = [&from, &to].map(|end| self.device.node(end.bound.wire));
-        if node != other {
-            let (from, to) = (from.name(), to.name());
-            self.report(Fault::OpenChain { from, to }, span);
-            self.nets[left].is_open = true;
-            self.nets[right].is_open = true;
-            return;
-        }
         if left >= first && right >= first {
             let used = PortUse {
                 copy: to.copy.to_owned(),
@@ -1131,9 +1125,40 @@ impl<'a, 'm> Elaborator<'a, 'm> {
             return;
         }
         let starts_at_to = self.nets[right].has_driver && !self.nets[left].has_driver;
-        let (start, end) = if starts_at_to { (to, from) } else { (from, to) };
+        let (start, end) = if starts_at_to {
+            (&to, &from)
+        } else {
+            (&from, &to)
+        };
+        let device = self.device;
+        let is_reached = |wire| device.node(wire) == device.node(start.bound.wire);
+        let Some(pips) = way_in(device, end.bound.wire, is_reached) else {
+            let (from, to) = (from.name(), to.name());
+            self.report(Fault::OpenChain { from, to }, span);
+            self.nets[left].is_open = true;
+            self.nets[right].is_open = true;
+            return;
+        };
+        let track = Track {
+            start: Position::Wire(start.bound.wire),
+            tie_off: None,
+            pips,
+            end: match end.bound.pin {
+                Some(_) => End::Pin(end.bound.wire),
+                None => End::Wire(end.bound.wire),
+            },
+        };
         let mut path = Path::new(self.start_at(start.bound));
-        path.push(Link::Path, self.step_to(end.bound));
+        for hop in hops(device, &[track]) {
+            path.push(
+                Link::Path,
+                match hop {
+                    route_reader::Hop::Wire(wire) => RouteEnd::Wire(device.wire_name(wire)),
+                    route_reader::Hop::Pin(_) => self.step_to(end.bound),
+                    route_reader::Hop::Through(pip) => RouteEnd::Site(through_step(device, pip)),
+                },
+            );
+        }
         let (owner, member) = if right >= first {
             (right, left)
         } else {

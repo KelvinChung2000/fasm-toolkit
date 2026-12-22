@@ -361,8 +361,8 @@ pub enum Fault {
     )]
     PortsInsideRoute(PortRef),
     #[error(
-        "`{from}` and `{to}` are not on one node, and no net joins them. Run `route` to add a \
-         net, or write one"
+        "neither a net nor PIPs without bits join `{from}` and `{to}`. Run `route` to add a net, \
+         or write one"
     )]
     OpenChain { from: PortRef, to: PortRef },
     #[error("`chain` joins each copy to the next one, but {} is one copy. Remove the line", Repr(.0))]

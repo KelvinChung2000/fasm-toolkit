@@ -312,6 +312,40 @@ fn net_outside_joins_a_chain_that_is_not_on_one_node(#[values(COLUMN, ROW)] fabr
     assert_eq!(fabric.features(&joined), fabric.features(&open));
 }
 
+/// A macro with an output pin `z` in one tile and the wire `w` that it always drives in another.
+fn always(pin_tile: u32, wire_tile: u32) -> String {
+    anchored(&format!(
+        "inst \"p\" PAD at PAD{pin_tile} {{\n}}\n\
+         net \"z\" port \"z\" at \"p\" Z {{\n}}\n\
+         net \"w\" port \"w\" at TILE{wire_tile} TWIN0 {{\nroute TILE{wire_tile} TWIN0 -> MEET\n}}"
+    ))
+}
+
+#[rstest]
+#[case::from_the_pin(always(2, 1), "PAD1", r#"port "u[0]" "w""#, "z -> w", "MIX1, MIX2, MIX3", [2, 3])]
+#[case::to_the_pin(always(1, 2), "PAD4", r#"port "u[2]" "w""#, "w -> z", "MIX1, MIX2, MIX3", [2, 3])]
+fn chain_joins_ports_that_pips_without_bits_join(
+    #[values(COLUMN, ROW)] fabric: Names,
+    #[case] source: String,
+    #[case] driver: &str,
+    #[case] open: &str,
+    #[case] chain: &str,
+    #[case] sites: &str,
+    #[case] tiles: [u32; 2],
+) {
+    let items = format!(
+        "{source}place \"m\" as \"u\" at {sites}\ninst \"in\" PAD at {driver} {{\n}}\n\
+         net \"n\" {{\nroute \"in\" Z -> {open}\n}}\n"
+    );
+    let joined = fabric.features(&format!("{items}chain \"u\" {chain}\n"));
+    let flat = fabric.elaborated(&format!("{items}chain \"u\" {chain}\n"));
+    for tile in tiles {
+        assert!(joined.contains(&fabric.fill(&format!("TILE{tile}.TWIN0>MEET"))));
+        let route = format!("\" Z -> TILE{tile} TWIN0\n");
+        assert!(flat.contains(&fabric.fill(&route)), "{flat}");
+    }
+}
+
 #[rstest]
 fn chain_joins_a_slice_of_ports(#[values(COLUMN, ROW)] fabric: Names) {
     let bits = anchored(
@@ -537,7 +571,7 @@ fn places_that_do_not_fit(
 #[case::open_chain_with_an_input_that_nothing_else_reaches(
     [PINS, IN, "place \"pins\" as \"u\" at MIX2, MIX3\n", "net \"m\" {\n\
       route \"in\" Z -> TILE1 TWIN0 -> MEET -> port \"u[0]\" \"i\"\n}\nchain \"u\" z -> i"].concat(),
-    "line 22: `port \"u[0]\" \"z\"` and `port \"u[1]\" \"i\"` are not on one node, and no net joins them. Run `route` to add a net, or write one",
+    "line 22: neither a net nor PIPs without bits join `port \"u[0]\" \"z\"` and `port \"u[1]\" \"i\"`. Run `route` to add a net, or write one",
     "open-chain"
 )]
 #[case::two_constants(
@@ -588,7 +622,7 @@ route gnd -> port \"u[*]\" \"i\"
 )]
 #[case::open_chain(
     "chain \"u\" o -> o",
-    "line 15: `port \"u[0]\" \"o\"` and `port \"u[1]\" \"o\"` are not on one node, and no net joins them. Run `route` to add a net, or write one",
+    "line 15: neither a net nor PIPs without bits join `port \"u[0]\" \"o\"` and `port \"u[1]\" \"o\"`. Run `route` to add a net, or write one",
     "open-chain"
 )]
 #[case::chain_of_one_copy(
