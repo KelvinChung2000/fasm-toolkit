@@ -2,7 +2,7 @@ use crate::compile::RoutedNet;
 use crate::flat::Driver;
 use crate::route_reader::{Hop, Position, read_step};
 use crate::{Constant, Device, NodeId, PipId, PipKind, WireId};
-use fasm::{Link, Pin, Route, RouteStart, Step};
+use fasm::{Link, Pin, Route, RouteStart, Step, is_name};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// A route, and what it adds to its net.
@@ -101,6 +101,11 @@ impl<'a, 'n> Tree<'a, 'n> {
         self.reached.contains(&self.destination(pip))
     }
 
+    /// Whether FASM++ can write the name of `wire`. A device checks only the wires of PIPs.
+    fn is_writable(&self, wire: WireId) -> bool {
+        is_name(&self.device.wire_name(wire).wire)
+    }
+
     fn is_complete(&self) -> bool {
         (self.net.arcs.iter()).all(|arc| self.reached.contains(&arc.destination))
     }
@@ -118,14 +123,19 @@ impl<'a, 'n> Tree<'a, 'n> {
                         constant,
                         wire: root,
                     },
-                    Driver::Pin { pin, .. } if is_new => Start::Driver { pin, wire: root },
+                    Driver::Pin { pin, .. } if is_new || !self.is_writable(wire) => {
+                        Start::Driver { pin, wire: root }
+                    }
                     Driver::Pin { .. } | Driver::Port { .. } => Start::Wire(wire),
                 };
             }
-            if !is_new {
-                break Start::Wire(wire);
-            }
             let pip = self.drivers[&node];
+            if !is_new {
+                break Start::Wire(match self.is_writable(wire) {
+                    true => wire,
+                    false => self.device.endpoints(pip).1,
+                });
+            }
             pips.push(pip);
             (wire, _) = self.device.endpoints(pip);
         };

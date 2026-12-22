@@ -1,5 +1,10 @@
 use fasm::{Version, load_design, parse_design};
-use fasm_device::{compile, occupy, upgrade};
+use fasm_device::{Device, compile, occupy, upgrade};
+use himbaechel_chipdb::chipdb::FormatVersion;
+use himbaechel_chipdb::chipdb::fabric::{Fabric, FabricPip, FabricTileType, FabricWire};
+use himbaechel_chipdb::fasm_section::{
+    FasmSection, Feature, Pin, PinDirection, Pip, PipKind, Site, Tile, TileType, with_fasm_section,
+};
 use rstest::rstest;
 use std::fs;
 
@@ -161,6 +166,93 @@ fn net_of_version_2_gets_one_form(#[case] net: &str, #[case] expected: &str) {
 }
 
 const ONE_INSTANCE: &str = "inst \"i\" TYPE at SITE {\n  STATEMENTS\n}\n";
+
+/// `BUF` drives `OUT`, and the only PIP goes from `OUT` to `MID`. The pins of `TWO` are on a
+/// wire that no PIP has and that FASM++ cannot name. It is on the node of `on`.
+fn device_with_an_unwritable_wire(on: usize) -> Device {
+    let wire = |wire| FabricWire { tile: 0, wire };
+    let fabric = Fabric {
+        known_ids: vec![],
+        tile_types: vec![FabricTileType {
+            name: "TILE".to_owned(),
+            wires: ["OUT", "MID", "$IN"].map(str::to_owned).into(),
+            pips: vec![FabricPip {
+                source: 0,
+                destination: 1,
+            }],
+            bels: vec![],
+        }],
+        grid: vec![vec![0]],
+        nodes: vec![vec![wire(on), wire(2)]],
+    };
+    let site = |site_type: &str, pins: &[(&str, u32, PinDirection)]| Site {
+        site_type: site_type.to_owned(),
+        prefix: None,
+        pins: (pins.iter())
+            .map(|&(name, wire, direction)| Pin {
+                name: name.to_owned(),
+                wire,
+                direction,
+                constant: None,
+            })
+            .collect(),
+        luts: vec![],
+        settings: vec![],
+    };
+    let section = FasmSection {
+        known_ids: vec![],
+        parts: vec!["PART".to_owned()],
+        tiles: vec![Tile {
+            name: "X0Y0".to_owned(),
+            tile_type: 0,
+            sites: ["BUF_0", "TWO_0"].map(str::to_owned).into(),
+        }],
+        tile_types: vec![TileType {
+            chip_type: 0,
+            pips: vec![Some(Pip {
+                kind: PipKind::Always,
+                elsewhere: false,
+                through: None,
+                feature: Some(0),
+                needs: vec![],
+            })],
+            sites: vec![
+                site("BUF", &[("Z", 0, PinDirection::Output)]),
+                site(
+                    "TWO",
+                    &[("A", 2, PinDirection::Input), ("B", 2, PinDirection::Input)],
+                ),
+            ],
+            features: vec![Feature {
+                name: "OUT.MID".to_owned(),
+                width: 1,
+                bits: vec![],
+            }],
+        }],
+    };
+    let file = with_fasm_section(&fabric.to_bytes(FormatVersion::V6), &section).expect("fits");
+    Device::from_bytes(&file).expect("the names of the PIP are good")
+}
+
+#[rstest]
+#[case::on_the_node_of_the_driver(0, "", "route \"buf\" Z -> \"two\" B")]
+#[case::on_a_node_behind_a_pip(1, "  pip X0Y0 OUT -> MID\n", "route X0Y0 MID -> \"two\" B")]
+fn a_branch_starts_at_a_name_that_fasmpp_can_write(
+    #[case] on: usize,
+    #[case] pip: &str,
+    #[case] branch: &str,
+) {
+    let text = format!(
+        "{}inst \"buf\" BUF at BUF_0 {{\n}}\ninst \"two\" TWO at TWO_0 {{\n}}\n\
+         net \"n\" {{\n  outpin \"buf\" Z\n  inpin \"two\" A\n  inpin \"two\" B\n{pip}}}\n",
+        header(Version::V1)
+    );
+    let device = device_with_an_unwritable_wire(on);
+    let upgraded = upgrade(&parse_design(&text).unwrap(), &device).unwrap();
+    let written = upgraded.to_string();
+    assert!(written.contains(branch), "{written}");
+    assert_eq!(parse_design(&written).unwrap(), upgraded);
+}
 
 #[rstest]
 #[case::whole_word("MIX", "INIT[7:0] = 8'h2D # a", "attr TABLE = 8'h2D # a")]
