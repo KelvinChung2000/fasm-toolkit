@@ -19,7 +19,7 @@ impl Position {
 }
 
 /// A step of a route.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Hop {
     /// To a wire. Only a PIP in the tile of the wire can drive it.
     Wire(WireId),

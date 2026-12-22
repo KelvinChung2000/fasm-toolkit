@@ -185,7 +185,7 @@ impl Display for Via {
 }
 
 /// Where a statement is. `file` is `None` for the main file, and `line` for the header of
-/// an included one. `via` has the copies that the statement is part of, the inner one first.
+/// an included one that is built in code. `via` has the copies that the statement is part of, the inner one first.
 /// It prints as `line 7 (via place "u" on line 9)`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Location {

@@ -250,6 +250,22 @@ impl Display for RouteStart {
     }
 }
 
+impl Display for Step {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Pin(pin) => pin.fmt(f),
+            Self::Port(port) => port.fmt(f),
+            Self::Through { site, entry, exit } => write!(f, "through {site} {entry} {exit}"),
+            Self::Wire { tile, wire } => {
+                if let Some(tile) = tile {
+                    write!(f, "{tile} ")?;
+                }
+                f.write_str(wire)
+            }
+        }
+    }
+}
+
 /// The path without the keyword. A step names its tile only when the tile changes.
 impl Display for Route {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
@@ -261,18 +277,16 @@ impl Display for Route {
         for Hop { link, step } in &self.hops {
             write!(f, " {link} ")?;
             match step {
-                Step::Pin(pin) => pin.fmt(f)?,
-                Step::Port(port) => port.fmt(f)?,
-                Step::Through { site, entry, exit } => write!(f, "through {site} {entry} {exit}")?,
-                Step::Wire { tile, wire } => {
-                    if let Some(tile) = tile
-                        && current != Some(tile)
-                    {
-                        write!(f, "{tile} ")?;
-                        current = Some(tile);
-                    }
+                Step::Wire { tile, wire } if tile.is_none() || current == tile.as_ref() => {
                     f.write_str(wire)?;
                 }
+                _ => step.fmt(f)?,
+            }
+            if let Step::Wire {
+                tile: Some(tile), ..
+            } = step
+            {
+                current = Some(tile);
             }
         }
         Ok(())

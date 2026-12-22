@@ -307,17 +307,22 @@ fn check_parts(design: &Design, device: &Device) -> Result<(), DesignError> {
         .filter(|included| known.insert(included.file))
         .map(|included| (&included.header, sources.file(included.file)));
     let wrong = (main.chain(included)).filter(|(header, _)| !device.parts().contains(&header.part));
-    let faults = wrong.map(|(header, file)| Diagnostic {
-        fault: Fault::WrongPart {
-            design: header.part.clone(),
-            parts: device.parts().to_vec(),
-        },
-        location: file.map(|file| Location {
+    let faults = wrong.map(|(header, file)| {
+        let whole_file = file.map(|file| Location {
             file: Some(file),
             line: None,
             bytes: None,
             via: Vec::new(),
-        }),
+        });
+        Diagnostic {
+            fault: Fault::WrongPart {
+                design: header.part.clone(),
+                parts: device.parts().to_vec(),
+            },
+            location: (header.span.as_ref())
+                .map(|span| sources.locate(span))
+                .or(whole_file),
+        }
     });
     settled(faults.collect())
 }

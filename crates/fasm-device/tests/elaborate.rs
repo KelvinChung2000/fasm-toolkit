@@ -780,7 +780,7 @@ fn copies_that_overlap(
     "elsewhere",
     "",
     "place \"lib/m\" as \"u\" at MIX2",
-    "DIR/library.fasmpp: the design targets elsewhere, but the device is PART".to_owned(),
+    "line 2 of DIR/library.fasmpp: the design targets elsewhere, but the device is PART".to_owned(),
     "wrong-part"
 )]
 fn fault_names_the_included_file(

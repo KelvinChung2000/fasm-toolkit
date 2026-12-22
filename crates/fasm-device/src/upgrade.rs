@@ -65,6 +65,7 @@ pub fn upgrade(design: &Design, device: &Device) -> Result<Design, DesignError> 
     Ok(Design {
         header: Some(Header {
             version: Version::V2,
+            span: None,
             ..header.clone()
         }),
         items,

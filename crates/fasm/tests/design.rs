@@ -170,6 +170,7 @@ fn statements_become_typed_items() {
             part: "p".into(),
             version_comment: None,
             design_comment: None,
+            span: None,
         }),
         items: vec![
             Item::Instance(Instance {
@@ -218,6 +219,7 @@ fn version_2_statements_become_typed_items() {
             part: "p".into(),
             version_comment: None,
             design_comment: None,
+            span: None,
         }),
         items: vec![
             Item::Instance(Instance {

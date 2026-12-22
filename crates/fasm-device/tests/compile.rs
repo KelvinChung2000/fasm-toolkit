@@ -80,7 +80,7 @@ fn design_compiles_to_fasm(
 #[case::instance_feature(
     "  AFF.ZINI",
     "  AFF.TYPO",
-    "line 4: tile type INT has no feature 'SLICEL_X0.AFF.TYPO' (from INT_X0Y0.SLICEL_X0.AFF.TYPO)",
+    "line 5: tile type INT has no feature 'SLICEL_X0.AFF.TYPO' (from INT_X0Y0.SLICEL_X0.AFF.TYPO)",
     "unknown-feature"
 )]
 #[case::site(
@@ -156,7 +156,7 @@ fn faulty_design_does_not_compile(
 #[case::second("part-b", None)]
 #[case::unknown(
     "other",
-    Some("the design targets other, but the device serves part-a, part-b")
+    Some("line 2: the design targets other, but the device serves part-a, part-b")
 )]
 fn header_of_a_device_with_two_parts(#[case] part: &str, #[case] fault: Option<&str>) {
     let device = Device::from_bytes(&source_first::file(FormatVersion::V6)).unwrap();
@@ -176,7 +176,7 @@ fn every_fault_is_listed_by_line(device: Device) {
     let lines: Vec<_> = (faults(&device, &text).diagnostics.iter())
         .map(|diagnostic| diagnostic.line())
         .collect();
-    assert_eq!(lines, [Some(4), Some(12)]);
+    assert_eq!(lines, [Some(5), Some(12)]);
 }
 
 #[rstest]

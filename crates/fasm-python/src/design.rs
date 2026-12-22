@@ -419,6 +419,7 @@ impl<'py> DesignTypes<'py> {
             part: source.getattr(intern!(py, "part"))?.extract()?,
             version_comment: source.getattr(intern!(py, "version_comment"))?.extract()?,
             design_comment: source.getattr(intern!(py, "design_comment"))?.extract()?,
+            span: None,
         })
     }
 

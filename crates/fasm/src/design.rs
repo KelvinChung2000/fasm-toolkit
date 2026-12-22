@@ -73,14 +73,15 @@ impl Constant {
 
 /// The language version of a file, the design's name and the part it targets.
 /// `version_comment` is the text after a `#` on the `fasmpp` line, and `design_comment` the
-/// one on the `design` line.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+/// one on the `design` line, which has the `span`. Equality ignores it.
+#[derive(Debug, Clone)]
 pub struct Header {
     pub version: Version,
     pub name: String,
     pub part: String,
     pub version_comment: Option<String>,
     pub design_comment: Option<String>,
+    pub span: Option<Span>,
 }
 
 /// A line of plain FASM. Its span covers the whole line.
@@ -544,6 +545,7 @@ macro_rules! equality_without_place {
 }
 
 equality_without_place! {
+    Header { version, name, part, version_comment, design_comment } span;
     LineStatement { line } span;
     Instance { name, site_type, site, comment, statements, closing_comment } span;
     Setting { name, value, comment } span;

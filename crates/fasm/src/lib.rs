@@ -7,6 +7,7 @@
 //! # Ok::<(), fasm::ParseError>(())
 //! ```
 
+mod cursor;
 mod design;
 mod design_loader;
 mod design_parser;
@@ -16,6 +17,7 @@ mod model;
 mod parser;
 mod writer;
 
+pub use cursor::{Wanted, names, opened_instance, wanted};
 pub use design::{
     Chain, Comment, Constant, CopyId, CopyRef, Design, Expression, FileId, Header, Hop, Include,
     Included, Instance, InstanceStatement, Item, LineStatement, Link, Lut, Macro, MacroItem, Net,

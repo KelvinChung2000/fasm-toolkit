@@ -219,13 +219,13 @@ fn version_2_keeps_its_settings_and_equations(#[values(TWO_TILE, SOURCE_FIRST)] 
 #[case::every_fault_of_version_1(
     "1",
     "TILE.TYPO\nnet \"n\" {\n  outpin \"typo\" Z\n}\n",
-    "tile type KIND has no feature 'TYPO' (from TILE.TYPO)\nline 5: no instance is called 'typo'",
+    "line 3: tile type KIND has no feature 'TYPO' (from TILE.TYPO)\nline 5: no instance is called 'typo'",
     &["unknown-feature", "unknown-instance"]
 )]
 #[case::bits_that_disagree(
     "1",
     "TILE.CLOCK.RISING\nTILE.CLOCK.FALLING\n",
-    "feature TILE.CLOCK.FALLING and TILE.CLOCK.RISING disagree on bit 53 of tile TILE. \
+    "line 4: feature TILE.CLOCK.FALLING and TILE.CLOCK.RISING on line 3 disagree on bit 53 of tile TILE. \
      Remove one of them",
     &["bit-conflict"]
 )]

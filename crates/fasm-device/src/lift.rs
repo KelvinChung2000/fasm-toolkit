@@ -420,6 +420,7 @@ pub fn lift(
             part,
             version_comment: None,
             design_comment: None,
+            span: None,
         }),
         items,
         ..Design::default()

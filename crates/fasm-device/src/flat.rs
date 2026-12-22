@@ -252,10 +252,7 @@ impl<'a> Flattener<'a, '_> {
         match item {
             Item::Line(statement) => Some(FlatItem::Line(Placed {
                 part: &statement.line,
-                span: match self.version {
-                    Version::V1 => None,
-                    Version::V2 => statement.span.as_ref(),
-                },
+                span: statement.span.as_ref(),
             })),
             Item::Instance(instance) => self.instance(instance).map(FlatItem::Instance),
             Item::Net(net) => self.net(net).map(FlatItem::Net),
@@ -284,10 +281,7 @@ impl<'a> Flattener<'a, '_> {
         for statement in &instance.statements {
             match statement {
                 InstanceStatement::Line(statement) => {
-                    let span = match self.version {
-                        Version::V1 => instance.span.as_ref(),
-                        Version::V2 => statement.span.as_ref(),
-                    };
+                    let span = statement.span.as_ref().or(instance.span.as_ref());
                     let line = self.full_line(&statement.line, site);
                     if let Some(line) = self.faults.reporting(span, line) {
                         let part = InstancePart::Line(line);

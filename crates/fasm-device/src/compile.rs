@@ -1,6 +1,6 @@
 use crate::device::FeatureId;
 use crate::elaborate::{Elaborated, expand};
-use crate::fault::{Faults, Sources, settled, settled_but_open};
+use crate::fault::{Faults, Sources, settled, settled_but_open, sorted};
 use crate::flat::{Driver, FlatItem, FlatNet, InstancePart, Placed, Placement, StartWire, flatten};
 use crate::reserve::{Bound, Reservations, file_of};
 use crate::words::{Claim, Words};
@@ -637,6 +637,30 @@ pub fn compile(design: &Design, device: &Device) -> Result<Vec<Line>, DesignErro
     })?
     .closed()?;
     Ok(lines)
+}
+
+/// Every fault of `design`, with the gaps and the open chains, sorted as in [`DesignError`]. It
+/// has the faults that [`compile`] reports only after the chains are closed.
+///
+/// A design without a header is plain FASM, so it is a fault if it has more than lines.
+pub fn diagnose(design: &Design, device: &Device) -> Vec<Diagnostic> {
+    let is_plain = design
+        .items
+        .iter()
+        .all(|item| matches!(item, Item::Line(_)));
+    if design.header.is_none() && !is_plain {
+        return DesignError::from(Fault::NoHeader).diagnostics;
+    }
+    let mut elaborated = match expand(design, device) {
+        Ok(elaborated) => elaborated,
+        Err(DesignError { diagnostics }) => return diagnostics,
+    };
+    let mut found = std::mem::take(&mut elaborated.open);
+    found.extend(match check(&elaborated, device, design.version(), drop) {
+        Ok(checked) => checked.open,
+        Err(DesignError { diagnostics }) => diagnostics,
+    });
+    sorted(found).diagnostics
 }
 
 /// Fails with the faults that [`compile`] finds by the rules of version `checks`, unless they

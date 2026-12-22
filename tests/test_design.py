@@ -1001,7 +1001,7 @@ def test_cli_compile(chipdb: Path, tmp_path: Path) -> None:
     result = CliRunner().invoke(app, command)
     assert result.exit_code == 1
     assert result.stdout == ""
-    assert f"{path}:4: " in result.stderr
+    assert f"{path}:5: " in result.stderr
 
 
 @pytest.mark.parametrize(

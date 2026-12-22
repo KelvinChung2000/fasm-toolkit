@@ -18,11 +18,11 @@ use winnow::error::ContextError;
 use winnow::prelude::*;
 use winnow::token::{one_of, take_till, take_while};
 
-const SETTING: &str = "attr";
+pub(crate) const SETTING: &str = "attr";
 const LUT: &str = "lut";
 const INCLUDE: &str = "include";
 const MACRO: &str = "macro";
-const PLACE: &str = "place";
+pub(crate) const PLACE: &str = "place";
 const CHAIN: &str = "chain";
 const RESERVE: &str = "reserve";
 const MOST_LEVELS: usize = 256;
@@ -212,7 +212,7 @@ fn unescape(escaped: &str) -> String {
     .collect()
 }
 
-fn string(input: &mut &str) -> ModalResult<String> {
+pub(crate) fn string(input: &mut &str) -> ModalResult<String> {
     let part = alt((
         take_while(1.., |c| !matches!(c, '"' | '\\' | '\n')),
         "\\\"",
@@ -227,7 +227,7 @@ fn string(input: &mut &str) -> ModalResult<String> {
     .parse_next(input)
 }
 
-fn name(input: &mut &str) -> ModalResult<String> {
+pub(crate) fn name(input: &mut &str) -> ModalResult<String> {
     identifier
         .context(expected("a name"))
         .map(str::to_owned)
@@ -257,7 +257,9 @@ fn list<'s, T>(
     }
 }
 
-fn dotted_name(description: &'static str) -> impl FnMut(&mut &str) -> ModalResult<String> {
+pub(crate) fn dotted_name(
+    description: &'static str,
+) -> impl FnMut(&mut &str) -> ModalResult<String> {
     move |input| {
         let segment = cut_err(identifier.context(expected("a name after `.`")));
         (
@@ -278,7 +280,7 @@ fn keyword<'s>(word: &'static str) -> impl ModalParser<&'s str, &'s str, Context
     word.context(expected(word))
 }
 
-fn reserved<'s>(word: &'static str) -> impl ModalParser<&'s str, &'s str, ContextError> {
+pub(crate) fn reserved<'s>(word: &'static str) -> impl ModalParser<&'s str, &'s str, ContextError> {
     terminated(word, not(one_of(is_word))).context(expected(word))
 }
 
@@ -341,7 +343,7 @@ fn port_ref(input: &mut &str) -> ModalResult<PortRef> {
     Ok(PortRef { placement, port })
 }
 
-fn route_start(input: &mut &str) -> ModalResult<RouteStart> {
+pub(crate) fn route_start(input: &mut &str) -> ModalResult<RouteStart> {
     let alone = not((space0, one_of(is_word)));
     alt((
         preceded(peek('"'), cut_err(pin)).map(RouteStart::Pin),
@@ -352,7 +354,7 @@ fn route_start(input: &mut &str) -> ModalResult<RouteStart> {
     .parse_next(input)
 }
 
-fn link(input: &mut &str) -> ModalResult<Link> {
+pub(crate) fn link(input: &mut &str) -> ModalResult<Link> {
     alt(("->".value(Link::Path), "~>".value(Link::Gap))).parse_next(input)
 }
 
@@ -390,7 +392,7 @@ fn wire_step(input: &mut &str) -> ModalResult<Step> {
     })
 }
 
-fn step(after_wire: bool) -> impl FnMut(&mut &str) -> ModalResult<Step> {
+pub(crate) fn step(after_wire: bool) -> impl FnMut(&mut &str) -> ModalResult<Step> {
     move |input| {
         let pin = preceded(peek('"'), cut_err(pin)).map(Step::Pin);
         let port = port_ref.map(Step::Port);
@@ -581,7 +583,7 @@ fn design_statement(input: &mut &str) -> ModalResult<(String, String)> {
     .parse_next(input)
 }
 
-fn instance_statement(input: &mut &str) -> ModalResult<(String, String, String)> {
+pub(crate) fn instance_statement(input: &mut &str) -> ModalResult<(String, String, String)> {
     let (name, site_type, _, site, _) = preceded(
         ("inst", space1),
         (
@@ -596,7 +598,7 @@ fn instance_statement(input: &mut &str) -> ModalResult<(String, String, String)>
     Ok((name, site_type, site))
 }
 
-fn constant(input: &mut &str) -> ModalResult<Constant> {
+pub(crate) fn constant(input: &mut &str) -> ModalResult<Constant> {
     alt(("gnd".value(Constant::Gnd), "vcc".value(Constant::Vcc))).parse_next(input)
 }
 
@@ -792,6 +794,7 @@ fn parse_header(source: &mut Source<'_>, first: &SourceLine<'_>) -> Result<Heade
         part,
         version_comment: first_line.comment,
         design_comment: design_line.comment,
+        span: Some(design_line.span),
     })
 }
 
