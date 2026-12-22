@@ -65,7 +65,8 @@ enum ExpressionPart {
 /// The line and the file of a statement. One that was built in code has no line.
 fn place_of(span: &Option<Span>) -> (Option<u32>, u32) {
     let file = span.as_ref().map(|span| span.file).unwrap_or_default();
-    (span.as_ref().map(|span| span.line), file.0)
+    let line = span.as_ref().map(|span| span.line);
+    (line.filter(|&line| line > 0), file.0)
 }
 
 pub fn unexpected(source: &Bound<'_, PyAny>, wanted: &str) -> PyErr {

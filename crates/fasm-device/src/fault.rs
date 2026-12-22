@@ -144,17 +144,22 @@ impl<'a> Sources<'a> {
             via.push(Via {
                 copy: name.clone(),
                 file: span.as_ref().and_then(|span| self.file(span.file)),
-                line: span.as_ref().map(|span| span.line),
+                line: span.as_ref().and_then(written_line),
             });
             inner = span.as_ref().and_then(|span| span.via);
         }
         Location {
             file: self.file(span.file),
-            line: Some(span.line),
+            line: written_line(span),
             bytes: span.bytes.clone(),
             via,
         }
     }
+}
+
+/// The line of a statement, unless it is built in code.
+fn written_line(span: &Span) -> Option<u32> {
+    (span.line > 0).then_some(span.line)
 }
 
 fn located(place: &Option<Location>) -> String {
@@ -233,8 +238,6 @@ pub enum Fault {
         Version::V2
     )]
     NeedsVersion2 { statement: &'static str },
-    #[error("`{statement}` cannot be compiled yet. Remove it, or write out what it stands for")]
-    UnsupportedStatement { statement: &'static str },
     #[error(
         "`{statement}` has no place in an upgraded design. Run `elaborate` first, which writes \
          out what it stands for"
@@ -425,6 +428,38 @@ pub enum Fault {
         Repr(.net)
     )]
     NotOneDriver { net: String, drivers: usize },
+    #[error(
+        "{user} uses site {site}, which is reserved{}. Choose another site, or change the \
+         `reserve`",
+        located(.place)
+    )]
+    ReservedSite {
+        site: String,
+        /// The instance, or the PIP that passes through the site.
+        user: String,
+        place: Option<Location>,
+    },
+    #[error(
+        "net {} uses wire {wire}, which is reserved{}. Choose another path, or change the \
+         `reserve`",
+        Repr(.net),
+        located(.place)
+    )]
+    ReservedWire {
+        net: String,
+        wire: WireName,
+        place: Option<Location>,
+    },
+    #[error(
+        "no tile between {from} and {to} has the wire {}. Remove it from the wires after \
+         `except`",
+        Repr(.wire)
+    )]
+    UnknownExceptWire {
+        wire: String,
+        from: String,
+        to: String,
+    },
     #[error("{driver} drives a wire that {other} already drives")]
     SecondDriver {
         driver: WireDriver,
@@ -566,7 +601,6 @@ impl Fault {
     pub fn code(&self) -> &'static str {
         match self {
             Self::NeedsVersion2 { .. } => "needs-version-2",
-            Self::UnsupportedStatement { .. } => "unsupported-statement",
             Self::NeedsElaboration { .. } => "needs-elaboration",
             Self::OpenGap { .. } => "open-gap",
             Self::UnreadInclude { .. } => "unread-include",
@@ -600,6 +634,9 @@ impl Fault {
             Self::PlacedTwice { .. } => "placed-twice",
             Self::SiteTaken { .. } => "site-taken",
             Self::NotOneDriver { .. } => "not-one-driver",
+            Self::ReservedSite { .. } => "reserved-site",
+            Self::ReservedWire { .. } => "reserved-wire",
+            Self::UnknownExceptWire { .. } => "unknown-except-wire",
             Self::SecondDriver { .. } => "second-driver",
             Self::UnknownInstance { .. } => "unknown-instance",
             Self::ThroughUsedSite { .. } => "through-used-site",
@@ -649,10 +686,6 @@ impl Diagnostic {
     /// Whether `route` can add what is missing.
     fn is_open(&self) -> bool {
         matches!(self.fault, Fault::OpenGap { .. } | Fault::OpenChain { .. })
-    }
-
-    fn is_unsupported(&self) -> bool {
-        matches!(self.fault, Fault::UnsupportedStatement { .. })
     }
 }
 
@@ -749,12 +782,8 @@ pub(crate) fn settled_but_open(found: Vec<Diagnostic>) -> Result<Vec<Diagnostic>
     Err(sorted(found))
 }
 
-/// The error for `found`. An unsupported statement hides the other faults, because the parts
-/// that it stands for are not there.
+/// The error for `found`.
 pub(crate) fn sorted(mut found: Vec<Diagnostic>) -> DesignError {
-    if found.iter().any(Diagnostic::is_unsupported) {
-        found.retain(Diagnostic::is_unsupported);
-    }
     found.sort_by_cached_key(|found| {
         let file = found.location.as_ref().and_then(|place| place.file.clone());
         (file, found.line().unwrap_or(0))

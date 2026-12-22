@@ -2,9 +2,11 @@ use crate::device::FeatureId;
 use crate::elaborate::{Elaborated, expand};
 use crate::fault::{Faults, Sources, settled, settled_but_open};
 use crate::flat::{Driver, FlatItem, FlatNet, InstancePart, Placed, Placement, StartWire, flatten};
+use crate::reserve::{Bound, Reservations, file_of};
 use crate::words::{Claim, Words};
 use crate::{
-    DesignError, Device, DeviceError, Diagnostic, Fault, NodeId, PipId, SiteId, WireDriver,
+    DesignError, Device, DeviceError, Diagnostic, Fault, NodeId, PipId, Repr, SiteId, WireDriver,
+    WireId,
 };
 use fasm::{Annotation, Design, Instance, Item, Line, Pin, PipName, SetFeature, Span, Version};
 use num_bigint::BigUint;
@@ -18,12 +20,13 @@ pub(crate) const PART_ANNOTATION: &str = "part";
 /// What a design uses of a device. A new one is empty.
 ///
 /// `drivers` and `sites` name the user of each node and site. `reached` holds the
-/// nodes of each net by the node of its outpin.
+/// nodes of each net by the node of its outpin. What the design reserves is not free.
 pub struct Occupancy<'d> {
     pub device: &'d Device,
     pub drivers: HashMap<NodeId, WireDriver>,
     pub sites: HashMap<SiteId, String>,
     pub reached: HashMap<NodeId, HashSet<NodeId>>,
+    pub(crate) reservations: Reservations,
 }
 
 impl<'d> Occupancy<'d> {
@@ -33,17 +36,29 @@ impl<'d> Occupancy<'d> {
             drivers: HashMap::new(),
             sites: HashMap::new(),
             reached: HashMap::new(),
+            reservations: Reservations::default(),
         }
+    }
+
+    /// Whether a `reserve` statement keeps `node` free.
+    pub fn is_reserved(&self, node: NodeId) -> bool {
+        (self.reservations.of_node(node, Bound::New, self.device)).is_some()
+    }
+
+    /// Whether a `reserve` statement keeps `site` free.
+    pub fn is_site_reserved(&self, site: SiteId) -> bool {
+        (self.reservations.of_site(site, Bound::New, self.device)).is_some()
     }
 
     /// Whether a net could add `pip` without a new fault.
     pub fn is_free(&self, pip: PipId) -> bool {
         let (_, destination) = self.device.endpoints(pip);
-        if self.drivers.contains_key(&self.device.node(destination)) {
+        let node = self.device.node(destination);
+        if self.drivers.contains_key(&node) || self.is_reserved(node) {
             return false;
         }
-        let through = self.device.site_through(pip);
-        if through.is_some_and(|site| self.sites.contains_key(&site)) {
+        let is_taken = |site| self.sites.contains_key(&site) || self.is_site_reserved(site);
+        if self.device.site_through(pip).is_some_and(is_taken) {
             return false;
         }
         self.device.configuration(pip).is_ok()
@@ -173,6 +188,13 @@ pub(crate) fn check_site_type(
     .into())
 }
 
+/// The nets and instances that a statement at `span` belongs to, or `None` if it is part of a
+/// copy, which no `reserve` binds.
+fn bound(span: Option<&Span>) -> Option<Bound> {
+    let is_in_copy = span.is_some_and(|span| span.via.is_some());
+    (!is_in_copy).then(|| Bound::File(file_of(span)))
+}
+
 /// The line that names the part of the FASM, and is not a feature.
 fn part_stamp(part: &str) -> Line {
     Line {
@@ -224,6 +246,76 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
             self.faults.report(fault, span);
         }
         self.occupancy.sites.insert(site, instance.name.clone());
+        let user = || format!("instance {}", Repr(&instance.name));
+        self.check_reserved_site(site, user, span);
+    }
+
+    /// Reports `site` if its user is not free to use it. A part of a copy is.
+    fn check_reserved_site(
+        &mut self,
+        site: SiteId,
+        user: impl Fn() -> String,
+        span: Option<&Span>,
+    ) {
+        let Some(bound) = bound(span) else {
+            return;
+        };
+        let reservations = &self.occupancy.reservations;
+        if let Some(place) = reservations.of_site(site, bound, self.device) {
+            let fault = Fault::ReservedSite {
+                site: self.device.site_name(site).to_owned(),
+                user: user(),
+                place: place.map(|span| self.faults.sources.locate(span)),
+            };
+            self.faults.report(fault, span);
+        }
+    }
+
+    /// Reports `node` and returns true if `net` is not free to use it. A statement of a copy is.
+    fn is_reserved_for(&mut self, node: NodeId, net: &str, span: Option<&Span>) -> bool {
+        let Some(bound) = bound(span) else {
+            return false;
+        };
+        let reservations = &self.occupancy.reservations;
+        let Some((place, wire)) = reservations.of_node(node, bound, self.device) else {
+            return false;
+        };
+        let fault = Fault::ReservedWire {
+            net: net.to_owned(),
+            wire: self.device.wire_name(wire),
+            place: place.map(|span| self.faults.sources.locate(span)),
+        };
+        self.faults.report(fault, span);
+        true
+    }
+
+    /// Reports the first reserved node of each statement of `net`, and each reserved site that
+    /// it passes through.
+    fn check_reserved(&mut self, net: &FlatNet<'a>) {
+        let device = self.device;
+        let Placed { part: driver, span } = net.driver;
+        let mut reported = None;
+        if let Driver::Pin {
+            wire: Some(wire), ..
+        } = driver
+            && self.is_reserved_for(device.node(wire), net.name, span)
+        {
+            reported = Some(span);
+        }
+        for &Placed { part: pip, span } in &net.pips {
+            let (source, destination) = device.endpoints(pip);
+            let is_root = matches!(driver, Driver::Constant(constant)
+                if device.tie_off(source) == Some(constant));
+            for wire in is_root.then_some(source).into_iter().chain([destination]) {
+                if reported != Some(span) && self.is_reserved_for(device.node(wire), net.name, span)
+                {
+                    reported = Some(span);
+                }
+            }
+            if let Some(site) = device.site_through(pip) {
+                self.check_reserved_site(site, || format!("PIP {}", device.pip_name(pip)), span);
+            }
+        }
     }
 
     /// Returns whether nothing else drives `node`.
@@ -310,6 +402,9 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
     }
 
     fn net(&mut self, net: FlatNet<'a>) -> Vec<Line> {
+        if !self.occupancy.reservations.is_empty() {
+            self.check_reserved(&net);
+        }
         let mut lines = vec![Line {
             comment: Some(format!(" net {}", net.name)),
             ..Line::default()
@@ -474,9 +569,10 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
     }
 
     /// Runs the checks of version `checks`, but not those of the paths. Gives each line of
-    /// the FASM to `write`.
+    /// the FASM to `write`. `ports` has the wires of the ports of copies.
     fn start(
         design: &'a Design,
+        ports: &[WireId],
         device: &'d Device,
         checks: Version,
         write: impl FnMut(Line),
@@ -491,6 +587,8 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
             bits: (checks == Version::V2).then(|| Bits::new(sources)),
             nets: Vec::new(),
         };
+        compiler.occupancy.reservations =
+            Reservations::read(design, ports, device, &mut compiler.faults);
         for item in &design.items {
             if let Item::Instance(instance) = item {
                 compiler.place(instance);
@@ -531,8 +629,8 @@ pub(crate) fn check<'a>(
     checks: Version,
     write: impl FnMut(Line),
 ) -> Result<Checked<'a>, DesignError> {
-    let checked = |design, checks, write: &mut dyn FnMut(Line)| {
-        let mut compiler = Compiler::start(design, device, checks, write);
+    let checked = |design, ports, checks, write: &mut dyn FnMut(Line)| {
+        let mut compiler = Compiler::start(design, ports, device, checks, write);
         let nets = std::mem::take(&mut compiler.nets);
         for net in nets.iter().filter(|net| !net.incomplete) {
             compiler.check_routing(net);
@@ -540,9 +638,10 @@ pub(crate) fn check<'a>(
         (compiler.placement, nets, compiler.faults.found)
     };
     let mut write = write;
-    let (placement, nets, found) = checked(&elaborated.design, checks, &mut write);
-    let of_unplaced =
-        (elaborated.unplaced.iter()).flat_map(|source| checked(source, Version::V2, &mut drop).2);
+    let (placement, nets, found) =
+        checked(&elaborated.design, &elaborated.ports, checks, &mut write);
+    let of_unplaced = (elaborated.unplaced.iter())
+        .flat_map(|source| checked(source, &[], Version::V2, &mut drop).2);
     let open = settled_but_open(found.into_iter().chain(of_unplaced).collect())?;
     Ok(Checked {
         placement,
@@ -555,9 +654,10 @@ pub(crate) fn check<'a>(
 /// fails as [`compile`] fails.
 pub fn occupy<'d>(design: &Design, device: &'d Device) -> Result<Occupancy<'d>, DesignError> {
     let elaborated = expand(design, device)?;
-    let compiler = Compiler::start(&elaborated.design, device, design.version(), drop);
+    let Elaborated { design, ports, .. } = &elaborated;
+    let compiler = Compiler::start(design, ports, device, design.version(), drop);
     let of_unplaced = (elaborated.unplaced.iter()).flat_map(|source| {
-        Compiler::start(source, device, Version::V2, drop)
+        Compiler::start(source, &[], device, Version::V2, drop)
             .faults
             .found
     });

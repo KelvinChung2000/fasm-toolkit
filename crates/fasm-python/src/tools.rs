@@ -244,6 +244,17 @@ impl PyOccupancy {
     fn is_free(&self, pip: u64) -> bool {
         self.cell.borrow_dependent().is_free(PipId::from_raw(pip))
     }
+
+    /// Whether a ``reserve`` statement keeps ``node`` free.
+    fn is_reserved(&self, node: u64) -> bool {
+        let node = NodeId(WireId::from_raw(node));
+        self.cell.borrow_dependent().is_reserved(node)
+    }
+
+    /// Whether a ``reserve`` statement keeps ``site`` free.
+    fn is_site_reserved(&self, site: u32) -> bool {
+        self.cell.borrow_dependent().is_site_reserved(SiteId(site))
+    }
 }
 
 /// Return what a design uses of ``device``. Its nets may be incomplete.

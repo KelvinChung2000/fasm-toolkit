@@ -155,10 +155,6 @@ impl<'a> NetParts<'a> {
 
 const ELABORATED: &str = "an elaborated design has no macros and no ports of copies";
 
-fn unsupported(statement: &'static str) -> Box<Fault> {
-    Fault::UnsupportedStatement { statement }.into()
-}
-
 /// The names of the start of a route, for a fault.
 fn start_name(start: &RouteStart) -> String {
     match start {
@@ -192,10 +188,7 @@ impl<'a> Flattener<'a, '_> {
             Item::Instance(instance) => self.instance(instance).map(FlatItem::Instance),
             Item::Net(net) => self.net(net).map(FlatItem::Net),
             Item::Reserve(reserve) => {
-                let span = reserve.span.as_ref();
-                if self.has("reserve", span) {
-                    self.faults.report(unsupported("reserve"), span);
-                }
+                self.has("reserve", reserve.span.as_ref());
                 None
             }
             Item::Include(_) | Item::Macro(_) | Item::Place(_) | Item::Chain(_) => {

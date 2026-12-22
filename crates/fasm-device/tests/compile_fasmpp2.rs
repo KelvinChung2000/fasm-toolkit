@@ -503,29 +503,6 @@ fn step_without_a_tile_is_a_fault(#[values(TWO_TILE, SOURCE_FIRST)] fabric: Name
 }
 
 #[rstest]
-#[case::reserve("reserve MIX_SITE\nreserve TILE TAP", &[(3, "reserve"), (4, "reserve")])]
-fn statement_that_needs_a_route_search_is_refused(
-    #[case] items: &str,
-    #[case] refused: &[(u32, &str)],
-    #[values(TWO_TILE, SOURCE_FIRST)] fabric: Names,
-) {
-    let (design, device) = (fabric.design(items), fabric.device());
-    let way_out = "cannot be compiled yet. Remove it, or write out what it stands for";
-    let faults: Vec<_> = (refused.iter())
-        .map(|(line, statement)| format!("line {line}: `{statement}` {way_out}"))
-        .collect();
-    for error in [
-        compile(&design, &device).unwrap_err(),
-        occupy(&design, &device).err().unwrap(),
-        upgrade(&design, &device).unwrap_err(),
-    ] {
-        assert_eq!(error.to_string(), faults.join("\n"));
-        let codes = (error.diagnostics.iter()).map(|found| found.fault.code());
-        assert!(codes.eq(refused.iter().map(|_| "unsupported-statement")));
-    }
-}
-
-#[rstest]
 #[case::whole_route(
     "route \"pad\" Z ~> TILE TAP",
     "line 6: the route from \"pad\" Z to TILE TAP is open. FILL"

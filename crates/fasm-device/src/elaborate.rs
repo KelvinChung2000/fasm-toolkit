@@ -8,9 +8,9 @@ use crate::route_reader::{self, Position, way_in};
 use crate::route_writer::{End, Track, hops, through_step};
 use crate::{DesignError, Device, Diagnostic, Fault, PinDirection, PortWire, SiteId, WireId};
 use fasm::{
-    Chain, CopyId, CopyRef, Design, Hop, Instance, InstanceStatement, Item, Link, Macro, Net,
-    NetStatement, NetStatementKind, Pin, PipName, PlacedCopy, Placement, Port, PortPlace, PortRef,
-    Route, RouteStart, Span, Step, Version, WireName,
+    Chain, CopyId, CopyRef, Design, FileId, Hop, Instance, InstanceStatement, Item, Link, Macro,
+    Net, NetStatement, NetStatementKind, Pin, PipName, PlacedCopy, Placement, Port, PortPlace,
+    PortRef, Route, RouteStart, Span, Step, Version, WireName,
 };
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -24,6 +24,8 @@ pub(crate) struct Elaborated<'a> {
     pub(crate) unplaced: Vec<Design>,
     /// The faults of the chains that are not closed.
     pub(crate) open: Vec<Diagnostic>,
+    /// The wires of the ports of all copies.
+    pub(crate) ports: Vec<WireId>,
 }
 
 impl Elaborated<'_> {
@@ -58,16 +60,19 @@ pub(crate) fn expand<'a>(
             design: Cow::Borrowed(design),
             unplaced: Vec::new(),
             open: Vec::new(),
+            ports: Vec::new(),
         });
     }
     let (macros, found) = read_macros(design)?;
     let mut elaborator = Elaborator::new(design, device, &macros, found);
     let flat = elaborator.design(&macros.top, None);
+    let ports = std::mem::take(&mut elaborator.ports);
     let unplaced = (macros.unplaced.iter())
         .map(|parts| elaborator.design(parts, Some(Relocation::NONE)))
         .collect();
     let open = settled_but_open(elaborator.found)?;
     Ok(Elaborated {
+        ports,
         unplaced,
         open,
         design: Cow::Owned(Design {
@@ -195,6 +200,13 @@ fn check_parts(design: &Design, device: &Device) -> Result<(), DesignError> {
     settled(faults.collect())
 }
 
+const BUILT_IN_CODE: Span = Span {
+    line: 0,
+    bytes: None,
+    file: FileId::MAIN,
+    via: None,
+};
+
 /// Where the names and the places of a design or a macro go.
 struct Scope {
     /// The full name of the copy. It is empty outside a copy.
@@ -220,8 +232,10 @@ impl Scope {
         }
     }
 
+    /// The place of a statement at `span`. In a copy it is always known.
     fn span(&self, span: &Option<Span>) -> Option<Span> {
-        span.clone().map(|span| Span {
+        let built = self.copy.map(|_| BUILT_IN_CODE);
+        span.clone().or(built).map(|span| Span {
             via: self.copy,
             ..span
         })
@@ -445,6 +459,8 @@ struct Elaborator<'a, 'm> {
     /// The sites of the instances in macros. One that is already a fault is `None`.
     sites: HashMap<String, Option<SiteId>>,
     needs: Vec<Need>,
+    /// The wires of the ports of all copies.
+    ports: Vec<WireId>,
 }
 
 impl<'a, 'm> Elaborator<'a, 'm> {
@@ -463,6 +479,7 @@ impl<'a, 'm> Elaborator<'a, 'm> {
             nets: Vec::new(),
             sites: HashMap::new(),
             needs: Vec::new(),
+            ports: Vec::new(),
         }
     }
 
@@ -539,6 +556,7 @@ impl<'a, 'm> Elaborator<'a, 'm> {
                 design: Cow::Owned(self.written(slots)),
                 unplaced: Vec::new(),
                 open: Vec::new(),
+                ports: Vec::new(),
             },
             needs: std::mem::take(&mut self.needs),
         })
@@ -631,6 +649,7 @@ impl<'a, 'm> Elaborator<'a, 'm> {
             if let Some(port) = &net.port {
                 let bound = self.bind(port, place, scope);
                 let bound = self.reporting(scope.span(&net.span).as_ref(), bound);
+                self.ports.extend(bound.as_ref().map(|bound| bound.wire));
                 ports.insert(&port.name, bound);
             }
         }

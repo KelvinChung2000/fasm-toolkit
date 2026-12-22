@@ -696,6 +696,35 @@ def test_version_2_compiles_to_fasm(
 
 
 @pytest.mark.parametrize(
+    ("fabric", "part", "tile", "wire", "sites"),
+    [
+        pytest.param(
+            "device", "part-1", "INT_X0Y0", "C", ["SLICE_X2Y0"], id="two-tile"
+        ),
+        pytest.param(
+            "source_first", "part-b", "X0Y0", "OUT", ["X0Y0.A.FF"], id="source-first"
+        ),
+    ],
+)
+def test_occupancy_names_what_is_reserved(
+    request: pytest.FixtureRequest,
+    fabric: str,
+    part: str,
+    tile: str,
+    wire: str,
+    sites: list[str],
+) -> None:
+    device: Device = request.getfixturevalue(fabric)
+    header = f'fasmpp 2\ndesign "d" part "{part}"\n'
+    nodes = [device.node(device.wire(tile=device.tile(tile), name=wire))]
+    named = [device.site(site) for site in sites]
+    for reserve, expected in [("", False), (f"reserve {tile} to {tile}\n", True)]:
+        occupancy = occupy(parse_design(header + reserve), device=device)
+        assert [occupancy.is_reserved(node) for node in nodes] == [expected]
+        assert [occupancy.is_site_reserved(site) for site in named] == [expected]
+
+
+@pytest.mark.parametrize(
     "text",
     [
         'net "a" {\n}\n',

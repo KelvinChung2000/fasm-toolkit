@@ -24,8 +24,9 @@ impl FileId {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct CopyId(NonZeroU32);
 
-/// Where a statement sits in its text. `line` counts from one. `bytes` is known when the
-/// statement was parsed from that text. `via` is the copy of a macro that it is part of.
+/// Where a statement sits in its text. `line` counts from one, and is 0 in a copy of a macro
+/// that is built in code. `bytes` is known when the statement was parsed from that text. `via`
+/// is the copy of a macro that it is part of.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Span {
     pub line: u32,

@@ -49,11 +49,10 @@ pub fn upgrade(design: &Design, device: &Device) -> Result<Design, DesignError> 
                 let routed = nets.next().expect("a design without faults has every net");
                 Item::Net(upgrader.net(net, routed))
             }
-            Item::Include(_)
-            | Item::Macro(_)
-            | Item::Place(_)
-            | Item::Chain(_)
-            | Item::Reserve(_) => unreachable!("macros and reservations are faults"),
+            Item::Reserve(reserve) => Item::Reserve(reserve.clone()),
+            Item::Include(_) | Item::Macro(_) | Item::Place(_) | Item::Chain(_) => {
+                unreachable!("macros are faults")
+            }
         })
         .collect();
     Ok(Design {

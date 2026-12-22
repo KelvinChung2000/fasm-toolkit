@@ -180,7 +180,7 @@ a step before it. A `pip` may not pass through a site. Write a `through` step in
 ### Macros and other files
 
 A macro is a part of a design that you place as often as you need. `compile` and
-`query route --design` write out its copies first. They still refuse `reserve`.
+`query route --design` write out its copies first.
 
 ```
 fasmpp 2
@@ -225,7 +225,9 @@ net "clk" fixed {
   of ports. The two ports are on one node, PIPs without bits join them, or a net outside does.
 - `~>` in a route is a gap, a part whose path is not known yet. `compile` reports each gap.
 - `reserve` keeps nets and instances out of a site, a wire, or the tiles between two corners.
-  The wires after `except` stay free.
+  A wire that is on one node with a reserved wire is reserved too. The wires after `except` stay
+  free. `compile` holds the nets and instances of the same file to it, but not plain FASM lines.
+  The parts of a placed macro may be in a reserved place, and a net may go to its ports there.
 - `fixed` tells place and route to keep a net or a copy as it is.
 
 `elaborate` writes the design with the parts of every copy in place of these statements:
