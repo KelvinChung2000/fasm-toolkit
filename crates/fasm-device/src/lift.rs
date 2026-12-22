@@ -2,7 +2,7 @@ use crate::{
     Device, DeviceError, NodeId, PinDirection, PipId, PipKind, Repr, SiteId, SitePin, Target,
     Unsupported,
 };
-use fasm::{Constant, Design, Driver, Header, Instance, Item, Line, Net, Pin, Pip};
+use fasm::{Constant, Design, Driver, Header, Instance, Item, Line, Net, Pin, Pip, SetFeature};
 use indexmap::IndexMap;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use thiserror::Error;
@@ -60,7 +60,7 @@ struct Lifter<'d> {
 impl Lifter<'_> {
     /// Gives a feature to the site that it configures, if one does.
     fn place(&mut self, line: Line) {
-        let feature = line.set_feature.as_ref().expect("a line with a feature");
+        let feature = set_feature(&line);
         match self.device.find_site_feature(feature.feature()) {
             None => self.plain.push(line),
             Some(found) => {
@@ -78,15 +78,19 @@ impl Lifter<'_> {
         (self.device.node(source), self.device.node(destination))
     }
 
-    /// The PIPs through sites that `features` switch on. Removes those features.
+    /// The PIPs through sites that `lines` switch on. Removes those lines.
     fn through_pips(
         &self,
         pips: &[PipId],
-        features: &mut IndexMap<String, Line>,
+        lines: &mut Vec<Line>,
     ) -> Result<Vec<PipId>, DeviceError> {
-        if features.is_empty() {
+        if lines.is_empty() {
             return Ok(Vec::new());
         }
+        let mut features: HashSet<_> = lines
+            .iter()
+            .map(|line| set_feature(line).feature().to_owned())
+            .collect();
         let nodes: HashSet<_> = pips
             .iter()
             .flat_map(|&pip| <[_; 2]>::from(self.ends(pip)))
@@ -109,10 +113,9 @@ impl Lifter<'_> {
                 }
                 Err(_) => continue,
             };
-            if needed.iter().all(|name| features.contains_key(name)) {
-                for name in &needed {
-                    features.shift_remove(name);
-                }
+            if needed.is_subset(&features) {
+                features.retain(|name| !needed.contains(name));
+                lines.retain(|line| !needed.contains(set_feature(line).feature()));
                 through.push(pip);
             }
         }
@@ -225,19 +228,17 @@ impl Lifter<'_> {
     /// Lifts one routing group to a net for each of its drivers.
     fn net(&mut self, name: &str, lines: Vec<Line>) -> Result<(), DeviceError> {
         let mut pips = Vec::new();
-        let mut others = IndexMap::new();
+        let mut others = Vec::new();
         for line in lines {
-            let feature = line.set_feature.as_ref().expect("a line with a feature");
+            let feature = set_feature(&line);
             match self.device.resolve(feature)? {
-                Target::TileFeature { .. } => {
-                    others.insert(feature.feature().to_owned(), line);
-                }
+                Target::TileFeature { .. } => others.push(line),
                 Target::Pip(pip) => pips.push(pip),
             }
         }
         let through_pips = self.through_pips(&pips, &mut others)?;
         pips.extend(through_pips);
-        for line in others.into_values() {
+        for line in others {
             self.place(line);
         }
         let through: HashSet<_> = pips
@@ -301,6 +302,10 @@ impl Lifter<'_> {
         }
         Ok(())
     }
+}
+
+fn set_feature(line: &Line) -> &SetFeature {
+    line.set_feature.as_ref().expect("a line with a feature")
 }
 
 fn design_part(device: &Device, part: Option<&str>) -> Result<String, LiftError> {

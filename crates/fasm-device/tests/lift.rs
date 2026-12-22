@@ -79,6 +79,11 @@ fn nextpnr_fasm_becomes_instances_and_nets(
     &[r#"net "n" vcc {"#, r#"  inpin "SLICE_X3Y0" AX"#, "  pip INT_X0Y0 VCC -> B", "  pip INT_X0Y0 B -> C"],
     0,
 )]
+#[case::bits_of_one_feature(
+    "INT_X0Y0.B.A\nINT_X0Y0.LUT.INIT[0]\nINT_X0Y0.LUT.INIT[1]\n",
+    &["INT_X0Y0.LUT.INIT[0]", "INT_X0Y0.LUT.INIT[1]", r#"net "n" {"#, r#"  outpin "SLICE_X2Y0" AQ"#, "  pip INT_X0Y0 A -> B"],
+    0,
+)]
 #[case::no_driver("INT_X0Y0.LONG1.LONG0\n", &["INT_X0Y0.LONG1.LONG0"], 1)]
 #[case::loop_(
     "INT_X0Y0.LONG1.LONG0\nINT_X0Y0.LONG0.LONG1\n",
