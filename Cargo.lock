@@ -230,6 +230,7 @@ name = "himbaechel-chipdb"
 version = "0.1.3"
 dependencies = [
  "himbaechel-chipdb",
+ "indexmap",
  "memmap2",
  "rstest",
  "rustc-hash",
