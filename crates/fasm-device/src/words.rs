@@ -1,4 +1,5 @@
 use crate::device::FeatureId;
+use crate::fault::Sources;
 use crate::{Device, Fault, TableEntry};
 use fasm::{Address, Expression, SetFeature, Span, Value, ValueFormat};
 use himbaechel_chipdb::fasm_section::LutOutput;
@@ -106,10 +107,20 @@ struct Word<'a> {
 }
 
 /// The words of a design. Every statement about a word must agree with the others.
-#[derive(Debug, Default)]
-pub(crate) struct Words<'a>(FxHashMap<FeatureId, Word<'a>>);
+#[derive(Debug)]
+pub(crate) struct Words<'a> {
+    sources: Sources<'a>,
+    words: FxHashMap<FeatureId, Word<'a>>,
+}
 
 impl<'a> Words<'a> {
+    pub(crate) fn new(sources: Sources<'a>) -> Self {
+        Self {
+            sources,
+            words: FxHashMap::default(),
+        }
+    }
+
     /// Fails if a statement about `feature` gives another value to a bit of `claim`.
     pub(crate) fn check(
         &self,
@@ -117,14 +128,14 @@ impl<'a> Words<'a> {
         claim: &Claim<'_>,
         device: &Device,
     ) -> Result<(), Box<Fault>> {
-        let claims = self.0.get(&feature).map_or(&[][..], |word| &word.claims);
+        let claims = (self.words.get(&feature)).map_or(&[][..], |word| &word.claims);
         for other in claims {
             let differing = (&other.value ^ &claim.value) & &other.given & &claim.given;
             if let Some(bit) = differing.trailing_zeros() {
                 return Err(Fault::WordConflict {
                     statement: claim.giver.to_string(),
                     other: other.giver.to_string(),
-                    other_span: other.span.cloned(),
+                    other_place: other.span.map(|span| self.sources.locate(span)),
                     feature: device.feature_full_name(feature),
                     bit,
                     entry: claim.entry(bit).or_else(|| other.entry(bit)),
@@ -144,7 +155,7 @@ impl<'a> Words<'a> {
         device: &Device,
     ) -> Result<bool, Box<Fault>> {
         self.check(feature, &claim, device)?;
-        let word = self.0.entry(feature).or_default();
+        let word = self.words.entry(feature).or_default();
         word.value |= &claim.value;
         word.format = word.format.or(format);
         word.claims.push(claim);
@@ -152,12 +163,12 @@ impl<'a> Words<'a> {
     }
 
     pub(crate) fn value(&self, feature: FeatureId) -> &BigUint {
-        &self.0[&feature].value
+        &self.words[&feature].value
     }
 
     /// The line that sets the whole of `feature`.
     pub(crate) fn set_feature(&self, feature: FeatureId, device: &Device) -> SetFeature {
-        let word = &self.0[&feature];
+        let word = &self.words[&feature];
         let width = device.feature_data(feature).width;
         let address = (width > 1).then(|| Address::range(width - 1, 0).expect("0 is the lowest"));
         let value = Value {

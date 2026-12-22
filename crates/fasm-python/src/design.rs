@@ -402,6 +402,7 @@ impl<'py> DesignTypes<'py> {
                     file: read_file(included)?,
                 })
             })?,
+            copies: Vec::new(),
         })
     }
 
@@ -845,6 +846,7 @@ fn read_span(source: &Bound<'_, PyAny>) -> PyResult<Option<Span>> {
             line,
             bytes: None,
             file: read_file(source)?,
+            via: None,
         })
     })
     .transpose()

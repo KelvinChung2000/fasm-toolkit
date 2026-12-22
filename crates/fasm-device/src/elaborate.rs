@@ -1,0 +1,991 @@
+use crate::fault::{Faults, Location, Sources, settled, sorted};
+use crate::macros::{
+    Macros, Part, anchor_of, copy_names, macro_statement, parts_of_macro, ports_of,
+};
+use crate::relocation::{OutsideGrid, Relocation, SiteMisfit, WireMisfit};
+use crate::{DesignError, Device, Diagnostic, Fault, PinDirection, SiteId, WireId};
+use fasm::{
+    Chain, CopyId, CopyRef, Design, Hop, Instance, InstanceStatement, Item, Link, Macro, Net,
+    NetStatement, NetStatementKind, Pin, PipName, PlacedCopy, Placement, Port, PortPlace, PortRef,
+    Route, RouteStart, Span, Step, Version, WireName,
+};
+use std::borrow::Cow;
+use std::collections::HashMap;
+use std::iter;
+use std::path::PathBuf;
+
+/// A design whose macros are written out.
+pub(crate) struct Elaborated<'a> {
+    pub(crate) design: Cow<'a, Design>,
+    /// A design for each macro that nothing places, at the place where it is written. Its nets
+    /// keep the ports that need a driver.
+    pub(crate) unplaced: Vec<Design>,
+}
+
+/// `design` with the parts of each copy in the place of its `place` statement. The result has
+/// no macros, copies, ports or chains, and is `design` itself if that has none.
+///
+/// Fails with every name, site and wire that a copy cannot have, and every port or chain that
+/// is not connected. [`compile`](crate::compile) finds the faults of the parts themselves.
+pub fn elaborate<'a>(design: &'a Design, device: &Device) -> Result<Cow<'a, Design>, DesignError> {
+    Ok(expand(design, device)?.design)
+}
+
+/// Does the work of [`elaborate`]. Every tool that needs a flat design starts here.
+pub(crate) fn expand<'a>(
+    design: &'a Design,
+    device: &Device,
+) -> Result<Elaborated<'a>, DesignError> {
+    check_parts(design, device)?;
+    let mut statements = (design.items.iter()).filter_map(macro_statement).peekable();
+    if statements.peek().is_none() {
+        return Ok(Elaborated {
+            design: Cow::Borrowed(design),
+            unplaced: Vec::new(),
+        });
+    }
+    let mut faults = Faults::new(Sources::of(design));
+    if design.version() == Version::V1 {
+        for (statement, span) in statements {
+            faults.report(Fault::NeedsVersion2 { statement }, span);
+        }
+        return Err(sorted(faults.found));
+    }
+    let Some(macros) = Macros::read(design, &mut faults) else {
+        return Err(sorted(faults.found));
+    };
+    let mut elaborator = Elaborator {
+        device,
+        files: &design.files,
+        macros: &macros,
+        copies: Vec::new(),
+        found: faults.found,
+        nets: Vec::new(),
+        sites: HashMap::new(),
+    };
+    let items = elaborator.items(&macros.top, None);
+    let unplaced: Vec<_> = (macros.unplaced.iter())
+        .map(|parts| elaborator.items(parts, Some(Relocation::NONE)))
+        .collect();
+    let Elaborator { copies, found, .. } = elaborator;
+    settled(found)?;
+    let written = |items| Design {
+        header: design.header.clone(),
+        items,
+        files: design.files.clone(),
+        copies: copies.clone(),
+        included: Vec::new(),
+    };
+    Ok(Elaborated {
+        unplaced: unplaced.into_iter().map(written).collect(),
+        design: Cow::Owned(Design {
+            included: design.included.clone(),
+            ..written(items)
+        }),
+    })
+}
+
+/// Fails if the device does not serve the part of the design or of a file that it includes.
+fn check_parts(design: &Design, device: &Device) -> Result<(), DesignError> {
+    let sources = Sources::of(design);
+    let main = design.header.iter().map(|header| (header, None));
+    let included = (design.included.iter()).map(|file| (&file.header, sources.file(file.file)));
+    let wrong = (main.chain(included)).filter(|(header, _)| !device.parts().contains(&header.part));
+    let faults = wrong.map(|(header, file)| Diagnostic {
+        fault: Fault::WrongPart {
+            design: header.part.clone(),
+            parts: device.parts().to_vec(),
+        },
+        location: file.map(|file| Location {
+            file: Some(file),
+            line: None,
+            bytes: None,
+            via: Vec::new(),
+        }),
+    });
+    settled(faults.collect())
+}
+
+/// Where the names and the places of a design or a macro go.
+struct Scope {
+    /// The full name of the copy. It is empty outside a copy.
+    path: String,
+    copy: Option<CopyId>,
+    /// `None` outside a macro, where every place stays as it is written.
+    relocation: Option<Relocation>,
+    is_fixed: bool,
+}
+
+impl Scope {
+    fn name(&self, name: &str) -> String {
+        match self.path.as_str() {
+            "" => name.to_owned(),
+            path => format!("{path}/{name}"),
+        }
+    }
+
+    fn pin(&self, pin: &Pin) -> Pin {
+        Pin {
+            instance: self.name(&pin.instance),
+            name: pin.name.clone(),
+        }
+    }
+
+    fn span(&self, span: &Option<Span>) -> Option<Span> {
+        span.clone().map(|span| Span {
+            via: self.copy,
+            ..span
+        })
+    }
+}
+
+/// The place of a net in [`Elaborator::nets`].
+type NetPlace = usize;
+
+/// A port of a copy, at its new place.
+struct BoundPort {
+    net: NetPlace,
+    wire: WireId,
+    pin: Option<(Pin, PinDirection)>,
+}
+
+/// The ports of a copy by their names. One that is already a fault is `None`.
+type BoundPorts<'a> = HashMap<&'a str, Option<BoundPort>>;
+
+struct MacroCopy<'a> {
+    name: String,
+    id: CopyId,
+    source: &'a Macro,
+    ports: BoundPorts<'a>,
+}
+
+/// The copies that a design or a macro places. One that is already a fault is `None`.
+#[derive(Default)]
+struct Copies<'a> {
+    by_name: HashMap<String, Option<MacroCopy<'a>>>,
+    places: Vec<&'a Placement>,
+}
+
+impl<'a> Copies<'a> {
+    /// The names of the copies that the statement with the name `array` makes.
+    fn array(&self, array: &str) -> Result<Vec<String>, Stop> {
+        let place = self.places.iter().find(|place| place.name == array);
+        Ok(copy_names(place.ok_or_else(|| self.unknown(array))?))
+    }
+
+    fn unknown(&self, name: &str) -> Fault {
+        let known = self.places.iter().map(|place| match place.sites.len() {
+            1 => place.name.clone(),
+            count => format!("{0}[0] to {0}[{1}]", place.name, count - 1),
+        });
+        Fault::UnknownCopy {
+            name: name.to_owned(),
+            known: known.collect(),
+        }
+    }
+
+    fn port(&self, copy: &str, port: &str) -> Result<(&MacroCopy<'a>, &BoundPort), Stop> {
+        let copy = self.by_name.get(copy).ok_or_else(|| self.unknown(copy))?;
+        let copy = copy.as_ref().ok_or(Stop::Reported)?;
+        let bound = copy.ports.get(port).ok_or_else(|| Fault::UnknownPort {
+            copy: copy.name.clone(),
+            name: port.to_owned(),
+            known: (ports_of(copy.source))
+                .map(|(_, port)| port.name.clone())
+                .collect(),
+        })?;
+        Ok((copy, bound.as_ref().ok_or(Stop::Reported)?))
+    }
+}
+
+/// Why a statement is left out.
+enum Stop {
+    Fault(Box<Fault>),
+    /// It needs a part that is already a fault.
+    Reported,
+}
+
+impl<T: Into<Fault>> From<T> for Stop {
+    fn from(fault: T) -> Self {
+        Self::Fault(Box::new(fault.into()))
+    }
+}
+
+/// A net that may be part of another one.
+struct JoinedNet {
+    net: Net,
+    /// The nets that are part of this one.
+    members: Vec<NetPlace>,
+    owner: Option<NetPlace>,
+    has_driver: bool,
+    /// Whether a chain that is a fault should join this net to another one.
+    is_open: bool,
+    /// The pin of the port of this net if that drives it.
+    port_driver: Option<Pin>,
+}
+
+enum Slot {
+    Item(Item),
+    Net(NetPlace),
+}
+
+struct Body<'a> {
+    slots: Vec<Slot>,
+    ports: BoundPorts<'a>,
+}
+
+/// A port of a copy that a net or a chain names.
+struct PortUse {
+    copy: String,
+    port: String,
+    net: NetPlace,
+}
+
+/// A port that a chain joins.
+struct ChainEnd<'c> {
+    copy: &'c str,
+    port: &'c str,
+    bound: &'c BoundPort,
+}
+
+impl ChainEnd<'_> {
+    fn name(&self) -> PortRef {
+        PortRef {
+            placement: CopyRef::One(self.copy.to_owned()),
+            port: self.port.to_owned(),
+        }
+    }
+}
+
+/// A step of a route at its new place.
+enum RouteEnd {
+    Wire(WireName),
+    /// A pin, or a path through a site.
+    Site(Step),
+}
+
+/// A route as far as it is written out.
+#[derive(Clone)]
+struct Path {
+    route: Route,
+    /// The last wire of the route, and the number of hops up to it.
+    last_wire: Option<(WireName, usize)>,
+}
+
+impl Path {
+    fn new(start: RouteStart) -> Self {
+        let last_wire = match &start {
+            RouteStart::Wire(wire) => Some((wire.clone(), 0)),
+            RouteStart::Pin(_) | RouteStart::Constant(_) | RouteStart::Port(_) => None,
+        };
+        let hops = Vec::new();
+        Self {
+            route: Route { start, hops },
+            last_wire,
+        }
+    }
+
+    /// The tile that a wire without a tile would be in.
+    fn tile(&self) -> Option<&String> {
+        self.last_wire.as_ref().map(|(wire, _)| &wire.tile)
+    }
+
+    fn push(&mut self, link: Link, end: RouteEnd) {
+        let step = match end {
+            RouteEnd::Site(step) => step,
+            RouteEnd::Wire(name) => {
+                let is_implied = self.tile() == Some(&name.tile);
+                let step = Step::Wire {
+                    tile: (!is_implied).then(|| name.tile.clone()),
+                    wire: name.wire.clone(),
+                };
+                self.last_wire = Some((name, self.route.hops.len() + 1));
+                step
+            }
+        };
+        self.route.hops.push(Hop { link, step });
+    }
+
+    /// One route to each of `ends`. The first has the whole path. The others start at its last
+    /// wire, or where it starts if it has none.
+    fn fan_out(self, link: Link, ends: Vec<RouteEnd>) -> Vec<Route> {
+        let branch = match &self.last_wire {
+            Some((wire, hops)) => {
+                let mut branch = Self::new(RouteStart::Wire(wire.clone()));
+                branch.route.hops = self.route.hops[*hops..].to_vec();
+                branch
+            }
+            None => self.clone(),
+        };
+        let paths = iter::once(self).chain(iter::repeat(branch));
+        (iter::zip(ends, paths))
+            .map(|(end, mut path)| {
+                path.push(link, end);
+                path.route
+            })
+            .collect()
+    }
+}
+
+/// Whether `statement` says that `pin` drives its net.
+fn names_driver(statement: &NetStatement, pin: &Pin) -> bool {
+    match &statement.kind {
+        Some(NetStatementKind::Outpin(outpin)) => outpin == pin,
+        Some(NetStatementKind::Route(route)) => route.start == RouteStart::Pin(pin.clone()),
+        _ => false,
+    }
+}
+
+fn states_driver(kind: &NetStatementKind) -> bool {
+    match kind {
+        NetStatementKind::Outpin(_) => true,
+        NetStatementKind::Route(route) => {
+            matches!(route.start, RouteStart::Pin(_) | RouteStart::Constant(_))
+        }
+        NetStatementKind::Inpin(_) | NetStatementKind::Pip(_) => false,
+    }
+}
+
+struct Elaborator<'a, 'm> {
+    device: &'m Device,
+    files: &'a [PathBuf],
+    macros: &'m Macros<'a>,
+    copies: Vec<PlacedCopy>,
+    found: Vec<Diagnostic>,
+    nets: Vec<JoinedNet>,
+    /// The sites of the instances in macros. One that is already a fault is `None`.
+    sites: HashMap<String, Option<SiteId>>,
+}
+
+impl<'a> Elaborator<'a, '_> {
+    fn report(&mut self, fault: impl Into<Fault>, span: Option<&Span>) {
+        let sources = Sources {
+            files: self.files,
+            copies: &self.copies,
+        };
+        let location = span.map(|span| sources.locate(span));
+        self.found.push(Diagnostic {
+            fault: fault.into(),
+            location,
+        });
+    }
+
+    fn reporting<T>(
+        &mut self,
+        span: Option<&Span>,
+        result: Result<T, impl Into<Stop>>,
+    ) -> Option<T> {
+        match result.map_err(Into::into) {
+            Ok(value) => return Some(value),
+            Err(Stop::Fault(fault)) => self.report(fault, span),
+            Err(Stop::Reported) => {}
+        }
+        None
+    }
+
+    /// The items of a design or, with a `relocation`, of a macro that is no copy.
+    fn items(&mut self, parts: &[Part<'a>], relocation: Option<Relocation>) -> Vec<Item> {
+        self.nets.clear();
+        self.sites.clear();
+        let scope = Scope {
+            path: String::new(),
+            copy: None,
+            relocation,
+            is_fixed: false,
+        };
+        let slots = self.body(parts, &scope).slots;
+        let item = |slot| match slot {
+            Slot::Item(item) => Some(item),
+            Slot::Net(net) => self.joined(net).map(Item::Net),
+        };
+        slots.into_iter().filter_map(item).collect()
+    }
+
+    /// The net at `place` with the statements of its members, unless it is a member itself.
+    fn joined(&mut self, place: NetPlace) -> Option<Net> {
+        if self.nets[place].owner.is_some() {
+            return None;
+        }
+        let mut members = vec![place];
+        let mut next = 0;
+        while let Some(&member) = members.get(next) {
+            members.extend(&self.nets[member].members);
+            next += 1;
+        }
+        let mut statements: Vec<_> = (members.iter())
+            .flat_map(|&member| std::mem::take(&mut self.nets[member].net.statements))
+            .collect();
+        for JoinedNet {
+            net, port_driver, ..
+        } in members.iter().map(|&member| &self.nets[member])
+        {
+            if let Some(pin) = port_driver
+                && !(statements.iter()).any(|statement| names_driver(statement, pin))
+            {
+                let outpin = NetStatement {
+                    kind: Some(NetStatementKind::Outpin(pin.clone())),
+                    comment: None,
+                    span: net.span.clone(),
+                };
+                statements.insert(0, outpin);
+            }
+        }
+        let JoinedNet {
+            net, has_driver, ..
+        } = &self.nets[place];
+        Some(Net {
+            statements,
+            port: net.port.clone().filter(|_| !has_driver),
+            ..net.clone()
+        })
+    }
+
+    fn body(&mut self, parts: &[Part<'a>], scope: &Scope) -> Body<'a> {
+        let mut copies = Copies::default();
+        let mut slots: Vec<Vec<Slot>> = Vec::with_capacity(parts.len());
+        for part in parts {
+            slots.push(match part {
+                Part::Instance(instance) => {
+                    let instance = self.instance(instance, scope);
+                    instance.into_iter().map(Slot::Item).collect()
+                }
+                Part::Place(place) => self.place(place, scope, &mut copies),
+                Part::Kept(item) => vec![Slot::Item((*item).clone())],
+                Part::Net(_) | Part::Chain(_) => Vec::new(),
+            });
+        }
+        let first = self.nets.len();
+        let mut ports = BoundPorts::new();
+        for (part, slots) in iter::zip(parts, &mut slots) {
+            let Part::Net(net) = part else {
+                continue;
+            };
+            let place = self.net(net, scope, &copies, first);
+            slots.push(Slot::Net(place));
+            if let Some(port) = &net.port {
+                let bound = self.bind(port, place, scope);
+                let bound = self.reporting(scope.span(&net.span).as_ref(), bound);
+                ports.insert(&port.name, bound);
+            }
+        }
+        for part in parts {
+            if let Part::Chain(chain) = part {
+                self.chain(chain, scope, &copies, first);
+            }
+        }
+        self.check_inputs(&copies, first);
+        Body {
+            slots: slots.into_iter().flatten().collect(),
+            ports,
+        }
+    }
+
+    fn instance(&mut self, instance: &Instance, scope: &Scope) -> Option<Item> {
+        if scope.relocation.is_none() {
+            return Some(Item::Instance(instance.clone()));
+        }
+        let span = scope.span(&instance.span);
+        let name = scope.name(&instance.name);
+        let site = self.site(&instance.site, scope);
+        let site = self.reporting(span.as_ref(), site);
+        self.sites.insert(name.clone(), site);
+        let mut statements = instance.statements.clone();
+        for statement in &mut statements {
+            let span = match statement {
+                InstanceStatement::Line(line) => &mut line.span,
+                InstanceStatement::Setting(setting) => &mut setting.span,
+                InstanceStatement::Lut(lut) => &mut lut.span,
+            };
+            *span = scope.span(span);
+        }
+        Some(Item::Instance(Instance {
+            name,
+            site_type: instance.site_type.clone(),
+            site: self.device.site_name(site?).to_owned(),
+            comment: instance.comment.clone(),
+            statements,
+            closing_comment: instance.closing_comment.clone(),
+            span,
+        }))
+    }
+
+    fn place(&mut self, place: &'a Placement, scope: &Scope, copies: &mut Copies<'a>) -> Vec<Slot> {
+        if !place.sites.is_empty() {
+            copies.places.push(place);
+        }
+        let mut slots = Vec::new();
+        for (name, site) in iter::zip(copy_names(place), &place.sites) {
+            let copy = self.copy(place, scope.name(&name), site, scope);
+            let copy = copy.map(|(copy, parts)| {
+                slots.extend(parts);
+                copy
+            });
+            copies.by_name.insert(name, copy);
+        }
+        slots
+    }
+
+    /// The copy of a macro at `site`, and its parts.
+    fn copy(
+        &mut self,
+        place: &'a Placement,
+        name: String,
+        site: &str,
+        outer: &Scope,
+    ) -> Option<(MacroCopy<'a>, Vec<Slot>)> {
+        let source = self.macros.get(&place.macro_name)?;
+        let anchor = anchor_of(source)?;
+        let span = outer.span(&place.span);
+        let id = CopyId::new(self.copies.len());
+        self.copies.push(PlacedCopy {
+            name: name.clone(),
+            span: span.clone(),
+        });
+        let anchor_span = anchor.span.clone().map(|span| Span {
+            via: Some(id),
+            ..span
+        });
+        let anchor = self.reporting(anchor_span.as_ref(), self.device.site(&anchor.site));
+        let site = self.site(site, outer);
+        let site = self.reporting(span.as_ref(), site);
+        let (anchor, site) = (anchor?, site?);
+        let relocation = Relocation::between(anchor, site, self.device)
+            .map_err(|misfit| self.moved_site(misfit, anchor, &name));
+        let scope = Scope {
+            relocation: Some(self.reporting(span.as_ref(), relocation)?),
+            path: name.clone(),
+            copy: Some(id),
+            is_fixed: outer.is_fixed || place.fixed,
+        };
+        let Body { slots, ports } = self.body(&parts_of_macro(source), &scope);
+        let copy = MacroCopy {
+            name,
+            id,
+            source,
+            ports,
+        };
+        Some((copy, slots))
+    }
+
+    /// The site that a macro or the design calls `name`.
+    fn site(&self, name: &str, scope: &Scope) -> Result<SiteId, Stop> {
+        let site = self.device.site(name)?;
+        let Some(relocation) = scope.relocation else {
+            return Ok(site);
+        };
+        (relocation.site(site, self.device))
+            .map_err(|misfit| self.moved_site(misfit, site, &scope.path).into())
+    }
+
+    fn moved_site(&self, misfit: SiteMisfit, site: SiteId, copy: &str) -> Fault {
+        let device = self.device;
+        let name = |site| device.site_name(site).to_owned();
+        let type_name = |site| device.site_type(site).to_owned();
+        let copy = copy.to_owned();
+        match misfit {
+            SiteMisfit::Outside(place) => self.outside(place, format!("site {}", name(site)), copy),
+            SiteMisfit::Missing { tile } => Fault::MovedSiteMissing {
+                copy,
+                site: name(site),
+                tile: device.tile_name(tile).to_owned(),
+            },
+            SiteMisfit::OtherType { moved } => Fault::MovedSiteType {
+                copy,
+                site: name(site),
+                expected: type_name(site),
+                moved: name(moved),
+                actual: type_name(moved),
+            },
+            SiteMisfit::NotTheAnchor {
+                site: chosen,
+                same_place,
+            } => Fault::AnchorSite {
+                copy,
+                anchor: name(site),
+                site: name(chosen),
+                same_place: same_place.map(name),
+            },
+        }
+    }
+
+    fn outside(&self, place: OutsideGrid, written: String, copy: String) -> Fault {
+        let (columns, rows) = self.device.grid_size();
+        Fault::OutsideGrid {
+            copy,
+            written,
+            column: place.column,
+            row: place.row,
+            columns,
+            rows,
+        }
+    }
+
+    /// The wire that a macro calls `name` in `tile`.
+    fn wire(
+        &self,
+        tile: &str,
+        name: &str,
+        relocation: Relocation,
+        scope: &Scope,
+    ) -> Result<WireId, Stop> {
+        let device = self.device;
+        let wire = device.wire(device.tile(tile)?, name)?;
+        let copy = scope.path.clone();
+        let moved = relocation
+            .wire(wire, device)
+            .map_err(|misfit| match misfit {
+                WireMisfit::Outside(place) => self.outside(place, format!("tile {tile}"), copy),
+                WireMisfit::Missing { tile } => Fault::MovedWireMissing {
+                    copy,
+                    wire: device.wire_name(wire),
+                    tile: device.tile_name(tile).to_owned(),
+                },
+            })?;
+        Ok(moved)
+    }
+
+    fn wire_name(&self, tile: &str, name: &str, scope: &Scope) -> Result<WireName, Stop> {
+        let Some(relocation) = scope.relocation else {
+            return Ok(WireName {
+                tile: tile.to_owned(),
+                wire: name.to_owned(),
+            });
+        };
+        let wire = self.wire(tile, name, relocation, scope)?;
+        Ok(self.device.wire_name(wire))
+    }
+
+    /// Adds `net` to [`Elaborator::nets`] with the nets of the ports that it names. The nets
+    /// from `first` on are of the same design or macro.
+    fn net(&mut self, net: &Net, scope: &Scope, copies: &Copies<'a>, first: NetPlace) -> NetPlace {
+        let place = self.nets.len();
+        let mut statements = Vec::with_capacity(net.statements.len());
+        let mut uses = Vec::new();
+        for statement in &net.statements {
+            let span = scope.span(&statement.span);
+            let mut comment = statement.comment.clone();
+            let Some(kind) = &statement.kind else {
+                statements.push(NetStatement {
+                    kind: None,
+                    comment,
+                    span,
+                });
+                continue;
+            };
+            let mut used = Vec::new();
+            let kinds = self.net_statement(kind, scope, copies, &mut used);
+            let kinds = self.reporting(span.as_ref(), kinds).unwrap_or_default();
+            uses.extend(used.into_iter().map(|used| (used, span.clone())));
+            statements.extend(kinds.into_iter().map(|kind| NetStatement {
+                kind: Some(kind),
+                comment: comment.take(),
+                span: span.clone(),
+            }));
+        }
+        let kinds = statements
+            .iter()
+            .filter_map(|statement| statement.kind.as_ref());
+        self.nets.push(JoinedNet {
+            is_open: false,
+            has_driver: net.constant.is_some() || { kinds }.any(states_driver),
+            net: Net {
+                name: scope.name(&net.name),
+                constant: net.constant,
+                port: net.port.clone(),
+                fixed: net.fixed || scope.is_fixed,
+                comment: net.comment.clone(),
+                statements,
+                closing_comment: net.closing_comment.clone(),
+                span: scope.span(&net.span),
+            },
+            members: Vec::new(),
+            owner: None,
+            port_driver: None,
+        });
+        for (used, span) in uses {
+            let other = self.owner(used.net);
+            if other >= first && other != place {
+                self.report_two_nets(used, [place, other], span.as_ref());
+            } else if other != place {
+                self.join(place, other, span.as_ref());
+            }
+        }
+        place
+    }
+
+    fn report_two_nets(&mut self, used: PortUse, nets: [NetPlace; 2], span: Option<&Span>) {
+        let [net, other] = nets.map(|net| self.nets[net].net.name.clone());
+        let fault = Fault::PortInTwoNets {
+            copy: used.copy,
+            port: used.port,
+            net,
+            other,
+        };
+        self.report(fault, span);
+    }
+
+    /// The net that `net` is part of, or `net` itself.
+    fn owner(&self, mut net: NetPlace) -> NetPlace {
+        while let Some(owner) = self.nets[net].owner {
+            net = owner;
+        }
+        net
+    }
+
+    fn join(&mut self, owner: NetPlace, member: NetPlace, span: Option<&Span>) {
+        let constant = self.nets[member].net.constant;
+        let JoinedNet {
+            has_driver,
+            is_open,
+            ..
+        } = self.nets[member];
+        self.nets[member].owner = Some(owner);
+        let joined = &mut self.nets[owner];
+        joined.members.push(member);
+        joined.has_driver |= has_driver;
+        joined.is_open |= is_open;
+        match (joined.net.constant, constant) {
+            (Some(one), Some(other)) if one != other => {
+                let net = joined.net.name.clone();
+                self.report(Fault::NotOneDriver { net, drivers: 2 }, span);
+            }
+            (one, other) => joined.net.constant = one.or(other),
+        }
+    }
+
+    /// `kind` with its new names. A route to every copy of an array becomes one route for each.
+    fn net_statement(
+        &self,
+        kind: &NetStatementKind,
+        scope: &Scope,
+        copies: &Copies<'a>,
+        uses: &mut Vec<PortUse>,
+    ) -> Result<Vec<NetStatementKind>, Stop> {
+        Ok(vec![match kind {
+            NetStatementKind::Outpin(pin) => NetStatementKind::Outpin(scope.pin(pin)),
+            NetStatementKind::Inpin(pin) => NetStatementKind::Inpin(scope.pin(pin)),
+            NetStatementKind::Pip(pip) => {
+                let source = self.wire_name(&pip.tile, &pip.source, scope)?;
+                let destination = self.wire_name(&pip.tile, &pip.destination, scope)?;
+                NetStatementKind::Pip(PipName {
+                    tile: source.tile,
+                    source: source.wire,
+                    destination: destination.wire,
+                })
+            }
+            NetStatementKind::Route(route) => {
+                let routes = self.route(route, scope, copies, uses)?;
+                return Ok(routes.into_iter().map(NetStatementKind::Route).collect());
+            }
+        }])
+    }
+
+    fn route(
+        &self,
+        route: &Route,
+        scope: &Scope,
+        copies: &Copies<'a>,
+        uses: &mut Vec<PortUse>,
+    ) -> Result<Vec<Route>, Stop> {
+        let mut use_port = |copy: &str, port: &str| {
+            let (copy, bound) = copies.port(copy, port)?;
+            uses.push(PortUse {
+                copy: copy.name.clone(),
+                port: port.to_owned(),
+                net: bound.net,
+            });
+            Ok::<_, Stop>(bound)
+        };
+        let mut written_tile = None;
+        let start = match &route.start {
+            RouteStart::Pin(pin) => RouteStart::Pin(scope.pin(pin)),
+            RouteStart::Constant(constant) => RouteStart::Constant(*constant),
+            RouteStart::Wire(name) => {
+                written_tile = Some(name.tile.as_str());
+                RouteStart::Wire(self.wire_name(&name.tile, &name.wire, scope)?)
+            }
+            RouteStart::Port(name) => match &name.placement {
+                CopyRef::One(copy) => self.start_at(use_port(copy, &name.port)?),
+                CopyRef::All(_) => return Err(Fault::PortsInsideRoute(name.clone()).into()),
+            },
+        };
+        let mut path = Path::new(start);
+        for (index, Hop { link, step }) in route.hops.iter().enumerate() {
+            let step = match step {
+                Step::Pin(pin) => RouteEnd::Site(Step::Pin(scope.pin(pin))),
+                Step::Through { site, entry, exit } => RouteEnd::Site(Step::Through {
+                    site: match scope.relocation {
+                        Some(_) => self.device.site_name(self.site(site, scope)?).to_owned(),
+                        None => site.clone(),
+                    },
+                    entry: entry.clone(),
+                    exit: exit.clone(),
+                }),
+                Step::Wire { tile, wire } => {
+                    written_tile = tile.as_deref().or(written_tile);
+                    let Some(tile_name) = written_tile else {
+                        return Err(Fault::StepWithoutTile { wire: wire.clone() }.into());
+                    };
+                    RouteEnd::Wire(self.wire_name(tile_name, wire, scope)?)
+                }
+                Step::Port(name) => match &name.placement {
+                    CopyRef::One(copy) => self.step_to(use_port(copy, &name.port)?),
+                    CopyRef::All(array) if index + 1 == route.hops.len() => {
+                        let ends = (copies.array(array)?.iter())
+                            .map(|copy| Ok(self.step_to(use_port(copy, &name.port)?)))
+                            .collect::<Result<Vec<_>, Stop>>()?;
+                        return Ok(path.fan_out(*link, ends));
+                    }
+                    CopyRef::All(_) => return Err(Fault::PortsInsideRoute(name.clone()).into()),
+                },
+            };
+            path.push(*link, step);
+        }
+        Ok(vec![path.route])
+    }
+
+    /// A route from `port`. An input pin does not drive its net, so its wire starts the route.
+    fn start_at(&self, port: &BoundPort) -> RouteStart {
+        match &port.pin {
+            Some((pin, PinDirection::Output)) => RouteStart::Pin(pin.clone()),
+            _ => RouteStart::Wire(self.device.wire_name(port.wire)),
+        }
+    }
+
+    fn step_to(&self, port: &BoundPort) -> RouteEnd {
+        match &port.pin {
+            Some((pin, _)) => RouteEnd::Site(Step::Pin(pin.clone())),
+            None => RouteEnd::Wire(self.device.wire_name(port.wire)),
+        }
+    }
+
+    /// Finds the place of `port`, which is of the net at `net`. An output pin drives the net,
+    /// unless the net names another driver.
+    fn bind(&mut self, port: &Port, net: NetPlace, scope: &Scope) -> Result<BoundPort, Stop> {
+        let relocation = (scope.relocation).ok_or(Stop::Reported)?;
+        let pin = match &port.at {
+            PortPlace::Wire(name) => {
+                let wire = self.wire(&name.tile, &name.wire, relocation, scope)?;
+                return Ok(BoundPort {
+                    net,
+                    wire,
+                    pin: None,
+                });
+            }
+            PortPlace::Pin(pin) => scope.pin(pin),
+        };
+        let site = (self.sites.get(&pin.instance)).ok_or_else(|| Fault::UnknownInstance {
+            name: pin.instance.clone(),
+        })?;
+        let site = site.ok_or(Stop::Reported)?;
+        let (wire, direction) = self.device.pin_and_direction(site, &pin.name)?;
+        let joined = &mut self.nets[net];
+        if direction == PinDirection::Output && !joined.has_driver {
+            joined.has_driver = true;
+            joined.port_driver = Some(pin.clone());
+        }
+        Ok(BoundPort {
+            net,
+            wire,
+            pin: Some((pin, direction)),
+        })
+    }
+
+    /// Joins the ports of each copy to those of the next one. The nets from `first` on are of
+    /// the same design or macro.
+    fn chain(&mut self, chain: &Chain, scope: &Scope, copies: &Copies<'a>, first: NetPlace) {
+        let span = scope.span(&chain.span);
+        let span = span.as_ref();
+        let Some(names) = self.reporting(span, copies.array(&chain.array)) else {
+            return;
+        };
+        if names.len() < 2 {
+            self.report(Fault::ShortChain(scope.name(&chain.array)), span);
+        }
+        let (from, to) = (chain.from.port_count(), chain.to.port_count());
+        if from != to {
+            self.report(Fault::UnevenChain { from, to }, span);
+            return;
+        }
+        for (from, to) in iter::zip(chain.from.ports(), chain.to.ports()) {
+            for copy in names.windows(2) {
+                let ends = [(&copy[0], &from), (&copy[1], &to)].map(|(copy, port)| {
+                    let (copy, bound) = copies.port(copy, port)?;
+                    let copy = &copy.name;
+                    Ok::<_, Stop>(ChainEnd { copy, port, bound })
+                });
+                let [from, to] = ends.map(|end| self.reporting(span, end));
+                let (Some(from), Some(to)) = (from, to) else {
+                    break;
+                };
+                self.join_ends([from, to], span, first);
+            }
+        }
+    }
+
+    fn join_ends(&mut self, ends: [ChainEnd<'_>; 2], span: Option<&Span>, first: NetPlace) {
+        let nets @ [left, right] = [&ends[0], &ends[1]].map(|end| self.owner(end.bound.net));
+        if left == right {
+            return;
+        }
+        let [from, to] = ends;
+        let [node, other] = [&from, &to].map(|end| self.device.node(end.bound.wire));
+        if node != other {
+            let (from, to) = (from.name(), to.name());
+            self.report(Fault::OpenChain { from, to }, span);
+            self.nets[left].is_open = true;
+            self.nets[right].is_open = true;
+            return;
+        }
+        if left >= first && right >= first {
+            let used = PortUse {
+                copy: to.copy.to_owned(),
+                port: to.port.to_owned(),
+                net: right,
+            };
+            self.report_two_nets(used, nets, span);
+            return;
+        }
+        let starts_at_to = self.nets[right].has_driver && !self.nets[left].has_driver;
+        let (start, end) = if starts_at_to { (to, from) } else { (from, to) };
+        let mut path = Path::new(self.start_at(start.bound));
+        path.push(Link::Path, self.step_to(end.bound));
+        let (owner, member) = if right >= first {
+            (right, left)
+        } else {
+            (left, right)
+        };
+        self.join(owner, member, span);
+        self.nets[owner].net.statements.push(NetStatement {
+            kind: Some(NetStatementKind::Route(path.route)),
+            comment: None,
+            span: span.cloned(),
+        });
+    }
+
+    /// Reports each input port of a copy that no net joins to a driver, unless a chain that
+    /// names it is a fault. A net from `first` on may get its driver from elsewhere.
+    fn check_inputs(&mut self, copies: &Copies<'a>, first: NetPlace) {
+        let names = copies.places.iter().flat_map(|place| copy_names(place));
+        for copy in names.filter_map(|name| copies.by_name.get(&name)?.as_ref()) {
+            for (net, port) in ports_of(copy.source) {
+                let Some(Some(bound)) = copy.ports.get(port.name.as_str()) else {
+                    continue;
+                };
+                let owner = self.owner(bound.net);
+                let joined = &self.nets[owner];
+                if owner < first && !joined.has_driver && !joined.is_open {
+                    let span = net.span.clone().map(|span| Span {
+                        via: Some(copy.id),
+                        ..span
+                    });
+                    let fault = Fault::UnconnectedPort {
+                        copy: copy.name.clone(),
+                        port: port.name.clone(),
+                    };
+                    self.report(fault, span.as_ref());
+                }
+            }
+        }
+    }
+}

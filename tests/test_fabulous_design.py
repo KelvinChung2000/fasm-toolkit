@@ -26,7 +26,16 @@ from fasm_toolkit import (
     upgrade_design,
 )
 from fasm_toolkit.cli import app
-from fasm_toolkit.design import Setting
+from fasm_toolkit.design import (
+    Inpin,
+    Macro,
+    NetStatement,
+    Outpin,
+    Pin,
+    Placement,
+    Route,
+    Setting,
+)
 
 _FABULOUS = DATA_DIR / "fabulous"
 
@@ -131,3 +140,56 @@ def test_query_finds_a_pip_of_the_design(
     )
     assert result.exit_code == 0, result.output
     assert "pip X1Y1 LF_O -> JW2BEG7" in result.output.splitlines()
+
+
+def _pins(statement: NetStatement) -> list[Pin]:
+    match statement.kind:
+        case Outpin(pin) | Inpin(pin):
+            return [pin]
+        case Route(start, hops):
+            steps = (start, *(hop.step for hop in hops))
+            return [step for step in steps if isinstance(step, Pin)]
+        case _:
+            return []
+
+
+def _macro_of(design: Design, tile: str) -> Macro:
+    """Make a macro of the logic cells of a tile and the nets that stay between them."""
+    cells = {
+        item.name
+        for item in design.items
+        if isinstance(item, Instance) and item.name.startswith(f"{tile}.")
+    }
+    nets = [
+        item
+        for item in design.items
+        if isinstance(item, Net)
+        and cells.issuperset(
+            pin.instance for statement in item.statements for pin in _pins(statement)
+        )
+    ]
+    instances = [
+        item
+        for item in design.items
+        if isinstance(item, Instance) and item.name in cells
+    ]
+    return Macro(name="cells", anchor=f"{tile}.A", items=(*instances, *nets))
+
+
+@pytest.mark.parametrize("tile", ["X1Y8", "X1Y10", "X2Y8"])
+def test_copy_has_the_features_of_its_macro(
+    device: Device, lifted: Design, tile: str
+) -> None:
+    source = _macro_of(lifted, "X1Y8")
+    assert Counter(type(item) for item in source.items) == {Instance: 8, Net: 4}
+    parts = Design(header=lifted.header, items=source.items)
+    place = Placement(macro_name="cells", name="u", sites=(f"{tile}.A",))
+    copied = Design(header=lifted.header, items=(source, place))
+    expected = {
+        (name.replace("X1Y8.", f"{tile}."), address, value): count
+        for (name, address, value), count in _settings(
+            compile_design(parts, device=device)
+        ).items()
+    }
+    assert _settings(compile_design(copied, device=device)) == expected
+    assert sum(expected.values()) == 31

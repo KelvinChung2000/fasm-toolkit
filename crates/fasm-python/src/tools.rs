@@ -5,7 +5,7 @@ use crate::{FasmValidationError, load_error};
 use fasm::Design;
 use fasm_device::{
     DesignError, Device, LiftError, LiftWarning, NodeId, Occupancy, PipId, RouteSearch, Unroutable,
-    WireId, compile, lift, occupy, upgrade,
+    WireId, compile, elaborate, lift, occupy, upgrade,
 };
 use pyo3::intern;
 use pyo3::prelude::*;
@@ -37,6 +37,7 @@ self_cell!(
 fn design_error(py: Python<'_>, error: &DesignError) -> PyResult<PyErr> {
     let compiler = py.import(intern!(py, "fasm_toolkit.compiler"))?;
     let diagnostic = compiler.getattr(intern!(py, "Diagnostic"))?;
+    let via_type = compiler.getattr(intern!(py, "Via"))?;
     let types = DeviceTypes::load(py)?;
     let diagnostics: Vec<_> = (error.diagnostics.iter())
         .map(|found| {
@@ -45,7 +46,15 @@ fn design_error(py: Python<'_>, error: &DesignError) -> PyResult<PyErr> {
                 .collect::<PyResult<_>>()?;
             let suggestions = PyTuple::new(py, suggestions)?;
             let message = found.fault.to_string();
-            diagnostic.call1((message, found.line(), found.fault.code(), suggestions))
+            let (file, via) = (found.location.as_ref())
+                .map(|location| (location.file.as_ref(), location.via.as_slice()))
+                .unwrap_or_default();
+            let via: Vec<_> = (via.iter())
+                .map(|via| via_type.call1((&via.copy, via.line, &via.file)))
+                .collect::<PyResult<_>>()?;
+            let via = PyTuple::new(py, via)?;
+            let code = found.fault.code();
+            diagnostic.call1((message, found.line(), code, suggestions, file, via))
         })
         .collect::<PyResult<_>>()?;
     let error = compiler.getattr(intern!(py, "DesignError"))?;
@@ -87,6 +96,21 @@ pub fn compile_file(path: PathBuf, device: &Bound<'_, PyDevice>) -> PyResult<Str
         ));
     }
     Ok(fasm::to_text(compiled(py, &design, &device.get().device)?))
+}
+
+/// Return a design with its macros written out.
+#[pyfunction(name = "elaborate")]
+#[pyo3(signature = (design, *, device))]
+pub fn elaborate_design<'py>(
+    design: &Bound<'py, PyAny>,
+    device: &Bound<'py, PyDevice>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let py = design.py();
+    let types = DesignTypes::load(py)?;
+    let design = types.read_design(design)?;
+    let device = &device.get().device;
+    let elaborated = py.detach(|| elaborate(&design, device));
+    types.design(&*elaborated.or_else(|error| Err(design_error(py, &error)?))?)
 }
 
 /// Return the version 2 form of a design.
@@ -266,6 +290,7 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyRoutes>()?;
     module.add_function(wrap_pyfunction!(compile_design, module)?)?;
     module.add_function(wrap_pyfunction!(compile_file, module)?)?;
+    module.add_function(wrap_pyfunction!(elaborate_design, module)?)?;
     module.add_function(wrap_pyfunction!(upgrade_design, module)?)?;
     module.add_function(wrap_pyfunction!(occupy_design, module)?)?;
     module.add_function(wrap_pyfunction!(find_routes, module)?)?;

@@ -1,5 +1,6 @@
 use crate::error::ValidationError;
 use crate::model::{Line, Value, ValueFormat};
+use std::num::NonZeroU32;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
@@ -19,13 +20,30 @@ impl FileId {
     pub const MAIN: Self = Self(0);
 }
 
-/// Where a statement sits in its text. `line` counts from one. `bytes` is known
-/// when the statement was parsed from that text.
+/// The place of a copy in [`Design::copies`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct CopyId(NonZeroU32);
+
+/// Where a statement sits in its text. `line` counts from one. `bytes` is known when the
+/// statement was parsed from that text. `via` is the copy of a macro that it is part of.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Span {
     pub line: u32,
     pub bytes: Option<Range<u32>>,
     pub file: FileId,
+    pub via: Option<CopyId>,
+}
+
+impl CopyId {
+    /// The ID of `Design::copies[index]`.
+    pub fn new(index: usize) -> Self {
+        let number = u32::try_from(index + 1).ok().and_then(NonZeroU32::new);
+        Self(number.expect("fewer copies than `u32::MAX`"))
+    }
+
+    pub fn index(self) -> usize {
+        self.0.get() as usize - 1
+    }
 }
 
 impl Span {
@@ -430,8 +448,8 @@ pub enum Item {
 
 /// A FASM++ file. A plain FASM file has no header and holds only lines.
 ///
-/// `files` has the paths that spans refer to, the main file first. It is empty for a text
-/// without a path. Equality ignores it. `included` has the header of each file that
+/// Spans refer to `files`, the main file first and empty for a text without a path, and to
+/// `copies`. Equality ignores both. `included` has the header of each file that
 /// [`load_design`](crate::load_design) put in the place of an `include`.
 #[derive(Debug, Clone, Default)]
 pub struct Design {
@@ -439,6 +457,15 @@ pub struct Design {
     pub items: Vec<Item>,
     pub files: Vec<PathBuf>,
     pub included: Vec<Included>,
+    pub copies: Vec<PlacedCopy>,
+}
+
+/// A copy of a macro whose parts are written out. `span` is its `place` statement, which is
+/// itself in a copy if the macros are nested.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlacedCopy {
+    pub name: String,
+    pub span: Option<Span>,
 }
 
 /// The header of an included file.
@@ -469,10 +496,10 @@ impl From<Line> for LineStatement {
 }
 
 macro_rules! equality_without_place {
-    ($($type:ident { $($field:ident),+ } $place:ident)+) => {$(
+    ($($type:ident { $($field:ident),+ } $($place:ident)+;)+) => {$(
         impl PartialEq for $type {
             fn eq(&self, other: &Self) -> bool {
-                let Self { $($field,)+ $place: _ } = self;
+                let Self { $($field,)+ $($place: _,)+ } = self;
                 $(*$field == other.$field)&&+
             }
         }
@@ -482,18 +509,18 @@ macro_rules! equality_without_place {
 }
 
 equality_without_place! {
-    LineStatement { line } span
-    Instance { name, site_type, site, comment, statements, closing_comment } span
-    Setting { name, value, comment } span
-    Lut { name, output, function, comment } span
-    Net { name, constant, port, fixed, comment, statements, closing_comment } span
-    NetStatement { kind, comment } span
-    Include { path, prefix, comment } span
-    Macro { name, anchor, comment, items, closing_comment } span
-    Comment { text } span
-    Placement { macro_name, name, sites, fixed, comment } span
-    Chain { array, from, to, comment } span
-    Reserve { kind, comment } span
-    Design { header, items, included } files
-    Included { header } file
+    LineStatement { line } span;
+    Instance { name, site_type, site, comment, statements, closing_comment } span;
+    Setting { name, value, comment } span;
+    Lut { name, output, function, comment } span;
+    Net { name, constant, port, fixed, comment, statements, closing_comment } span;
+    NetStatement { kind, comment } span;
+    Include { path, prefix, comment } span;
+    Macro { name, anchor, comment, items, closing_comment } span;
+    Comment { text } span;
+    Placement { macro_name, name, sites, fixed, comment } span;
+    Chain { array, from, to, comment } span;
+    Reserve { kind, comment } span;
+    Design { header, items, included } files copies;
+    Included { header } file;
 }

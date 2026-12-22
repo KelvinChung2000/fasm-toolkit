@@ -5,15 +5,17 @@ use himbaechel_chipdb::chipdb::FormatVersion;
 
 /// The names that differ between the two fabrics. A text calls them `PART`, `TILE`,
 /// `MIX_SITE`, `PAD_SITE`, `MIX_NAME` and `KIND`, and the feature of a PIP `source>destination`.
+/// In a grid, the inner tiles are `TILE1` to `TILE4` with the sites `MIX1` and `PAD1` to `MIX4`
+/// and `PAD4`, and the last tile is `LAST` with `LAST_SITE` in the place of `MIX`.
 pub struct Names {
     file: fn(FormatVersion) -> Vec<u8>,
-    words: [(&'static str, &'static str); 6],
+    words: &'static [(&'static str, &'static str)],
     source_first: bool,
 }
 
 pub const TWO_TILE: Names = Names {
     file: two_tile::file,
-    words: [
+    words: &[
         ("PART", "part-1"),
         ("TILE", "INT_X0Y0"),
         ("MIX_SITE", "MIX_X0Y0"),
@@ -26,13 +28,60 @@ pub const TWO_TILE: Names = Names {
 
 pub const SOURCE_FIRST: Names = Names {
     file: source_first::file_with_pads,
-    words: [
+    words: &[
         ("PART", "part-b"),
         ("TILE", "X0Y0"),
         ("MIX_SITE", "X0Y0.M"),
         ("PAD_SITE", "X0Y0.P"),
         ("MIX_NAME", "M"),
         ("KIND", "LOGIC"),
+    ],
+    source_first: true,
+};
+
+pub const COLUMN: Names = Names {
+    file: two_tile::grid,
+    words: &[
+        ("PART", "part-1"),
+        ("TILE", "INT_X0Y"),
+        ("MIX1", "MIX_X0Y1"),
+        ("MIX2", "MIX_X0Y2"),
+        ("MIX3", "MIX_X0Y3"),
+        ("MIX4", "MIX_X0Y4"),
+        ("PAD1", "PAD_X0Y1"),
+        ("PAD2", "PAD_X0Y2"),
+        ("PAD3", "PAD_X0Y3"),
+        ("PAD4", "PAD_X0Y4"),
+        ("MIX_NAME", "MIX_Y0"),
+        ("LAST_SITE", "KNOB_X4Y5"),
+        ("LAST", "ODD_X0Y5"),
+        ("GRID", "1 by 6"),
+        ("PLACE_7", "column 0, row 6"),
+    ],
+    source_first: false,
+};
+
+pub const ROW: Names = Names {
+    file: source_first::grid,
+    words: &[
+        ("PART", "part-b"),
+        ("TILE1", "X1Y0"),
+        ("TILE2", "X2Y0"),
+        ("TILE3", "X3Y0"),
+        ("TILE4", "X4Y0"),
+        ("MIX1", "X1Y0.M"),
+        ("MIX2", "X2Y0.M"),
+        ("MIX3", "X3Y0.M"),
+        ("MIX4", "X4Y0.M"),
+        ("PAD1", "X1Y0.P"),
+        ("PAD2", "X2Y0.P"),
+        ("PAD3", "X3Y0.P"),
+        ("PAD4", "X4Y0.P"),
+        ("MIX_NAME", "M"),
+        ("LAST_SITE", "X5Y0.K2"),
+        ("LAST", "X5Y0"),
+        ("GRID", "6 by 1"),
+        ("PLACE_7", "column 6, row 0"),
     ],
     source_first: true,
 };

@@ -1,6 +1,9 @@
 use crate::compile::{Checked, RoutedNet, check};
 use crate::device::FeatureId;
+use crate::elaborate::expand;
+use crate::fault::{Faults, Sources, settled};
 use crate::flat::{Driver, Placement, same_value};
+use crate::macros::macro_statement;
 use crate::route_writer::{Written, routes};
 use crate::{DesignError, Device, Fault, NodeId, SettingKind, SiteId, WireId};
 use fasm::{
@@ -16,12 +19,19 @@ use std::iter;
 /// The FASM++ 2 form of `design`, which compiles to the same bits. Each path of a net becomes
 /// a `route`, and a line of an instance becomes an `attr` if one setting says the same.
 ///
-/// Comments stay. Fails with every fault that `design` has by the rules of version 2.
+/// Comments stay. Fails with every fault that `design` has by the rules of version 2, and for
+/// a design with macros, whose copies [`elaborate`](crate::elaborate) writes out.
 pub fn upgrade(design: &Design, device: &Device) -> Result<Design, DesignError> {
     let Some(header) = &design.header else {
         return Err(Fault::NoHeader.into());
     };
-    let Checked { placement, nets } = check(design, device, Version::V2, drop)?;
+    let mut faults = Faults::new(Sources::of(design));
+    for (statement, span) in design.items.iter().filter_map(macro_statement) {
+        faults.report(Fault::NeedsElaboration { statement }, span);
+    }
+    settled(faults.found)?;
+    let elaborated = expand(design, device)?;
+    let Checked { placement, nets } = check(&elaborated, device, Version::V2, drop)?;
     let upgrader = Upgrader {
         device,
         placement,
@@ -40,7 +50,7 @@ pub fn upgrade(design: &Design, device: &Device) -> Result<Design, DesignError> 
             | Item::Macro(_)
             | Item::Place(_)
             | Item::Chain(_)
-            | Item::Reserve(_) => unreachable!("`check` refuses these items"),
+            | Item::Reserve(_) => unreachable!("macros and reservations are faults"),
         })
         .collect();
     Ok(Design {
@@ -247,7 +257,7 @@ impl Upgrader<'_> {
             name: net.name.clone(),
             constant: match routed.driver {
                 Driver::Constant(constant) => Some(constant),
-                Driver::Pin { .. } => None,
+                Driver::Pin { .. } | Driver::Port { .. } => None,
             },
             port: None,
             fixed: net.fixed,

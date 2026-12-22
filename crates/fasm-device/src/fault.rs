@@ -1,6 +1,8 @@
 use crate::{DeviceError, Repr};
-use fasm::{PipName, SettingValue, Span, Version, WireName};
+use fasm::{Design, FileId, PipName, PlacedCopy, PortRef, SettingValue, Span, Version, WireName};
 use std::fmt::{self, Display, Formatter};
+use std::ops::Range;
+use std::path::PathBuf;
 use thiserror::Error;
 
 /// What drives a wire in a design.
@@ -16,6 +18,8 @@ pub enum WireDriver {
         pip: PipName,
         net: String,
     },
+    /// The nets outside a macro, through its port.
+    Port(String),
 }
 
 impl Display for WireDriver {
@@ -24,6 +28,7 @@ impl Display for WireDriver {
             Self::Feature(feature) => f.write_str(feature),
             Self::Outpin { instance, pin } => write!(f, "outpin \"{instance}\" {pin}"),
             Self::Pip { pip, net } => write!(f, "PIP {pip} of net {}", Repr(net)),
+            Self::Port(port) => write!(f, "port {}", Repr(port)),
         }
     }
 }
@@ -58,9 +63,127 @@ fn paths(known: &[Through]) -> String {
     }
 }
 
-fn on_line(span: &Option<Span>) -> String {
-    span.as_ref()
-        .map_or_else(String::new, |span| format!(" on line {}", span.line))
+/// The file and the line of a statement. `file` is `None` for the main file.
+fn write_place(f: &mut Formatter<'_>, file: &Option<PathBuf>, line: Option<u32>) -> fmt::Result {
+    match (line, file) {
+        (Some(line), None) => write!(f, "line {line}"),
+        (Some(line), Some(file)) => write!(f, "line {line} of {}", file.display()),
+        (None, Some(file)) => write!(f, "{}", file.display()),
+        (None, None) => f.write_str("the main file"),
+    }
+}
+
+/// The `place` statement of a copy that a statement is part of. It prints as
+/// `place "u" on line 9`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Via {
+    pub copy: String,
+    pub file: Option<PathBuf>,
+    pub line: Option<u32>,
+}
+
+impl Display for Via {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        write!(f, "place \"{}\"", self.copy)?;
+        if self.line.is_some() {
+            f.write_str(" on ")?;
+            write_place(f, &self.file, self.line)?;
+        }
+        Ok(())
+    }
+}
+
+/// Where a statement is. `file` is `None` for the main file, and `line` for the header of
+/// an included one. `via` has the copies that the statement is part of, the inner one first.
+/// It prints as `line 7 (via place "u" on line 9)`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Location {
+    pub file: Option<PathBuf>,
+    pub line: Option<u32>,
+    pub bytes: Option<Range<u32>>,
+    pub via: Vec<Via>,
+}
+
+impl Display for Location {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        write_place(f, &self.file, self.line)?;
+        for (index, via) in self.via.iter().enumerate() {
+            write!(f, "{}{via}", if index == 0 { " (via " } else { ", " })?;
+        }
+        f.write_str(if self.via.is_empty() { "" } else { ")" })
+    }
+}
+
+/// The files and the copies that the spans of a design refer to.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Sources<'a> {
+    pub(crate) files: &'a [PathBuf],
+    pub(crate) copies: &'a [PlacedCopy],
+}
+
+impl<'a> Sources<'a> {
+    pub(crate) fn of(design: &'a Design) -> Self {
+        Self {
+            files: &design.files,
+            copies: &design.copies,
+        }
+    }
+
+    pub(crate) fn file(self, file: FileId) -> Option<PathBuf> {
+        if file == FileId::MAIN {
+            return None;
+        }
+        self.files.get(file.0 as usize).cloned()
+    }
+
+    pub(crate) fn locate(self, span: &Span) -> Location {
+        let mut via = Vec::new();
+        let mut inner = span.via;
+        while let Some(copy) = inner {
+            let PlacedCopy { name, span } = &self.copies[copy.index()];
+            via.push(Via {
+                copy: name.clone(),
+                file: span.as_ref().and_then(|span| self.file(span.file)),
+                line: span.as_ref().map(|span| span.line),
+            });
+            inner = span.as_ref().and_then(|span| span.via);
+        }
+        Location {
+            file: self.file(span.file),
+            line: Some(span.line),
+            bytes: span.bytes.clone(),
+            via,
+        }
+    }
+}
+
+fn located(place: &Option<Location>) -> String {
+    (place.as_ref()).map_or_else(String::new, |place| format!(" on {place}"))
+}
+
+fn known_names(kind: &str, known: &[String]) -> String {
+    match known {
+        [] => format!("There are no {kind}"),
+        _ => format!("The {kind} are {}", known.join(", ")),
+    }
+}
+
+/// What a name in a design belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Named {
+    Macro,
+    Copy,
+    Port,
+}
+
+impl Display for Named {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Macro => "macro",
+            Self::Copy => "copy",
+            Self::Port => "port",
+        })
+    }
 }
 
 fn table_entry(entry: &Option<TableEntry>) -> String {
@@ -112,6 +235,138 @@ pub enum Fault {
     NeedsVersion2 { statement: &'static str },
     #[error("`{statement}` cannot be compiled yet. Remove it, or write out what it stands for")]
     UnsupportedStatement { statement: &'static str },
+    #[error(
+        "`{statement}` has no place in an upgraded design. Run `elaborate` first, which writes \
+         out what it stands for"
+    )]
+    NeedsElaboration { statement: &'static str },
+    #[error("the file {} is not read. Read the design with `load_design`", Repr(.path))]
+    UnreadInclude { path: String },
+    #[error("{kind} {} is there twice. The other one is{}. Rename one of them", Repr(.name), located(.other))]
+    DeclaredTwice {
+        kind: Named,
+        name: String,
+        other: Option<Location>,
+    },
+    #[error("no macro is called {}. {}", Repr(.name), known_names("macros", .known))]
+    UnknownMacro { name: String, known: Vec<String> },
+    #[error("no copy is called {}. {}", Repr(.name), known_names("copies", .known))]
+    UnknownCopy { name: String, known: Vec<String> },
+    #[error("copy {} has no port {}. {}", Repr(.copy), Repr(.name), known_names("ports", .known))]
+    UnknownPort {
+        copy: String,
+        name: String,
+        known: Vec<String>,
+    },
+    #[error(
+        "the anchor {} of macro {} is not one of its instances. {}",
+        Repr(.anchor),
+        Repr(.name),
+        known_names("instances", .known)
+    )]
+    UnknownAnchor {
+        name: String,
+        anchor: String,
+        known: Vec<String>,
+    },
+    #[error(
+        "macro {} places itself, as {}. Remove one of these `place` statements",
+        Repr(.0[0].as_str()),
+        .0.join(" -> ")
+    )]
+    MacroCycle(Vec<String>),
+    #[error("net {} has the port {}, but only a net in a macro can have one", Repr(.net), Repr(.port))]
+    PortOutsideMacro { net: String, port: String },
+    #[error(
+        "{written} of copy {} moves to column {column}, row {row}, which is outside the grid of \
+         {columns} by {rows} tiles. Choose another site for the copy",
+        Repr(.copy)
+    )]
+    OutsideGrid {
+        copy: String,
+        /// A site or a tile, as the macro names it.
+        written: String,
+        column: i32,
+        row: i32,
+        columns: i32,
+        rows: i32,
+    },
+    #[error(
+        "site {site} of copy {} moves to tile {tile}, which has no such site. Choose another \
+         site for the copy",
+        Repr(.copy)
+    )]
+    MovedSiteMissing {
+        copy: String,
+        site: String,
+        tile: String,
+    },
+    #[error(
+        "site {site} of copy {} is a {expected}, but moves to {moved}, which is a {actual}. \
+         Choose another site for the copy",
+        Repr(.copy)
+    )]
+    MovedSiteType {
+        copy: String,
+        site: String,
+        expected: String,
+        moved: String,
+        actual: String,
+    },
+    #[error(
+        "the anchor {anchor} of copy {} cannot move to {site}, which has another place in its \
+         tile. {}",
+        Repr(.copy),
+        .same_place.as_ref().map_or_else(
+            || "Choose a site in another tile".to_owned(),
+            |site| format!("Choose {site}"),
+        )
+    )]
+    AnchorSite {
+        copy: String,
+        anchor: String,
+        site: String,
+        /// The site of the tile that has the same place in it as the anchor.
+        same_place: Option<String>,
+    },
+    #[error(
+        "wire {wire} of copy {} moves to tile {tile}, which has no such wire. Choose another \
+         site for the copy",
+        Repr(.copy)
+    )]
+    MovedWireMissing {
+        copy: String,
+        wire: WireName,
+        tile: String,
+    },
+    #[error(
+        "port {} of copy {} is in net {} and in net {}. Join it in one of them",
+        Repr(.port),
+        Repr(.copy),
+        Repr(.net),
+        Repr(.other)
+    )]
+    PortInTwoNets {
+        copy: String,
+        port: String,
+        net: String,
+        other: String,
+    },
+    #[error("input port {} of copy {} is not connected. End a route at it", Repr(.port), Repr(.copy))]
+    UnconnectedPort { copy: String, port: String },
+    #[error(
+        "`{0}` stands for every copy, so it can only be the last step of a route. Name one copy"
+    )]
+    PortsInsideRoute(PortRef),
+    #[error(
+        "`{from}` and `{to}` are not on one node, and no net joins them. Run `route` to add a \
+         net, or write one"
+    )]
+    OpenChain { from: PortRef, to: PortRef },
+    #[error("`chain` joins each copy to the next one, but {} is one copy. Remove the line", Repr(.0))]
+    ShortChain(String),
+    #[error("`chain` joins {from} ports to {to}. Give both sides the same number")]
+    UnevenChain { from: u64, to: u64 },
     #[error(
         "the design has no header. Start it with `fasmpp {}` and a `design` line, or lift it if \
          it is the FASM of nextpnr",
@@ -219,14 +474,14 @@ pub enum Fault {
     #[error(
         "setting {setting} of instance {} is {value} here, but {other}{}. Keep one of them",
         Repr(.instance),
-        on_line(.other_span)
+        located(.other_place)
     )]
     SettingTwice {
         instance: String,
         setting: String,
         value: SettingValue,
         other: SettingValue,
-        other_span: Option<Span>,
+        other_place: Option<Location>,
     },
     #[error("LUT {lut} of site {site} has no output {output}. Its outputs are {}", listed(.known))]
     UnknownLutOutput {
@@ -248,13 +503,13 @@ pub enum Fault {
     },
     #[error(
         "`{statement}` and `{other}`{} disagree on bit {bit} of {feature}{}. Change one of them",
-        on_line(.other_span),
+        located(.other_place),
         table_entry(.entry)
     )]
     WordConflict {
         statement: String,
         other: String,
-        other_span: Option<Span>,
+        other_place: Option<Location>,
         feature: String,
         bit: u64,
         /// The place of the bit in the table of the LUT equation, if one takes part.
@@ -262,12 +517,12 @@ pub enum Fault {
     },
     #[error(
         "feature {feature} and {other}{} disagree on bit {bit} of tile {tile}. Remove one of them",
-        on_line(.other_span)
+        located(.other_place)
     )]
     BitConflict {
         feature: String,
         other: String,
-        other_span: Option<Span>,
+        other_place: Option<Location>,
         tile: String,
         bit: u32,
     },
@@ -279,6 +534,26 @@ impl Fault {
         match self {
             Self::NeedsVersion2 { .. } => "needs-version-2",
             Self::UnsupportedStatement { .. } => "unsupported-statement",
+            Self::NeedsElaboration { .. } => "needs-elaboration",
+            Self::UnreadInclude { .. } => "unread-include",
+            Self::DeclaredTwice { .. } => "declared-twice",
+            Self::UnknownMacro { .. } => "unknown-macro",
+            Self::UnknownCopy { .. } => "unknown-copy",
+            Self::UnknownPort { .. } => "unknown-port",
+            Self::UnknownAnchor { .. } => "unknown-anchor",
+            Self::MacroCycle(_) => "macro-cycle",
+            Self::PortOutsideMacro { .. } => "port-outside-macro",
+            Self::OutsideGrid { .. } => "outside-grid",
+            Self::MovedSiteMissing { .. } => "moved-site-missing",
+            Self::MovedSiteType { .. } => "moved-site-type",
+            Self::AnchorSite { .. } => "anchor-site",
+            Self::MovedWireMissing { .. } => "moved-wire-missing",
+            Self::PortInTwoNets { .. } => "port-in-two-nets",
+            Self::UnconnectedPort { .. } => "unconnected-port",
+            Self::PortsInsideRoute(_) => "ports-inside-route",
+            Self::OpenChain { .. } => "open-chain",
+            Self::ShortChain(_) => "short-chain",
+            Self::UnevenChain { .. } => "uneven-chain",
             Self::NoHeader => "no-header",
             Self::WrongPart { .. } => "wrong-part",
             Self::Device(error) => error.code(),
@@ -319,17 +594,17 @@ impl Fault {
     }
 }
 
-/// A fault and the statement it is about. `span` is `None` when only a feature is
-/// known.
+/// A fault and the place of the statement it is about. `location` is `None` when only a
+/// feature is known.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Diagnostic {
     pub fault: Fault,
-    pub span: Option<Span>,
+    pub location: Option<Location>,
 }
 
 impl Diagnostic {
     pub fn line(&self) -> Option<u32> {
-        self.span.as_ref().map(|span| span.line)
+        self.location.as_ref().and_then(|location| location.line)
     }
 
     fn is_unsupported(&self) -> bool {
@@ -351,7 +626,7 @@ impl Display for Diagnostic {
     }
 }
 
-/// Every fault found in a design, sorted by line. Faults without a line come first.
+/// Every fault found in a design, sorted by file and line. Faults without a line come first.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub struct DesignError {
     pub diagnostics: Vec<Diagnostic>,
@@ -363,8 +638,8 @@ impl Display for DesignError {
             if index > 0 {
                 f.write_str("\n")?;
             }
-            match diagnostic.line() {
-                Some(line) => write!(f, "line {line}: {diagnostic}")?,
+            match &diagnostic.location {
+                Some(location) => write!(f, "{location}: {diagnostic}")?,
                 None => write!(f, "{diagnostic}")?,
             }
         }
@@ -384,15 +659,24 @@ impl From<DeviceError> for Box<Fault> {
     }
 }
 
-/// The faults found so far.
-#[derive(Default)]
-pub(crate) struct Faults(Vec<Diagnostic>);
+/// The faults found so far in a design.
+pub(crate) struct Faults<'a> {
+    pub(crate) sources: Sources<'a>,
+    pub(crate) found: Vec<Diagnostic>,
+}
 
-impl Faults {
+impl<'a> Faults<'a> {
+    pub(crate) fn new(sources: Sources<'a>) -> Self {
+        Self {
+            sources,
+            found: Vec::new(),
+        }
+    }
+
     pub(crate) fn report(&mut self, fault: impl Into<Fault>, span: Option<&Span>) {
-        self.0.push(Diagnostic {
+        self.found.push(Diagnostic {
             fault: fault.into(),
-            span: span.cloned(),
+            location: span.map(|span| self.sources.locate(span)),
         });
     }
 
@@ -403,28 +687,36 @@ impl Faults {
     ) -> Option<T> {
         result.map_err(|fault| self.report(fault, span)).ok()
     }
+}
 
-    /// Fails if there is a fault. An unsupported statement hides the other faults, because the
-    /// parts that it stands for are not there.
-    pub(crate) fn into_result(mut self) -> Result<(), DesignError> {
-        if self.0.is_empty() {
-            return Ok(());
-        }
-        if self.0.iter().any(Diagnostic::is_unsupported) {
-            self.0.retain(Diagnostic::is_unsupported);
-        }
-        self.0
-            .sort_by_key(|diagnostic| diagnostic.line().unwrap_or(0));
-        Err(DesignError {
-            diagnostics: self.0,
-        })
+/// Fails if there is a fault.
+pub(crate) fn settled(found: Vec<Diagnostic>) -> Result<(), DesignError> {
+    if found.is_empty() {
+        return Ok(());
     }
+    Err(sorted(found))
+}
+
+/// The error for `found`. An unsupported statement hides the other faults, because the parts
+/// that it stands for are not there.
+pub(crate) fn sorted(mut found: Vec<Diagnostic>) -> DesignError {
+    if found.iter().any(Diagnostic::is_unsupported) {
+        found.retain(Diagnostic::is_unsupported);
+    }
+    found.sort_by_cached_key(|found| {
+        let file = found.location.as_ref().and_then(|place| place.file.clone());
+        (file, found.line().unwrap_or(0))
+    });
+    DesignError { diagnostics: found }
 }
 
 impl From<Fault> for DesignError {
     fn from(fault: Fault) -> Self {
         Self {
-            diagnostics: vec![Diagnostic { fault, span: None }],
+            diagnostics: vec![Diagnostic {
+                fault,
+                location: None,
+            }],
         }
     }
 }

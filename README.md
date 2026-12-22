@@ -179,8 +179,8 @@ a step before it. A `pip` may not pass through a site. Write a `through` step in
 
 ### Macros and other files
 
-`format`, `parse_design` and `load_design` read these statements. `compile`, `upgrade` and
-`query route --design` refuse them until the toolkit can place a macro.
+A macro is a part of a design that you place as often as you need. `compile` and
+`query route --design` write out its copies first. They still refuse `reserve` and `~>`.
 
 ```
 fasmpp 2
@@ -214,17 +214,30 @@ net "clk" fixed {
   macros and copies of that file, but not before those inside a macro. A file that is included
   again with the same prefix adds nothing.
 - `macro` holds instances and nets as they are at one place of the device, and may place and
-  chain other macros. A copy moves by the distance from the site of the `anchor` instance.
-- `port NAME at` a wire or a pin lets nets outside join a net of the macro.
+  chain other macros. A copy moves by the distance in tiles from the site of the `anchor`
+  instance. The new tiles must have the same sites and wires.
+- `port NAME at` a wire or a pin lets a net outside join a net of the macro. The two become
+  one net. A net outside must reach every input port. A port at an output pin drives its net.
 - `place` makes one copy for each site. Two or more copies are called `seg[0]`, `seg[1]` and
-  so on. A route names a port of a copy with `port "seg[0]" "en"`, and the port of all
-  copies with `port "seg[*]" "en"`.
+  so on. The instance `l0` of the first one is `seg[0]/l0`. A route names a port of a copy
+  with `port "seg[0]" "en"`, and ends at the port of every copy with `port "seg[*]" "en"`.
 - `chain` joins ports of each copy to ports of the next copy. Both sides have the same number
-  of ports.
+  of ports. The two ports are on one node, or a net outside joins them.
 - `~>` in a route is a gap, a part whose path is not known yet.
 - `reserve` keeps nets and instances out of a site, a wire, or the tiles between two corners.
   The wires after `except` stay free.
 - `fixed` tells place and route to keep a net or a copy as it is.
+
+`elaborate` writes the design with the parts of every copy in place of these statements:
+
+```
+fasm-toolkit elaborate counter.fasmpp --chipdb chipdb.bin
+```
+
+A fault in a copy names the line in the macro and the `place` line, such as
+`lib.fasmpp:7 (via place "u2" on line 16)`. With `--json`, it has the key `via`, and the key
+`file` if the line is in an included file. A macro that nothing places is checked where it is
+written. `upgrade` does not take macros, so run `elaborate` first.
 
 ### Version 1
 
@@ -289,8 +302,8 @@ for pip in device.uphill(node):
 error if they are not known.
 `device.luts(site)` and `device.settings(site)` return the LUTs and the settings of a site,
 and `device.lut` and `device.setting` find one by its name.
-`compile_design`, `lift_design`, `upgrade_design`, `occupy` and `find_routes` take the same
-`Device`.
+`compile_design`, `elaborate_design`, `lift_design`, `upgrade_design`, `occupy` and
+`find_routes` take the same `Device`.
 
 ### Adding FASM names
 

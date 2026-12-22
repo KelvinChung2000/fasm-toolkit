@@ -1,8 +1,11 @@
 use crate::device::FeatureId;
-use crate::fault::Faults;
+use crate::elaborate::{Elaborated, expand};
+use crate::fault::{Faults, Sources, settled};
 use crate::flat::{Driver, FlatItem, FlatNet, InstancePart, Placed, Placement, StartWire, flatten};
 use crate::words::{Claim, Words};
-use crate::{DesignError, Device, DeviceError, Fault, NodeId, PipId, SiteId, WireDriver};
+use crate::{
+    DesignError, Device, DeviceError, Diagnostic, Fault, NodeId, PipId, SiteId, WireDriver,
+};
 use fasm::{Annotation, Design, Instance, Item, Line, Pin, PipName, SetFeature, Span, Version};
 use num_bigint::BigUint;
 use rustc_hash::FxHashMap;
@@ -75,13 +78,21 @@ struct BitOwner {
 }
 
 /// What each feature of a design gives to the bits of the tiles.
-#[derive(Default)]
 struct Bits<'a> {
+    sources: Sources<'a>,
     uses: Vec<Placed<'a, FeatureId>>,
     owners: FxHashMap<(u32, u32), BitOwner>,
 }
 
 impl<'a> Bits<'a> {
+    fn new(sources: Sources<'a>) -> Self {
+        Self {
+            sources,
+            uses: Vec::new(),
+            owners: FxHashMap::default(),
+        }
+    }
+
     /// Gives the bits of `feature` where `value` is set. Returns one fault for each earlier
     /// feature that gives a bit another value.
     fn set(
@@ -109,7 +120,7 @@ impl<'a> Bits<'a> {
             faults.push(Fault::BitConflict {
                 feature: device.feature_full_name(feature.part),
                 other: device.feature_full_name(other.part),
-                other_span: other.span.cloned(),
+                other_place: other.span.map(|span| self.sources.locate(span)),
                 tile: device.tile_name(tile).to_owned(),
                 bit: bit.number,
             });
@@ -121,7 +132,7 @@ impl<'a> Bits<'a> {
 
 struct Compiler<'a, 'd> {
     device: &'d Device,
-    faults: Faults,
+    faults: Faults<'a>,
     placement: Placement<'a>,
     words: Words<'a>,
     occupancy: Occupancy<'d>,
@@ -294,6 +305,15 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
             };
             self.drive(root, driver, span);
         }
+        if let Driver::Port {
+            port,
+            wire: Some(wire),
+        } = driver
+        {
+            let root = self.device.node(wire);
+            roots.insert(root);
+            self.drive(root, WireDriver::Port(port.name.clone()), span);
+        }
         for placed in net.pips {
             let Placed { part: pip, span } = placed;
             let (source_wire, destination_wire) = self.device.endpoints(pip);
@@ -364,7 +384,7 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
     fn joining(&self, node: NodeId, driver: Driver<'_>, reached: &HashSet<NodeId>) -> Vec<PipName> {
         let starts = |source| match driver {
             Driver::Constant(constant) => self.device.tie_off(source) == Some(constant),
-            Driver::Pin { .. } => false,
+            Driver::Pin { .. } | Driver::Port { .. } => false,
         };
         self.device
             .uphill(node)
@@ -436,22 +456,15 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
         device: &'d Device,
         checks: Version,
         write: impl FnMut(Line),
-    ) -> Result<Self, DesignError> {
-        if let Some(header) = &design.header
-            && !device.parts().contains(&header.part)
-        {
-            return Err(DesignError::from(Fault::WrongPart {
-                design: header.part.clone(),
-                parts: device.parts().to_vec(),
-            }));
-        }
+    ) -> Self {
+        let sources = Sources::of(design);
         let mut compiler = Self {
             device,
-            faults: Faults::default(),
+            faults: Faults::new(sources),
             placement: Placement::default(),
-            words: Words::default(),
+            words: Words::new(sources),
             occupancy: Occupancy::new(device),
-            bits: (checks == Version::V2).then(Bits::default),
+            bits: (checks == Version::V2).then(|| Bits::new(sources)),
             nets: Vec::new(),
         };
         for item in &design.items {
@@ -467,42 +480,66 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
         (stamp.into_iter())
             .chain((flat.items.into_iter()).flat_map(|item| compiler.lines(item)))
             .for_each(write);
-        Ok(compiler)
+        compiler
     }
 }
 
-/// The FASM of `design`. Fails with every fault, such as an unknown name, a site used twice,
-/// a wire with two drivers or a pin that its net does not reach. The FASM of version 2 starts
-/// with an annotation that names the part.
+/// The FASM of `design`, with macros written out as [`elaborate`](crate::elaborate) does. The
+/// FASM of version 2 starts with an annotation that names the part.
+///
+/// Fails with every fault, such as an unknown name, a site used twice or a pin that its net
+/// does not reach. A macro that nothing places is checked where it is written.
 pub fn compile(design: &Design, device: &Device) -> Result<Vec<Line>, DesignError> {
+    let elaborated = expand(design, device)?;
     let mut lines = Vec::new();
-    check(design, device, design.version(), |line| lines.push(line))?;
+    check(&elaborated, device, design.version(), |line| {
+        lines.push(line);
+    })?;
     Ok(lines)
 }
 
 /// Fails with the faults that [`compile`] finds by the rules of version `checks`. Gives each
 /// line of the FASM to `write`.
 pub(crate) fn check<'a>(
-    design: &'a Design,
+    elaborated: &'a Elaborated<'a>,
     device: &'a Device,
     checks: Version,
     write: impl FnMut(Line),
 ) -> Result<Checked<'a>, DesignError> {
-    let mut compiler = Compiler::start(design, device, checks, write)?;
-    let nets = std::mem::take(&mut compiler.nets);
-    for net in &nets {
-        compiler.check_routing(net);
-    }
-    compiler.faults.into_result()?;
-    let placement = compiler.placement;
-    Ok(Checked { placement, nets })
+    let checked = |design, checks, write: &mut dyn FnMut(Line)| {
+        let mut compiler = Compiler::start(design, device, checks, write);
+        let nets = std::mem::take(&mut compiler.nets);
+        for net in &nets {
+            compiler.check_routing(net);
+        }
+        let placement = compiler.placement;
+        (Checked { placement, nets }, compiler.faults)
+    };
+    let mut write = write;
+    let (design, faults) = checked(&elaborated.design, checks, &mut write);
+    let of_unplaced = (elaborated.unplaced.iter())
+        .flat_map(|source| checked(source, Version::V2, &mut drop).1.found);
+    settled(faults.found.into_iter().chain(of_unplaced).collect())?;
+    Ok(design)
 }
 
 /// What `design` uses of `device`. Its nets may be incomplete, but every other fault
 /// fails as [`compile`] fails.
 pub fn occupy<'d>(design: &Design, device: &'d Device) -> Result<Occupancy<'d>, DesignError> {
-    let compiler = Compiler::start(design, device, design.version(), drop)?;
-    compiler.faults.into_result()?;
+    let elaborated = expand(design, device)?;
+    let compiler = Compiler::start(&elaborated.design, device, design.version(), drop);
+    let of_unplaced = (elaborated.unplaced.iter()).flat_map(|source| {
+        Compiler::start(source, device, Version::V2, drop)
+            .faults
+            .found
+    });
+    let found: Vec<Diagnostic> = compiler
+        .faults
+        .found
+        .into_iter()
+        .chain(of_unplaced)
+        .collect();
+    settled(found)?;
     let mut occupancy = compiler.occupancy;
     for net in &compiler.nets {
         if let Driver::Pin {

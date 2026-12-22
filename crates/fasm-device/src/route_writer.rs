@@ -74,7 +74,7 @@ pub(crate) fn routes<'a>(
 impl<'a, 'n> Tree<'a, 'n> {
     fn new(device: &'a Device, net: &'n RoutedNet<'a>) -> Self {
         let roots = match net.driver {
-            Driver::Pin { wire, .. } => (wire.into_iter())
+            Driver::Pin { wire, .. } | Driver::Port { wire, .. } => (wire.into_iter())
                 .map(|wire| (device.node(wire), wire))
                 .collect(),
             Driver::Constant(constant) => (net.arcs.iter())
@@ -119,7 +119,7 @@ impl<'a, 'n> Tree<'a, 'n> {
                         wire: root,
                     },
                     Driver::Pin { pin, .. } if is_new => Start::Driver { pin, wire: root },
-                    Driver::Pin { .. } => Start::Wire(wire),
+                    Driver::Pin { .. } | Driver::Port { .. } => Start::Wire(wire),
                 };
             }
             if !is_new {

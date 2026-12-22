@@ -4,6 +4,7 @@ The native extension compiles. Only the fault types are defined here.
 """
 
 from dataclasses import dataclass
+from pathlib import Path
 
 from loguru import logger
 
@@ -15,18 +16,56 @@ from fasm_toolkit.errors import FasmError
 from fasm_toolkit.file import FasmFile
 
 
+def _place(file: Path | None, line: int | None) -> str:
+    """Return the name of a line. The main file has no name."""
+    if file is None:
+        return f"line {line}"
+    return str(file) if line is None else f"line {line} of {file}"
+
+
+@dataclass(frozen=True, slots=True)
+class Via:
+    """The ``place`` statement of a copy. ``file`` is None if it is the main one."""
+
+    place: str
+    line: int | None
+    file: Path | None = None
+
+    def __str__(self) -> str:
+        """Return the name of the copy and its line, such as ``place "u" on line 9``."""
+        place = f'place "{self.place}"'
+        return (
+            place if self.line is None else f"{place} on {_place(self.file, self.line)}"
+        )
+
+
 @dataclass(frozen=True, slots=True)
 class Diagnostic:
     """One fault in a design. ``line`` is None if only the feature is known.
 
-    ``code`` is one word for the kind of fault, such as ``second-driver``.
-    Adding any one of ``suggestions`` to the net joins it at this fault.
+    ``code`` is one word for its kind, such as ``second-driver``. Any one of
+    ``suggestions`` joins the net at this fault. ``file`` is None for the main file,
+    and ``via`` has the copies that the line is part of, the inner one first.
     """
 
     message: str
     line: int | None
     code: str
     suggestions: tuple[PipName, ...] = ()
+    file: Path | None = None
+    via: tuple[Via, ...] = ()
+
+    @property
+    def via_text(self) -> str:
+        """The copies in brackets with a space before, or nothing."""
+        return f" (via {', '.join(map(str, self.via))})" if self.via else ""
+
+    @property
+    def location(self) -> str | None:
+        """Where the fault is, such as ``line 7 (via place "u" on line 9)``."""
+        if self.file is None and self.line is None:
+            return None
+        return _place(self.file, self.line) + self.via_text
 
     def __str__(self) -> str:
         """Return the message, then the suggested PIPs."""
@@ -43,7 +82,8 @@ class DesignError(FasmError):
         self.diagnostics = diagnostics
         super().__init__(
             "\n".join(
-                str(d) if d.line is None else f"line {d.line}: {d}" for d in diagnostics
+                str(d) if d.location is None else f"{d.location}: {d}"
+                for d in diagnostics
             )
         )
 
@@ -54,6 +94,15 @@ def occupy(design: Design, *, device: Device) -> Occupancy:
     Raises :class:`DesignError` with every other fault.
     """
     return _native.occupy(design, device=device)
+
+
+def elaborate_design(design: Design, *, device: Device) -> Design:
+    """Return ``design`` with the parts of each copy in the place of its ``place``.
+
+    The result has no macros, copies, ports or chains. Raises :class:`DesignError`
+    with every name, site and wire that a copy cannot have.
+    """
+    return _native.elaborate(design, device=device)
 
 
 def upgrade_design(design: Design, *, device: Device) -> Design:

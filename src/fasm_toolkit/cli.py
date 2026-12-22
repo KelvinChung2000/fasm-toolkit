@@ -17,6 +17,7 @@ from fasm_toolkit.compiler import (
     DesignError,
     Diagnostic,
     Occupancy,
+    elaborate_design,
     occupy,
     upgrade_design,
 )
@@ -159,13 +160,24 @@ def parse(file: FileArg) -> None:
     typer.echo("\n".join(map(repr, fasm_file)))
 
 
+def _fault_keys(items: list[tuple[str, object]]) -> dict[str, object]:
+    """Leave out ``file`` for the main file, and ``via`` for a fault in no copy."""
+    return {
+        key: str(value) if isinstance(value, Path) else value
+        for key, value in items
+        if key not in {"file", "via"} or value
+    }
+
+
 def _report(file: Path, faults: tuple[Diagnostic, ...], *, as_json: bool) -> None:
     """Print every fault to stderr, with its place or as one JSON array."""
     if as_json:
-        typer.echo(json.dumps([asdict(fault) for fault in faults], indent=2), err=True)
+        found = [asdict(fault, dict_factory=_fault_keys) for fault in faults]
+        typer.echo(json.dumps(found, indent=2), err=True)
         return
     for fault in faults:
-        place = file if fault.line is None else f"{file}:{fault.line}"
+        line = "" if fault.line is None else f":{fault.line}"
+        place = f"{fault.file or file}{line}{fault.via_text}"
         typer.echo(f"{place}: {fault}", err=True)
 
 
@@ -195,6 +207,15 @@ def compile_command(
     with _exit_on_faults(file, as_json=as_json):
         device = Device.open(chipdb)
         text = compile_file(file, device=device)
+    typer.echo(text, nl=False)
+
+
+@app.command()
+def elaborate(file: DesignArg, chipdb: ChipdbOpt) -> None:
+    """Write out the macros of a FASM++ design, and the files that it includes."""
+    with _exit_on_faults(file, as_json=False):
+        device = Device.open(chipdb)
+        text = elaborate_design(load_design(file), device=device).to_string()
     typer.echo(text, nl=False)
 
 

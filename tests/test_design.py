@@ -24,7 +24,9 @@ from fasm_toolkit import (
     PipName,
     ValueFormat,
     Version,
+    Via,
     compile_design,
+    elaborate_design,
     load_design,
     occupy,
     parse_design,
@@ -405,9 +407,9 @@ def test_load_design_puts_included_items_in_place(
     assert parse_design_file(main).items[0] == Include("lib/a.fasmpp", prefix="x")
     with pytest.raises(DesignError) as caught:
         compile_design(design, device=device)
-    assert {fault.code for fault in caught.value.diagnostics} == {
-        "unsupported-statement"
-    }
+    assert [
+        (fault.code, fault.file, fault.line) for fault in caught.value.diagnostics
+    ] == [("unknown-macro", None, 4), ("unknown-macro", design.files[1], 3)]
 
 
 _FAULTY_FILES = [
@@ -471,17 +473,110 @@ def test_fault_of_the_main_file_is_that_of_its_text(tmp_path: Path) -> None:
     assert str(of_file.value) == str(of_text.value)
 
 
-@pytest.mark.parametrize(
-    "command", [["compile"], ["upgrade"]], ids=["compile", "upgrade"]
-)
-def test_cli_refuses_a_macro(chipdb: Path, tmp_path: Path, command: list[str]) -> None:
-    main = _write_files(tmp_path, {"a.fasmpp": 'macro "m" anchor "i" {\n}\n'})
-    result = CliRunner().invoke(app, [*command, str(main), "--chipdb", str(chipdb)])
-    assert (result.exit_code, result.stdout) == (1, "")
-    assert result.stderr == (
-        f"{main}:3: `macro` cannot be compiled yet. Remove it, or write out what it "
-        "stands for\n"
+def _write_library(folder: Path, statement: str) -> Path:
+    """Write a design with a copy of a macro from another file. Return its path."""
+    source = (
+        'macro "m" anchor "i" {\n'
+        '  inst "i" PAD at PAD_X0Y0 {\n'
+        f"    {statement}\n"
+        "  }\n"
+        '  net "z" port "z" at "i" Z {\n'
+        "  }\n"
+        "}\n"
     )
+    items = (
+        'include "lib.fasmpp" as "lib"\n'
+        'place "lib/m" as "u" at PAD_X0Y0\n'
+        'net "n" {\n'
+        '  route port "u" "z" -> INT_X0Y0 TWIN0 -> MEET\n'
+        "}\n"
+    )
+    return _write_files(folder, {"top.fasmpp": items, "lib.fasmpp": source})
+
+
+_WITHOUT_MACROS = """\
+fasmpp 2
+design "top.fasmpp" part "part-1"
+
+inst "u/i" PAD at PAD_X0Y0 {
+  attr SPEED = FAST
+}
+
+net "n" {
+  route "u/i" Z -> INT_X0Y0 TWIN0 -> MEET
+}
+"""
+
+
+def test_elaborate_writes_out_the_copies(
+    device: Device, chipdb: Path, tmp_path: Path
+) -> None:
+    main = _write_library(tmp_path, "attr SPEED = FAST")
+    design = load_design(main)
+    flat = elaborate_design(design, device=device)
+    assert flat.items == parse_design(_WITHOUT_MACROS).items
+    compiled = compile_design(flat, device=device)
+    assert compile_design(design, device=device).lines == compiled.lines
+    command = ["elaborate", str(main), "--chipdb", str(chipdb)]
+    result = CliRunner().invoke(app, command)
+    assert (result.exit_code, result.stdout) == (0, _WITHOUT_MACROS)
+
+
+def test_fault_of_a_copy_names_both_places(
+    device: Device, chipdb: Path, tmp_path: Path
+) -> None:
+    main = _write_library(tmp_path, "attr SPEED = WARP")
+    library = tmp_path / "lib.fasmpp"
+    message = (
+        "setting SPEED of site PAD_X0Y0 has no option WARP. Its options are FAST, SLOW"
+    )
+    with pytest.raises(DesignError) as caught:
+        compile_design(load_design(main), device=device)
+    place = f'line 5 of {library} (via place "u" on line 4)'
+    assert str(caught.value) == f"{place}: {message}"
+    (fault,) = caught.value.diagnostics
+    assert (fault.file, fault.via) == (library, (Via(place="u", line=4),))
+
+    command = ["compile", str(main), "--chipdb", str(chipdb)]
+    result = CliRunner().invoke(app, command)
+    assert result.stderr == f'{library}:5 (via place "u" on line 4): {message}\n'
+    result = CliRunner().invoke(app, [*command, "--json"])
+    assert json.loads(result.stderr) == [
+        {
+            "message": message,
+            "line": 5,
+            "code": "unknown-option",
+            "suggestions": [],
+            "file": str(library),
+            "via": [{"place": "u", "line": 4}],
+        }
+    ]
+
+
+@pytest.mark.parametrize(
+    ("command", "fault"),
+    [
+        pytest.param(
+            "elaborate",
+            "3: the anchor 'i' of macro 'm' is not one of its instances. "
+            "There are no instances",
+            id="elaborate",
+        ),
+        pytest.param(
+            "upgrade",
+            "3: `macro` has no place in an upgraded design. Run `elaborate` first, "
+            "which writes out what it stands for",
+            id="upgrade",
+        ),
+    ],
+)
+def test_cli_refuses_a_macro(
+    chipdb: Path, tmp_path: Path, command: str, fault: str
+) -> None:
+    main = _write_files(tmp_path, {"a.fasmpp": 'macro "m" anchor "i" {\n}\n'})
+    result = CliRunner().invoke(app, [command, str(main), "--chipdb", str(chipdb)])
+    assert (result.exit_code, result.stdout) == (1, "")
+    assert result.stderr == f"{main}:{fault}\n"
 
 
 def test_properties_pick_what_version_1_has() -> None:

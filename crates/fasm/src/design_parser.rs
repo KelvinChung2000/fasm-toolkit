@@ -155,6 +155,7 @@ impl<'s> SourceLine<'s> {
             line: offset(self.number),
             bytes: Some(offset(bytes.start)..offset(bytes.end)),
             file: self.file,
+            via: None,
         }
     }
 

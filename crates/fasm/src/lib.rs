@@ -17,11 +17,11 @@ mod parser;
 mod writer;
 
 pub use design::{
-    Chain, Comment, Constant, CopyRef, Design, Expression, FileId, Header, Hop, Include, Included,
-    Instance, InstanceStatement, Item, LineStatement, Link, Lut, Macro, MacroItem, Net,
-    NetStatement, NetStatementKind, Number, Pin, PipName, Placement, Port, PortPlace, PortRef,
-    PortSlice, Reserve, ReserveKind, Route, RouteStart, Setting, SettingValue, Span, Step, Version,
-    WireName,
+    Chain, Comment, Constant, CopyId, CopyRef, Design, Expression, FileId, Header, Hop, Include,
+    Included, Instance, InstanceStatement, Item, LineStatement, Link, Lut, Macro, MacroItem, Net,
+    NetStatement, NetStatementKind, Number, Pin, PipName, PlacedCopy, Placement, Port, PortPlace,
+    PortRef, PortSlice, Reserve, ReserveKind, Route, RouteStart, Setting, SettingValue, Span, Step,
+    Version, WireName,
 };
 pub use design_loader::{IncludePlace, LoadError, LoadFault, load_design};
 pub use design_parser::{is_name, is_site_name, parse_design};
