@@ -1,5 +1,6 @@
 //! The `fasm_toolkit._native` module: the parser and the writer, on the Python line types.
 
+mod chipdb;
 mod convert;
 mod design;
 mod device;
@@ -117,6 +118,7 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(lines_to_str, module)?)?;
     module.add_function(wrap_pyfunction!(parse_design, module)?)?;
     module.add_function(wrap_pyfunction!(design_to_str, module)?)?;
+    module.add_function(wrap_pyfunction!(chipdb::add_fasm_names, module)?)?;
     tools::register(module)?;
     Ok(())
 }

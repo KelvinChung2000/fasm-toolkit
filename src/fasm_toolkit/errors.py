@@ -25,7 +25,7 @@ class FasmBuildError(FasmError):
 
 
 class DeviceDatabaseError(FasmError):
-    """Raised when a chip database has no FASM names or is malformed."""
+    """Raised when a chip database is malformed, or has no FASM names that fit it."""
 
 
 class UnknownNameError(FasmError):

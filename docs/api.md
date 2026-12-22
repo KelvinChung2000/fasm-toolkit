@@ -77,6 +77,19 @@ generator writes these names yet, and a chip database without them is rejected.
    :members:
 ```
 
+## FASM names of a chip database
+
+A generator calls `add_fasm_names` with the finished chip data and the names of its tiles,
+PIPs and sites. Every PIP and every tile must have an entry.
+
+```{literalinclude} ../examples/03_add_fasm_names.py
+```
+
+```{eval-rst}
+.. automodule:: fasm_toolkit.chipdb
+   :members:
+```
+
 ## Errors
 
 ```{eval-rst}

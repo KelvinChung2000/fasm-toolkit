@@ -1,12 +1,15 @@
 """Shared test fixtures."""
 
+import importlib.util
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 
 from fasm_toolkit import Device
 
 DATA_DIR = Path(__file__).parent / "data"
+EXAMPLES_DIR = Path(__file__).parent.parent / "examples"
 EXAMPLES = ["blank.fasm", "comment.fasm", "feature_only.fasm", "many.fasm"]
 
 
@@ -17,6 +20,16 @@ def data_dir() -> Path:
 
 def example(name: str) -> Path:
     return DATA_DIR / name
+
+
+def load_example(name: str) -> ModuleType:
+    path = EXAMPLES_DIR / name
+    spec = importlib.util.spec_from_file_location(path.stem, path)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 @pytest.fixture

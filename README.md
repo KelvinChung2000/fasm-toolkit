@@ -160,8 +160,7 @@ names. The chip data gives the wires, PIPs and nodes. A FASM section at the end 
 file gives the names of tiles, sites, pins and features.
 
 **No published generator writes FASM names yet.** A chip database without them is
-rejected. The Rust crate [`himbaechel-chipdb`](crates/himbaechel-chipdb) adds them with
-`with_fasm_section`.
+rejected.
 
 ```python
 from pathlib import Path
@@ -178,6 +177,36 @@ for pip in device.uphill(node):
 `device.configuration(pip)` returns the features that switch a PIP on, and raises an
 error if they are not known.
 `compile_design`, `lift_design`, `occupy` and `find_routes` take the same `Device`.
+
+### Adding FASM names
+
+A generator creates every tile and PIP, so it knows their FASM names. It passes them to
+`add_fasm_names` together with the finished chip data:
+
+```python
+from fasm_toolkit import PipKind
+from fasm_toolkit.chipdb import Bit, FasmNames, Feature, Pip, Tile, TileType, add_fasm_names
+
+switch = TileType(
+    chip_type="SWITCH",
+    pips={("IN", "OUT"): Pip(kind=PipKind.PROGRAMMABLE, feature="IN.OUT")},
+    sites=[],
+    features=[Feature(name="IN.OUT", bits=[Bit(number=0)])],
+)
+names = FasmNames(
+    known_ids=[],  # the strings of constids.inc, if the generator has that file
+    parts=["my-part"],
+    tile_types={"SWITCH": switch},
+    tiles={(0, 0): Tile(name="X0Y0", tile_type="SWITCH", sites=[])},
+)
+Path("chipdb.bin").write_bytes(add_fasm_names(chip_data, names=names))
+```
+
+Every PIP of a tile type and every tile of the grid must have an entry. A PIP inside a
+site has no FASM name, so its entry is `None`.
+[`examples/03_add_fasm_names.py`](examples/03_add_fasm_names.py) names tiles with sites.
+Rust programs call `with_fasm_names` of the crate
+[`himbaechel-chipdb`](crates/himbaechel-chipdb).
 
 ## Moving from the `fasm` package
 
@@ -294,7 +323,8 @@ present.
 
 The device tests read two small invented chip databases, `tests/data/two-tile.bin` and
 `tests/data/source-first.bin`. The Rust tests describe them in
-`crates/fasm-device/tests/common`. After a change there, write the files again:
+`crates/fasm-device/tests/common`, and `examples/03_add_fasm_names.py` gives the same names
+as the second file. After a change there, write the files again:
 
 ```
 cargo run -p fasm-device --example write_fixtures
