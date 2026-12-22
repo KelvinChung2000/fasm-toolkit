@@ -66,6 +66,33 @@ fn instance_compiles(
 }
 
 #[rstest]
+#[case::option(
+    "attr CLOCK = RISING { a = \"1\", b = \"2\" } # note",
+    "TILE.CLOCK.RISING { a = \"1\", b = \"2\" }\n"
+)]
+#[case::option_with_two_features(
+    "attr LEVEL = \"1.8\" { a = \"1\" }",
+    "TILE.MIX_NAME.L0 { a = \"1\" }\nTILE.MIX_NAME.L1 { a = \"1\" }\n"
+)]
+#[case::option_without_features("attr LEVEL = \"1.0\" { a = \"1\" }", "")]
+#[case::option_twice(
+    "attr CLOCK = RISING { a = \"1\" }\nattr CLOCK = RISING { a = \"2\" }",
+    "TILE.CLOCK.RISING { a = \"1\", a = \"2\" }\n"
+)]
+#[case::word_of_several_statements(
+    "lut TABLE LOW = I0 { a = \"1\" }\nlut TABLE HIGH = I0 { b = \"2\", a = \"1\" }\n\
+     attr TABLE = 8'hCA { c = \"3\" }",
+    "TILE.MIX_NAME.INIT[7:0] = 8'hCA { a = \"1\", b = \"2\", c = \"3\" }\n"
+)]
+fn annotations_go_to_the_lines_of_their_statements(
+    #[values(TWO_TILE, SOURCE_FIRST)] fabric: Names,
+    #[case] statements: &str,
+    #[case] fasm: &str,
+) {
+    fabric.assert_fasm(&mix(statements), fasm);
+}
+
+#[rstest]
 #[case::two_inputs(
     TWO_TILE,
     "SLICEL at SLICE_X3Y0",

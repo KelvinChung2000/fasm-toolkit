@@ -267,7 +267,12 @@ fn a_branch_starts_at_a_name_that_fasmpp_can_write(
 #[case::option_twice("PAD", "FAST\n  FAST", "attr SPEED = FAST\n  attr SPEED = FAST")]
 #[case::two_options_of_one_setting("PAD", "FAST\n  SLOW", "FAST\n  SLOW")]
 #[case::feature_of_two_settings("PAD", "KEEPER", "KEEPER")]
-#[case::annotation("PAD", "FAST { a = \"b\" } # c", "FAST { a = \"b\" } # c")]
+#[case::annotation("PAD", "FAST { a = \"b\" } # c", "attr SPEED = FAST { a = \"b\" } # c")]
+#[case::annotation_of_a_word(
+    "MIX",
+    "INIT[7:0] = 8'h2D { a = \"b\", c = \"d\" }",
+    "attr TABLE = 8'h2D { a = \"b\", c = \"d\" }"
+)]
 #[case::own_comment("PAD", "# a\n  FAST", "# a\n  attr SPEED = FAST")]
 fn line_becomes_a_setting_that_says_the_same(
     #[values(TWO_TILE, SOURCE_FIRST)] fabric: Names,

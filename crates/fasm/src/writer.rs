@@ -53,6 +53,27 @@ impl Display for Annotation {
     }
 }
 
+/// Writes the annotations and the comment of a line, with `gap` before the first of them.
+pub(crate) fn write_end(
+    f: &mut Formatter<'_>,
+    mut gap: &str,
+    annotations: &[Annotation],
+    comment: &Option<String>,
+) -> fmt::Result {
+    if let Some((first, rest)) = annotations.split_first() {
+        write!(f, "{gap}{{ {first}")?;
+        for annotation in rest {
+            write!(f, ", {annotation}")?;
+        }
+        f.write_str(" }")?;
+        gap = " ";
+    }
+    if let Some(comment) = comment {
+        write!(f, "{gap}#{comment}")?;
+    }
+    Ok(())
+}
+
 impl Display for Line {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         let mut gap = "";
@@ -60,18 +81,7 @@ impl Display for Line {
             write!(f, "{set_feature}")?;
             gap = " ";
         }
-        if let Some((first, rest)) = self.annotations.split_first() {
-            write!(f, "{gap}{{ {first}")?;
-            for annotation in rest {
-                write!(f, ", {annotation}")?;
-            }
-            f.write_str(" }")?;
-            gap = " ";
-        }
-        if let Some(comment) = &self.comment {
-            write!(f, "{gap}#{comment}")?;
-        }
-        Ok(())
+        write_end(f, gap, &self.annotations, &self.comment)
     }
 }
 

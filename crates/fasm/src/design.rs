@@ -1,5 +1,5 @@
 use crate::error::ValidationError;
-use crate::model::{Line, Value, ValueFormat};
+use crate::model::{Annotation, Line, Value, ValueFormat};
 use std::iter;
 use std::num::NonZeroU32;
 use std::ops::Range;
@@ -120,6 +120,7 @@ pub enum InstanceStatement {
 pub struct Setting {
     pub name: String,
     pub value: SettingValue,
+    pub annotations: Vec<Annotation>,
     pub comment: Option<String>,
     pub span: Option<Span>,
 }
@@ -168,6 +169,7 @@ pub struct Lut {
     pub name: String,
     pub output: String,
     pub function: Expression,
+    pub annotations: Vec<Annotation>,
     pub comment: Option<String>,
     pub span: Option<Span>,
 }
@@ -548,8 +550,8 @@ equality_without_place! {
     Header { version, name, part, version_comment, design_comment } span;
     LineStatement { line } span;
     Instance { name, site_type, site, comment, statements, closing_comment } span;
-    Setting { name, value, comment } span;
-    Lut { name, output, function, comment } span;
+    Setting { name, value, annotations, comment } span;
+    Lut { name, output, function, annotations, comment } span;
     Net { name, constant, port, fixed, comment, statements, closing_comment } span;
     NetStatement { kind, comment } span;
     Include { path, prefix, comment, included } span;

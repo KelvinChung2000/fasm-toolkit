@@ -4,11 +4,12 @@ use crate::route_reader::{Blocked, Hop, Position, hidden_through, read_step, way
 use crate::words::{Claim, Words, table};
 use crate::{Constant, Device, DeviceError, Fault, PipId, SettingKind, SiteId, WireId};
 use fasm::{
-    Design, Instance, InstanceStatement, Item, Line, Link, Lut, Net, NetStatementKind, Pin,
-    PipName, Port, PortPlace, Route, RouteStart, Setting, SettingValue, Span, Step, Version,
+    Annotation, Design, Instance, InstanceStatement, Item, Line, Link, Lut, Net, NetStatementKind,
+    Pin, PipName, Port, PortPlace, Route, RouteStart, Setting, SettingValue, Span, Step, Version,
     WireName,
 };
 use num_bigint::BigUint;
+use rustc_hash::FxHashMap;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::iter;
@@ -50,7 +51,11 @@ pub(crate) struct FlatDesign<'a> {
     pub(crate) items: Vec<FlatItem<'a>>,
     pub(crate) words: Words<'a>,
     pub(crate) high_inputs: Vec<HighInput<'a>>,
+    pub(crate) annotations: Annotations,
 }
+
+/// The annotations of all settings and equations that give each feature.
+pub(crate) type Annotations = FxHashMap<FeatureId, Vec<Annotation>>;
 
 /// An input of a LUT that must be high for one of its equations to hold.
 pub(crate) struct HighInput<'a> {
@@ -123,6 +128,7 @@ pub(crate) fn flatten<'a>(
         words: Words::new(sources),
         features: HashSet::new(),
         high_inputs: Vec::new(),
+        annotations: Annotations::default(),
     };
     let items = (design.items.iter())
         .filter_map(|item| flattener.item(item))
@@ -131,6 +137,7 @@ pub(crate) fn flatten<'a>(
         items,
         words: flattener.words,
         high_inputs: flattener.high_inputs,
+        annotations: flattener.annotations,
     }
 }
 
@@ -144,6 +151,7 @@ struct Flattener<'a, 'f> {
     /// The features that a setting gives. One that two instances share is written once.
     features: HashSet<FeatureId>,
     high_inputs: Vec<HighInput<'a>>,
+    annotations: Annotations,
 }
 
 /// What a LUT equation gives to the word of its LUT.
@@ -343,6 +351,7 @@ impl<'a> Flattener<'a, '_> {
                         let part = InstancePart::Word(feature);
                         parts.push(Placed { part, span });
                     }
+                    self.annotate(feature, &lut.annotations);
                 }
             }
         }
@@ -382,12 +391,15 @@ impl<'a> Flattener<'a, '_> {
                     }
                     .into());
                 };
-                let features = features.iter();
-                Ok(features
-                    .map(|&index| device.site_feature_id(site, index))
-                    .filter(|&feature| self.features.insert(feature))
-                    .map(InstancePart::Feature)
-                    .collect())
+                let mut parts = Vec::with_capacity(features.len());
+                for &index in features {
+                    let feature = device.site_feature_id(site, index);
+                    self.annotate(feature, &setting.annotations);
+                    if self.features.insert(feature) {
+                        parts.push(InstancePart::Feature(feature));
+                    }
+                }
+                Ok(parts)
             }
             (&SettingKind::Word(index), value) => {
                 let feature = device.site_feature_id(site, index);
@@ -417,10 +429,21 @@ impl<'a> Flattener<'a, '_> {
                 let number = number.value();
                 let claim = Claim::setting(&setting.name, number, width, setting.span.as_ref());
                 let is_first = (self.words).add(feature, claim, Some(number.format), device)?;
+                self.annotate(feature, &setting.annotations);
                 Ok(is_first
                     .then_some(InstancePart::Word(feature))
                     .into_iter()
                     .collect())
+            }
+        }
+    }
+
+    /// Adds `annotations` to those of `feature`, each once.
+    fn annotate(&mut self, feature: FeatureId, annotations: &[Annotation]) {
+        for annotation in annotations {
+            let known = self.annotations.entry(feature).or_default();
+            if !known.contains(annotation) {
+                known.push(annotation.clone());
             }
         }
     }

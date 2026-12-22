@@ -1,5 +1,5 @@
 use crate::FasmValidationError;
-use crate::convert::{LineTypes, read_line};
+use crate::convert::{LineTypes, read_annotations, read_line};
 use fasm::{
     Chain, Comment, Constant, CopyRef, Design, Expression, FileId, Header, Hop, Include, Included,
     Instance, InstanceStatement, Item, LineStatement, Link, Lut, Macro, MacroItem, Net,
@@ -267,7 +267,15 @@ impl<'py> DesignTypes<'py> {
             InstanceStatement::Lut(lut) => {
                 let function = self.expression(&lut.function)?;
                 let (line, file) = place_of(&lut.span);
-                (self.lut).call1((&lut.name, &lut.output, function, &lut.comment, line, file))
+                (self.lut).call1((
+                    &lut.name,
+                    &lut.output,
+                    function,
+                    self.lines.annotations(&lut.annotations)?,
+                    &lut.comment,
+                    line,
+                    file,
+                ))
             }
         })?;
         let (line, file) = place_of(&instance.span);
@@ -293,8 +301,14 @@ impl<'py> DesignTypes<'py> {
             }
         };
         let (line, file) = place_of(&setting.span);
-        self.setting
-            .call1((&setting.name, value, &setting.comment, line, file))
+        self.setting.call1((
+            &setting.name,
+            value,
+            self.lines.annotations(&setting.annotations)?,
+            &setting.comment,
+            line,
+            file,
+        ))
     }
 
     fn expression(&self, function: &Expression) -> PyResult<Bound<'py, PyAny>> {
@@ -552,6 +566,9 @@ impl<'py> DesignTypes<'py> {
             return Ok(InstanceStatement::Setting(Setting {
                 name: source.getattr(intern!(py, "name"))?.extract()?,
                 value: self.read_setting_value(&source.getattr(intern!(py, "value"))?)?,
+                annotations: read_annotations(
+                    source.getattr(intern!(py, "annotations"))?.extract()?,
+                )?,
                 comment: source.getattr(intern!(py, "comment"))?.extract()?,
                 span: read_span(source)?,
             }));
@@ -561,6 +578,9 @@ impl<'py> DesignTypes<'py> {
                 name: source.getattr(intern!(py, "name"))?.extract()?,
                 output: source.getattr(intern!(py, "output"))?.extract()?,
                 function: self.read_expression(&source.getattr(intern!(py, "function"))?)?,
+                annotations: read_annotations(
+                    source.getattr(intern!(py, "annotations"))?.extract()?,
+                )?,
                 comment: source.getattr(intern!(py, "comment"))?.extract()?,
                 span: read_span(source)?,
             }));

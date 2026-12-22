@@ -154,7 +154,7 @@ fn annotation(input: &mut &str) -> ModalResult<Annotation> {
     Ok(Annotation::from_escaped(name, value).expect("the grammar accepts escaped text only"))
 }
 
-fn annotations(input: &mut &str) -> ModalResult<Vec<Annotation>> {
+pub(crate) fn annotations(input: &mut &str) -> ModalResult<Vec<Annotation>> {
     delimited(
         ('{', space0),
         cut_err(separated(1.., annotation, (space0, ',', space0))),

@@ -412,6 +412,10 @@ fn a_definition_moves_with_the_text(#[values(TWO_TILE, SOURCE_FIRST)] fabric: Na
 #[case::site(mix("").replace("MIX_SITE", "§MIX_§SITE"), "Site `MIX_SITE` of type `MIX`, in tile `TILE` of type `KIND`")]
 #[case::options(mix("attr §CLOCK = RISING"), "Setting `CLOCK`: `RISING`, `FALLING`")]
 #[case::number(mix("attr TABLE = §8'h2D"), "Setting `TABLE`: a number of 8 bits")]
+#[case::annotation(
+    mix("attr CLOCK = RISING { cell = §\"u/ff\" }"),
+    "Setting `CLOCK`: `RISING`, `FALLING`"
+)]
 #[case::pip(
     net("outpin \"pad\" Z\npip TILE TWIN0 -> §MEET"),
     "PIP `TILE TWIN0 -> MEET`\n\n```fasm\nTILE.TWIN0>MEET\n```"

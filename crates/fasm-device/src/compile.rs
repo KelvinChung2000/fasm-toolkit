@@ -2,7 +2,8 @@ use crate::device::FeatureId;
 use crate::elaborate::{Elaborated, expand};
 use crate::fault::{Faults, Sources, settled, settled_but_open, sorted};
 use crate::flat::{
-    Driver, FlatItem, FlatNet, HighInput, InstancePart, Placed, Placement, StartWire, flatten,
+    Annotations, Driver, FlatItem, FlatNet, HighInput, InstancePart, Placed, Placement, StartWire,
+    flatten,
 };
 use crate::reserve::{Bound, Reservations, file_of};
 use crate::words::{Claim, Words};
@@ -184,6 +185,7 @@ struct Compiler<'a, 'd> {
     faults: Faults<'a>,
     placement: Placement<'a>,
     words: Words<'a>,
+    annotations: Annotations,
     occupancy: Occupancy<'d>,
     /// `None` in version 1, which does not compare bits.
     bits: Option<Bits<'a>>,
@@ -410,14 +412,22 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
             }
             InstancePart::Feature(feature) => {
                 self.set_bits(feature, &BigUint::from(1u8), span);
-                self.device.enabled(feature).into()
+                self.annotated(feature, self.device.enabled(feature))
             }
             InstancePart::Word(feature) => {
                 let word = self.words.set_feature(feature, self.device);
                 let value = self.words.value(feature).clone();
                 self.set_bits(feature, &value, span);
-                word.into()
+                self.annotated(feature, word)
             }
+        }
+    }
+
+    /// The one line of a feature that settings and equations give, with their annotations.
+    fn annotated(&mut self, feature: FeatureId, set_feature: SetFeature) -> Line {
+        Line {
+            annotations: self.annotations.remove(&feature).unwrap_or_default(),
+            ..set_feature.into()
         }
     }
 
@@ -603,6 +613,7 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
             faults: Faults::new(sources),
             placement: Placement::default(),
             words: Words::new(sources),
+            annotations: Annotations::default(),
             occupancy: Occupancy::new(device),
             bits: (checks == Version::V2).then(|| Bits::new(sources)),
             nets: Vec::new(),
@@ -616,6 +627,7 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
         }
         let flat = flatten(design, device, &compiler.placement, &mut compiler.faults);
         compiler.words = flat.words;
+        compiler.annotations = flat.annotations;
         let stamp = (design.header.as_ref())
             .filter(|header| header.version == Version::V2)
             .map(|header| part_stamp(&header.part));

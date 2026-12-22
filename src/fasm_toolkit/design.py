@@ -12,7 +12,7 @@ from loguru import logger
 
 from fasm_toolkit import _native
 from fasm_toolkit.device import Constant, PipName
-from fasm_toolkit.model import FasmLine, ValueFormat
+from fasm_toolkit.model import Annotation, FasmLine, ValueFormat
 
 
 class Version(IntEnum):
@@ -59,6 +59,7 @@ class Setting:
 
     name: str
     value: str | Number
+    annotations: tuple[Annotation, ...] = ()
     comment: str | None = None
     line: int | None = field(default=None, compare=False)
     file: int = field(default=0, compare=False)
@@ -112,6 +113,7 @@ class Lut:
     name: str
     output: str
     function: Expression
+    annotations: tuple[Annotation, ...] = ()
     comment: str | None = None
     line: int | None = field(default=None, compare=False)
     file: int = field(default=0, compare=False)

@@ -63,6 +63,7 @@ fn a_partial_statement_tells_what_it_needs(
 #[case::name_of_an_instance("inst \"a")]
 #[case::after_the_site("inst \"a\" MIX at X ")]
 #[case::comment("route \"a\" O -> # W")]
+#[case::annotation("attr A = B { c")]
 #[case::fault_before_it("route \"a\" -> ")]
 #[case::wire_after_a_gap("route \"a\" O ~> T")]
 fn nothing_is_wanted(#[case] text: &str) {

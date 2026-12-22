@@ -190,7 +190,7 @@ impl Upgrader<'_> {
 
     /// The setting that says the same as `line`, if there is exactly one.
     fn setting(&self, line: &Line, site: SiteId) -> Option<Setting> {
-        let feature = (line.set_feature.as_ref()).filter(|_| line.annotations.is_empty())?;
+        let feature = line.set_feature.as_ref()?;
         let id = (self.device.find_feature(&full(feature, site, self.device))).expect(CHECKED);
         let mut found = self.device.settings(site).iter().flat_map(|setting| {
             let options = match &setting.value {
@@ -225,6 +225,7 @@ impl Upgrader<'_> {
         Some(Setting {
             name: setting.name.clone(),
             value,
+            annotations: line.annotations.clone(),
             comment: line.comment.clone(),
             span: None,
         })

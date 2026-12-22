@@ -5,6 +5,7 @@ use crate::design::{
     Step, Version, WireName,
 };
 use crate::design_parser::is_name;
+use crate::writer::write_end;
 use std::fmt::{self, Display, Formatter};
 
 impl Display for Version {
@@ -315,8 +316,14 @@ impl Display for InstanceStatement {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {
             Self::Line(statement) => statement.line.fmt(f),
-            Self::Setting(setting) => write!(f, "{setting}{}", after(&setting.comment)),
-            Self::Lut(lut) => write!(f, "{lut}{}", after(&lut.comment)),
+            Self::Setting(setting) => {
+                write!(f, "{setting}")?;
+                write_end(f, " ", &setting.annotations, &setting.comment)
+            }
+            Self::Lut(lut) => {
+                write!(f, "{lut}")?;
+                write_end(f, " ", &lut.annotations, &lut.comment)
+            }
         }
     }
 }

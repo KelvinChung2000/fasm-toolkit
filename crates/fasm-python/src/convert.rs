@@ -95,22 +95,23 @@ impl<'py> LineTypes<'py> {
         self.new_tuple.call1((&self.annotation, fields))
     }
 
+    pub fn annotations(&self, annotations: &[Annotation]) -> PyResult<Bound<'py, PyTuple>> {
+        let annotations: Vec<_> = annotations
+            .iter()
+            .map(|annotation| self.annotation(annotation))
+            .collect::<PyResult<_>>()?;
+        PyTuple::new(self.line.py(), annotations)
+    }
+
     pub fn line(&self, line: &Line) -> PyResult<Bound<'py, PyAny>> {
         let set_feature = line
             .set_feature
             .as_ref()
             .map(|set_feature| self.set_feature(set_feature))
             .transpose()?;
-        let annotations = if line.annotations.is_empty() {
-            None
-        } else {
-            let annotations: Vec<_> = line
-                .annotations
-                .iter()
-                .map(|annotation| self.annotation(annotation))
-                .collect::<PyResult<_>>()?;
-            Some(PyTuple::new(self.line.py(), annotations)?)
-        };
+        let annotations = (!line.annotations.is_empty())
+            .then(|| self.annotations(&line.annotations))
+            .transpose()?;
         let fields = (set_feature, annotations, line.comment.as_deref());
         self.new_tuple.call1((&self.line, fields))
     }
@@ -204,6 +205,10 @@ pub fn read_annotation((name, escaped): (String, String)) -> PyResult<Annotation
         .map_err(|error| FasmValidationError::new_err(error.to_string()))
 }
 
+pub fn read_annotations(annotations: Vec<(String, String)>) -> PyResult<Vec<Annotation>> {
+    annotations.into_iter().map(read_annotation).collect()
+}
+
 /// Reads a `FasmLine` to write it.
 pub fn read_line<'py>(types: &LineTypes<'py>, source: &Bound<'py, PyAny>) -> PyResult<Line> {
     type Parts<'py> = (
@@ -215,14 +220,9 @@ pub fn read_line<'py>(types: &LineTypes<'py>, source: &Bound<'py, PyAny>) -> PyR
     let set_feature = set_feature
         .map(|set_feature| read_feature(types, &set_feature)?.written(&set_feature))
         .transpose()?;
-    let annotations = annotations
-        .unwrap_or_default()
-        .into_iter()
-        .map(read_annotation)
-        .collect::<PyResult<_>>()?;
     Ok(Line {
         set_feature,
-        annotations,
+        annotations: read_annotations(annotations.unwrap_or_default())?,
         comment,
     })
 }

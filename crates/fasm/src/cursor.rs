@@ -49,7 +49,7 @@ fn part_of_name(input: &mut &str) -> ModalResult<()> {
 }
 
 fn part_of_value(input: &mut &str) -> ModalResult<()> {
-    (take_till(0.., '#'), eof).void().parse_next(input)
+    (take_till(0.., ['#', '{']), eof).void().parse_next(input)
 }
 
 fn part_of_step(input: &mut &str) -> ModalResult<()> {

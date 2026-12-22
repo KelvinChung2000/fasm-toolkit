@@ -162,6 +162,10 @@ network.
   output with fewer inputs has the entries where the other inputs are low, if the other equation
   does not depend on those inputs. That equation holds while they are high, so `compile` rejects
   a net at such an input unless it is a `vcc` net.
+- An `attr` or `lut` may have annotations before its comment, such as
+  `attr AFFMUX = O6 { cell = "u/ff" }`. `compile` writes them on each FASM line that the statement
+  gives. A line that several statements give has the annotations of all of them, each once.
+  An option without features gives no line, so its annotations are not written.
 - Any other line is FASM. Its feature name leaves out the tile and site prefix.
 - A site name may have dots, such as `X1Y2.A`.
 - Plain FASM lines are allowed anywhere outside a net.
@@ -363,8 +367,8 @@ fasm-toolkit upgrade blinky.fasmpp --chipdb chipdb.bin > blinky2.fasmpp
 ```
 
 It writes one `route` for each sink. A line of an instance becomes an `attr` if exactly one
-setting says the same. LUT numbers do not become equations. Comments stay. `upgrade` fails if the
-design has a fault, also one that version 1 does not look for, such as two features that
+setting says the same. LUT numbers do not become equations. Comments and annotations stay. `upgrade`
+fails if the design has a fault, also one that version 1 does not look for, such as two features that
 disagree on a bit. A file of version 2 gets the same form. An `include` line stays, and the
 file that it names does not change.
 

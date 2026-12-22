@@ -1,6 +1,7 @@
 """FASM++ parsing and compilation."""
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -8,6 +9,7 @@ from conftest import EXAMPLES, example
 from typer.testing import CliRunner
 
 from fasm_toolkit import (
+    Annotation,
     Constant,
     Design,
     DesignError,
@@ -245,6 +247,24 @@ def test_version_2_statements_become_typed_items() -> None:
         ),
     )
     assert design.to_string() == _VERSION_2
+
+
+@pytest.mark.parametrize("comment", [None, " note"])
+@pytest.mark.parametrize(
+    "statement",
+    [Setting("A", "B"), Setting("A", Number(1)), Lut("L", "O", Input("A1"))],
+)
+def test_annotations_of_a_statement_survive_the_text(
+    statement: Setting | Lut, comment: str | None
+) -> None:
+    annotations = (Annotation("cell", r"u\"ff"), Annotation("b", "2"))
+    statement = replace(statement, annotations=annotations, comment=comment)
+    instance = Instance("i", "S", "X", statements=(statement,))
+    design = Design(header=Header(Version.V2, "d", "p"), items=(instance,))
+    text = design.to_string()
+    assert r' { cell = "u\"ff", b = "2" }' in text
+    assert parse_design(text) == design
+    assert design != parse_design(text.replace(', b = "2"', ""))
 
 
 def test_version_2_statements_keep_their_lines() -> None:

@@ -1,10 +1,10 @@
 use fasm::Expression::{self, And, Not, Or, Xor};
 use fasm::{
-    Chain, Comment, Constant, CopyRef, Design, Header, Hop, Include, Instance, InstanceStatement,
-    Item, Link, Lut, Macro, MacroItem, Net, NetStatement, NetStatementKind, Number, ParseError,
-    Pin, PipName, Placement, Port, PortPlace, PortRef, PortSlice, Reserve, ReserveKind, Route,
-    RouteStart, Setting, SettingValue, Span, Step, ValidationError, Value, ValueFormat, Version,
-    WireName, is_name, is_site_name, parse, parse_design,
+    Annotation, Chain, Comment, Constant, CopyRef, Design, Header, Hop, Include, Instance,
+    InstanceStatement, Item, Link, Lut, Macro, MacroItem, Net, NetStatement, NetStatementKind,
+    Number, ParseError, Pin, PipName, Placement, Port, PortPlace, PortRef, PortSlice, Reserve,
+    ReserveKind, Route, RouteStart, Setting, SettingValue, Span, Step, ValidationError, Value,
+    ValueFormat, Version, WireName, is_name, is_site_name, parse, parse_design,
 };
 use rstest::rstest;
 
@@ -231,6 +231,7 @@ fn version_2_statements_become_typed_items() {
                     InstanceStatement::Setting(Setting {
                         name: "AFFMUX".into(),
                         value: SettingValue::Option("O6".into()),
+                        annotations: vec![],
                         comment: None,
                         span: None,
                     }),
@@ -238,6 +239,7 @@ fn version_2_statements_become_typed_items() {
                         name: "ALUT".into(),
                         output: "O6".into(),
                         function: Not(input("A1")),
+                        annotations: vec![],
                         comment: Some(" not".into()),
                         span: None,
                     }),
@@ -606,11 +608,36 @@ fn setting_survives_the_text(#[case] text: &str, #[case] name: &str, #[case] val
     let expected = InstanceStatement::Setting(Setting {
         name: name.into(),
         value,
+        annotations: vec![],
         comment: None,
         span: None,
     });
     assert_eq!(only_instance_statement(&text), expected);
     assert_eq!(parse_design(&text).unwrap().to_string(), text);
+}
+
+#[rstest]
+#[case::option("attr A = B")]
+#[case::number("attr A = 4'h1")]
+#[case::equation("lut L O = ~A | B")]
+fn annotations_survive_the_text(
+    #[case] statement: &str,
+    #[values("", " # note")] comment: &str,
+    #[values("{x=\"1\",y=\"a\\\"b\"}", "  { x = \"1\" , y = \"a\\\"b\" }")] written: &str,
+) {
+    let [first, second] = [("x", "1"), ("y", "a\"b")].map(|(n, t)| Annotation::from_text(n, t));
+    let text = in_instance(V2, &format!("{statement}{written}{comment}"));
+    let read = only_instance_statement(&text);
+    let (InstanceStatement::Setting(Setting { annotations, .. })
+    | InstanceStatement::Lut(Lut { annotations, .. })) = &read
+    else {
+        panic!("{text}")
+    };
+    assert_eq!(*annotations, [first.clone(), second.clone()]);
+    let expected = in_instance(V2, &format!("{statement} {{ {first}, {second} }}{comment}"));
+    assert_eq!(parse_design(&text).unwrap().to_string(), expected);
+    let bare = in_instance(V2, &format!("{statement}{comment}"));
+    assert_ne!(only_instance_statement(&bare), read);
 }
 
 #[rstest]
@@ -623,6 +650,10 @@ fn setting_survives_the_text(#[case] text: &str, #[case] name: &str, #[case] val
 #[case::bare_dot(
     "attr A = 1.0",
     "'.' at line 5, column 13, expected the end of the line"
+)]
+#[case::open_annotations(
+    "attr A = B { x = \"1\"",
+    "end of line at line 5, column 23, expected `,` or `}`"
 )]
 #[case::lut_without_an_output("lut A = A1", "'=' at line 5, column 9, expected a name")]
 #[case::empty_function(

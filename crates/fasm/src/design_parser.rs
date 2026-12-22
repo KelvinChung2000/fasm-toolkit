@@ -5,8 +5,10 @@ use crate::design::{
     Reserve, ReserveKind, Route, RouteStart, Setting, SettingValue, Span, Step, Version, WireName,
 };
 use crate::error::{ParseError, ValidationError};
+use crate::model::Annotation;
 use crate::parser::{
-    ValueText, expected, identifier, is_word, number, parse_line, syntax_error, unexpected, value,
+    ValueText, annotations, expected, identifier, is_word, number, parse_line, syntax_error,
+    unexpected, value,
 };
 use std::ops::Range;
 use winnow::ascii::{digit1, line_ending, space0, space1};
@@ -798,9 +800,18 @@ fn parse_header(source: &mut Source<'_>, first: &SourceLine<'_>) -> Result<Heade
     })
 }
 
+/// `statement` and the annotations after it.
+fn annotated<'s, T>(
+    statement: impl FnMut(&mut &'s str) -> ModalResult<T>,
+) -> impl FnMut(&mut &'s str) -> ModalResult<(T, Vec<Annotation>)> {
+    let annotations = opt(preceded(space0, annotations)).map(Option::unwrap_or_default);
+    let mut parser = (statement, annotations);
+    move |input| parser.parse_next(input)
+}
+
 fn parse_setting(line: &SourceLine<'_>) -> Result<Setting, ParseError> {
-    let statement = line.statement(setting)?;
-    let (name, text) = statement.value;
+    let statement = line.statement(annotated(setting))?;
+    let ((name, text), annotations) = statement.value;
     let value = text.validate().map_err(|error| ParseError::Invalid {
         line: line.number,
         error,
@@ -808,18 +819,20 @@ fn parse_setting(line: &SourceLine<'_>) -> Result<Setting, ParseError> {
     Ok(Setting {
         name,
         value,
+        annotations,
         comment: statement.comment,
         span: Some(statement.span),
     })
 }
 
 fn parse_lut(line: &SourceLine<'_>) -> Result<Lut, ParseError> {
-    let statement = line.statement(lut)?;
-    let (name, output, function) = statement.value;
+    let statement = line.statement(annotated(lut))?;
+    let ((name, output, function), annotations) = statement.value;
     Ok(Lut {
         name,
         output,
         function,
+        annotations,
         comment: statement.comment,
         span: Some(statement.span),
     })
