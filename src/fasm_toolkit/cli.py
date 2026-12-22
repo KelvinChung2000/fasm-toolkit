@@ -12,14 +12,13 @@ from typing import Annotated
 import typer
 from loguru import logger
 
-from fasm_toolkit._native import compile_text
+from fasm_toolkit._native import Device, compile_text
 from fasm_toolkit.compiler import DesignError, Diagnostic, Occupancy, occupy
-from fasm_toolkit.design import Design, parse_design_file
-from fasm_toolkit.device import Device, NodeId, PinDirection, PipId, PipKind
+from fasm_toolkit.design import parse_design_file
+from fasm_toolkit.device import NodeId, PinDirection, PipId, PipKind
 from fasm_toolkit.errors import FasmError, FasmValidationError
 from fasm_toolkit.lift import lift_design
 from fasm_toolkit.parser import parse_file
-from fasm_toolkit.prjxray import PrjxrayDevice
 from fasm_toolkit.router import find_routes
 
 app = typer.Typer(
@@ -45,15 +44,14 @@ VerboseOpt = Annotated[
         help="Increase log verbosity to stderr (-v for info, -vv for debug).",
     ),
 ]
-DatabaseOpt = Annotated[
+ChipdbOpt = Annotated[
     Path,
     typer.Option(
         exists=True,
-        file_okay=False,
-        help="Family directory of a prjxray-db checkout, such as artix7.",
+        dir_okay=False,
+        help="nextpnr-himbaechel chip database with FASM names.",
     ),
 ]
-PartOpt = Annotated[str, typer.Option(help="Part, such as xc7a35tcsg324-1.")]
 TileArg = Annotated[str, typer.Argument(help="Tile, such as INT_R_X41Y50.")]
 WireArg = Annotated[str, typer.Argument(help="Wire in the tile, such as IMUX1.")]
 
@@ -135,27 +133,20 @@ def _report(file: Path, faults: tuple[Diagnostic, ...], *, as_json: bool) -> Non
         typer.echo(f"{place}: {fault}", err=True)
 
 
-def _open_design(file: Path, *, database: Path) -> tuple[Design, PrjxrayDevice]:
-    """Return the design and the device that its header names."""
-    design = parse_design_file(file)
-    if design.header is None:
-        raise FasmValidationError("no design statement names a part")
-    return design, PrjxrayDevice.load(database, part=design.header.part)
-
-
 @app.command(name="compile")
 def compile_command(
     file: Annotated[
         Path, typer.Argument(exists=True, dir_okay=False, help="FASM++ file to read.")
     ],
-    database: DatabaseOpt,
+    chipdb: ChipdbOpt,
     as_json: Annotated[
         bool, typer.Option("--json", help="Write the faults to stderr as JSON.")
     ] = False,
 ) -> None:
     """Compile a FASM++ design to FASM, or list every fault in it."""
     try:
-        text = compile_text(file.read_text(encoding="utf-8"), database=database)
+        device = Device.open(chipdb)
+        text = compile_text(file.read_text(encoding="utf-8"), device=device)
     except DesignError as exc:
         _report(file, exc.diagnostics, as_json=as_json)
         raise typer.Exit(code=1) from exc
@@ -168,16 +159,22 @@ def compile_command(
 @app.command()
 def lift(
     file: FileArg,
-    database: DatabaseOpt,
-    part: PartOpt,
+    chipdb: ChipdbOpt,
+    part: Annotated[
+        str | None,
+        typer.Option(
+            help="Part of the FASM. Needed if the chip database serves more than one."
+        ),
+    ] = None,
     name: Annotated[
         str, typer.Option(help="Name of the design in the FASM++ file.")
     ] = "top",
 ) -> None:
     """Lift FASM that nextpnr wrote to a FASM++ design."""
     with _exit_on_fasm_error():
-        device = PrjxrayDevice.load(database, part=part)
-        text = lift_design(parse_file(file), device=device, name=name).to_string()
+        device = Device.open(chipdb)
+        design = lift_design(parse_file(file), device=device, name=name, part=part)
+        text = design.to_string()
     typer.echo(text, nl=False)
 
 
@@ -189,28 +186,24 @@ def _print_pips(device: Device, pips: tuple[PipId, ...]) -> None:
         typer.echo(f"pip {device.pip_name(pip)}{note}")
 
 
-def _open_node(
-    database: Path, *, part: str, tile: str, wire: str
-) -> tuple[Device, NodeId]:
-    device = PrjxrayDevice.load(database, part=part)
+def _open_node(chipdb: Path, *, tile: str, wire: str) -> tuple[Device, NodeId]:
+    device = Device.open(chipdb)
     return device, device.node(device.wire(tile=device.tile(tile), name=wire))
 
 
 @query_app.command()
-def downhill(
-    tile: TileArg, wire: WireArg, database: DatabaseOpt, part: PartOpt
-) -> None:
+def downhill(tile: TileArg, wire: WireArg, chipdb: ChipdbOpt) -> None:
     """List the PIPs that a wire can drive, in every tile that its node crosses."""
     with _exit_on_fasm_error():
-        device, node = _open_node(database, part=part, tile=tile, wire=wire)
+        device, node = _open_node(chipdb, tile=tile, wire=wire)
         _print_pips(device, device.downhill(node))
 
 
 @query_app.command()
-def uphill(tile: TileArg, wire: WireArg, database: DatabaseOpt, part: PartOpt) -> None:
+def uphill(tile: TileArg, wire: WireArg, chipdb: ChipdbOpt) -> None:
     """List the PIPs that can drive a wire, in every tile that its node crosses."""
     with _exit_on_fasm_error():
-        device, node = _open_node(database, part=part, tile=tile, wire=wire)
+        device, node = _open_node(chipdb, tile=tile, wire=wire)
         _print_pips(device, device.uphill(node))
 
 
@@ -234,10 +227,7 @@ def route(
     source_pin: Annotated[str, typer.Argument(help="Its output pin, such as AQ.")],
     sink_site: Annotated[str, typer.Argument(help="Site to reach.")],
     sink_pin: Annotated[str, typer.Argument(help="Its input pin, such as A3.")],
-    database: DatabaseOpt,
-    part: Annotated[
-        str | None, typer.Option(help="Part to search, as if it were empty.")
-    ] = None,
+    chipdb: ChipdbOpt,
     design: Annotated[
         Path | None,
         typer.Option(
@@ -251,19 +241,15 @@ def route(
 ) -> None:
     """List routes with the fewest PIPs from an output pin to an input pin.
 
-    With --design, a route starts anywhere that the net already reaches. Delays are
-    not known. The clock network is not searched.
+    With --design, a route starts anywhere that the net already reaches. Without it,
+    the device is empty. Delays are not known. The clock network is not searched.
     """
-    if (part is None) == (design is None):
-        raise typer.BadParameter("give either --part or --design")
     with _exit_on_fasm_error():
-        if design is not None:
-            parsed, device = _open_design(design, database=database)
-            occupancy = occupy(parsed, device=device)
-        else:
-            assert part is not None
-            device = PrjxrayDevice.load(database, part=part)
+        device = Device.open(chipdb)
+        if design is None:
             occupancy = Occupancy(device)
+        else:
+            occupancy = occupy(parse_design_file(design), device=device)
         source = _pin_node(
             device, site=source_site, pin=source_pin, direction=PinDirection.OUTPUT
         )

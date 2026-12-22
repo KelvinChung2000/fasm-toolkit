@@ -1,12 +1,10 @@
 """FASM++ parsing and compilation."""
 
 import json
-import lzma
-import os
 from pathlib import Path
 
 import pytest
-from conftest import DATA_DIR, EXAMPLES, example
+from conftest import EXAMPLES, example
 from typer.testing import CliRunner
 
 from fasm_toolkit import (
@@ -21,15 +19,11 @@ from fasm_toolkit import (
     Net,
     Pin,
     Pip,
-    PrjxrayDevice,
     compile_design,
     parse_design,
-    parse_design_file,
     parse_string,
 )
 from fasm_toolkit.cli import app
-
-_DATABASE = os.environ.get("PRJXRAY_ARTIX7_DB")
 
 _DESIGN = """\
 fasmpp 1
@@ -168,6 +162,14 @@ def test_faulty_design_does_not_compile(
         compile_design(parse_design(_DESIGN.replace(old, new, 1)), device=device)
 
 
+def test_part_must_be_one_that_the_device_serves(source_first: Device) -> None:
+    header = 'fasmpp 1\ndesign "top" part "{}"\n'
+    compile_design(parse_design(header.format("part-b")), device=source_first)
+    fault = "targets part-1, but the device serves part-a, part-b"
+    with pytest.raises(DesignError, match=fault):
+        compile_design(parse_design(header.format("part-1")), device=source_first)
+
+
 def test_one_missing_pip_is_one_fault(device: Device) -> None:
     text = _DESIGN.replace("  pip INT_X0Y0 A -> B\n", "")
     with pytest.raises(DesignError) as caught:
@@ -251,9 +253,9 @@ def test_every_fault_is_listed(device: Device) -> None:
     assert [fault.line for fault in caught.value.diagnostics] == [4, 12]
 
 
-def test_cli_compile(database: Path, tmp_path: Path) -> None:
+def test_cli_compile(chipdb: Path, tmp_path: Path) -> None:
     path = tmp_path / "demo.fasmpp"
-    command = ["compile", str(path), "--database", str(database)]
+    command = ["compile", str(path), "--chipdb", str(chipdb)]
     path.write_text(_DESIGN, encoding="utf-8")
     assert CliRunner().invoke(app, command).stdout == _FASM
 
@@ -294,11 +296,11 @@ def test_cli_compile(database: Path, tmp_path: Path) -> None:
     ],
 )
 def test_cli_compile_writes_faults_as_json(
-    database: Path, tmp_path: Path, old: str, new: str, faults: list[dict[str, object]]
+    chipdb: Path, tmp_path: Path, old: str, new: str, faults: list[dict[str, object]]
 ) -> None:
     path = tmp_path / "demo.fasmpp"
     path.write_text(_DESIGN.replace(old, new), encoding="utf-8")
-    command = ["compile", str(path), "--database", str(database), "--json"]
+    command = ["compile", str(path), "--chipdb", str(chipdb), "--json"]
     result = CliRunner().invoke(app, command)
     assert result.exit_code == 1
     assert result.stdout == ""
@@ -312,25 +314,13 @@ def test_cli_compile_writes_faults_as_json(
         ("uphill", "CLK_IN", "pip INT_X0Y0 LUT_OUT -> CLK_IN  # always\n"),
     ],
 )
-def test_cli_query(database: Path, direction: str, wire: str, expected: str) -> None:
-    options = ["--database", str(database), "--part", "part-1"]
-    command = ["query", direction, "INT_X0Y0", wire, *options]
+def test_cli_query(chipdb: Path, direction: str, wire: str, expected: str) -> None:
+    command = ["query", direction, "INT_X0Y0", wire, "--chipdb", str(chipdb)]
     assert CliRunner().invoke(app, command).stdout == expected
 
 
-def test_cli_query_rejects_an_unknown_wire(database: Path) -> None:
-    options = ["--database", str(database), "--part", "part-1"]
-    result = CliRunner().invoke(app, ["query", "uphill", "INT_X0Y0", "TYPO", *options])
+def test_cli_query_rejects_an_unknown_wire(chipdb: Path) -> None:
+    command = ["query", "uphill", "INT_X0Y0", "TYPO", "--chipdb", str(chipdb)]
+    result = CliRunner().invoke(app, command)
     assert result.exit_code == 1
     assert "no wire 'TYPO'" in result.stderr
-
-
-@pytest.mark.skipif(_DATABASE is None, reason="PRJXRAY_ARTIX7_DB is not set")
-def test_blinky_compiles_to_the_bits_of_nextpnr() -> None:
-    assert _DATABASE is not None
-    design = parse_design_file(DATA_DIR / "blinky.fasmpp")
-    assert design.header is not None
-    device = PrjxrayDevice.load(Path(_DATABASE), part=design.header.part)
-    reference = DATA_DIR / "openxc7" / "blinky-digilent-arty.fasm.xz"
-    expected = parse_string(lzma.decompress(reference.read_bytes()).decode())
-    assert compile_design(design, device=device).canonical() == expected.canonical()

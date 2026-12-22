@@ -98,11 +98,12 @@ net "r_count[0]" {
 }
 ```
 
-Names come from a [prjxray-db](https://github.com/openXC7/prjxray-db) checkout:
+```
+fasm-toolkit compile design.fasmpp --chipdb chipdb.bin > design.fasm
+```
 
-```
-fasm-toolkit compile design.fasmpp --database prjxray-db/artix7 > design.fasm
-```
+`--chipdb` takes a [chip database](#chip-databases) that lists the FASM names of the
+device.
 
 `compile` lists every fault with its line and writes nothing if it finds one. It
 rejects an unknown name, a site used twice, a wire with two drivers and a pin or
@@ -113,10 +114,10 @@ writes the faults and suggestions to stderr as JSON.
 `lift` makes a FASM++ design from the FASM that nextpnr writes:
 
 ```
-fasm-toolkit lift top.fasm --part xc7a35tcsg324-1 --database prjxray-db/artix7 \
-  > top.fasmpp
+fasm-toolkit lift top.fasm --chipdb chipdb.bin > top.fasmpp
 ```
 
+If the chip database serves more than one part, name the part with `--part`.
 Compiling it gives the same bits. A net that passes through a LUT becomes one net per
 driver, called `net@site.pin`. `lift` adds the PIPs without bits that nextpnr leaves
 out between a net and its driver. Instances take the names of their sites.
@@ -125,32 +126,57 @@ out between a net and its driver. Instances take the names of their sites.
 node crosses. Each result is a statement that a net can hold:
 
 ```
-fasm-toolkit query downhill INT_R_X41Y50 LOGIC_OUTS4 \
-  --part xc7a35tcsg324-1 --database prjxray-db/artix7
-fasm-toolkit query uphill INT_R_X41Y50 IMUX1 \
-  --part xc7a35tcsg324-1 --database prjxray-db/artix7
+fasm-toolkit query downhill INT_R_X41Y50 LOGIC_OUTS4 --chipdb chipdb.bin
+fasm-toolkit query uphill INT_R_X41Y50 IMUX1 --chipdb chipdb.bin
 ```
 
 `query route` lists routes with the fewest PIPs from an output pin to an input pin:
 
 ```
 fasm-toolkit query route SLICE_X64Y54 AQ SLICE_X65Y51 B2 \
-  --design top.fasmpp --database prjxray-db/artix7
+  --design top.fasmpp --chipdb chipdb.bin
 ```
 
 It avoids the wires and sites that the design uses and starts anywhere that the net
-already reaches. To move a route, delete its PIPs first. Use `--part` in place of
-`--design` to search an empty device. Fewest PIPs does not mean lowest delay. The clock
-network and routes through LUTs are not searched.
+already reaches. To move a route, delete its PIPs first. Leave out `--design` to search
+an empty device. Fewest PIPs does not mean lowest delay. The clock network and routes
+through LUTs are not searched.
 
 - Feature names inside `inst` leave out the tile and site prefix.
 - A `gnd` or `vcc` net, such as `net "zero" gnd {`, starts at tie-off sites and has
   no `outpin`.
-- A PIP may pass through `OLOGIC`, `ILOGIC` or `BUFHCE`, and `compile` adds the
-  features that the site needs. It rejects other routes through a site.
+- A PIP may pass through a site. `compile` adds the features that the chip database
+  lists for that route, and rejects a route without them.
 - Plain FASM lines are allowed anywhere outside a net.
 
 [tests/data/blinky.fasmpp](tests/data/blinky.fasmpp) is a complete design.
+
+## Chip databases
+
+A device comes from one file: a chip database of
+[nextpnr-himbaechel](https://github.com/YosysHQ/nextpnr/tree/master/himbaechel) with FASM
+names. The chip data gives the wires, PIPs and nodes. A FASM section at the end of the
+file gives the names of tiles, sites, pins and features.
+
+**No published generator writes FASM names yet.** A chip database without them is
+rejected. The Rust crate [`himbaechel-chipdb`](crates/himbaechel-chipdb) adds them with
+`with_fasm_section`.
+
+```python
+from pathlib import Path
+
+from fasm_toolkit import Device
+
+device = Device.open(Path("chipdb.bin"))
+print(device.parts)  # the parts that the chip database serves
+node = device.node(device.wire(tile=device.tile("INT_R_X41Y50"), name="IMUX1"))
+for pip in device.uphill(node):
+    print(device.pip_name(pip), device.kind(pip).name)
+```
+
+`device.configuration(pip)` returns the features that switch a PIP on, and raises an
+error if they are not known.
+`compile_design`, `lift_design`, `occupy` and `find_routes` take the same `Device`.
 
 ## Moving from the `fasm` package
 
@@ -265,9 +291,13 @@ The parity tests in `tests/test_parity.py` compare output against a reference
 `fasm` checkout in a sibling `../fasm` directory and are skipped when it is not
 present.
 
-Three tests run only when `PRJXRAY_ARTIX7_DB` names the `artix7` directory of a
-[prjxray-db](https://github.com/openXC7/prjxray-db) checkout. They resolve every
-feature of two Artix-7 designs and compile `tests/data/blinky.fasmpp`.
+The device tests read two small invented chip databases, `tests/data/two-tile.bin` and
+`tests/data/source-first.bin`. The Rust tests describe them in
+`crates/fasm-device/tests/common`. After a change there, write the files again:
+
+```
+cargo run -p fasm-device --example write_fixtures
+```
 
 `tests/test_openxc7_designs.py` compares output on 13 real designs with digests
 recorded from the `fasm` package, so it needs no checkout. It takes about 70 s and

@@ -1,4 +1,0 @@
-INT.C.B always
-INT.B.VCC default
-INT.C.A hint
-INT.CLK_IN.LUT_OUT always

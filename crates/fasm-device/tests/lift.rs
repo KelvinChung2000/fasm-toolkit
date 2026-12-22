@@ -41,7 +41,7 @@ fn device() -> Device {
 
 #[rstest]
 fn nextpnr_fasm_becomes_instances_and_nets(device: Device) {
-    let lifted = lift(&fasm::parse(FASM).unwrap(), &device, "top").unwrap();
+    let lifted = lift(&fasm::parse(FASM).unwrap(), &device, "top", None).unwrap();
     assert_eq!(lifted.design.to_string(), FASMPP);
     assert_eq!(lifted.warnings, []);
 }
@@ -89,7 +89,7 @@ fn routing_group(
     #[case] undriven_pips: usize,
 ) {
     let lines = fasm::parse(&format!("# routing for net n\n{features}")).unwrap();
-    let lifted = lift(&lines, &device, "top").unwrap();
+    let lifted = lift(&lines, &device, "top", None).unwrap();
     let text = lifted.design.to_string();
     let start = statements
         .iter()
@@ -115,7 +115,37 @@ fn routing_group(
 #[rstest]
 fn fasm_without_net_comments_is_rejected(device: Device) {
     let lines = fasm::parse("INT_X0Y0.B.A\n").unwrap();
-    assert_eq!(lift(&lines, &device, "top").unwrap_err(), LiftError::NoNets);
+    assert_eq!(
+        lift(&lines, &device, "top", None).unwrap_err(),
+        LiftError::NoNets
+    );
+}
+
+#[rstest]
+#[case::the_only_part(two_tile::file(), None, Ok("part-1"))]
+#[case::first_of_two(source_first::file(), Some("part-a"), Ok("part-a"))]
+#[case::second_of_two(source_first::file(), Some("part-b"), Ok("part-b"))]
+#[case::not_given(
+    source_first::file(),
+    None,
+    Err("the device serves part-a, part-b. Pass one of them as the part")
+)]
+#[case::unknown(
+    two_tile::file(),
+    Some("other"),
+    Err("the device has no part 'other'. It serves part-1")
+)]
+fn header_names_a_part_of_the_device(
+    #[case] file: Vec<u8>,
+    #[case] part: Option<&str>,
+    #[case] expected: Result<&str, &str>,
+) {
+    let device = Device::from_bytes(&file).unwrap();
+    let lines = fasm::parse("# routing for net n\n").unwrap();
+    let written = lift(&lines, &device, "top", part)
+        .map(|lifted| lifted.design.header.unwrap().part)
+        .map_err(|error| error.to_string());
+    assert_eq!(written, expected.map(str::to_owned).map_err(str::to_owned));
 }
 
 #[test]
@@ -128,7 +158,7 @@ X1Y0.A.INIT[15:0] = 16'h8000
 X0Y0.Q.OUT
 X1Y0.IN.I0
 ";
-    let lifted = lift(&fasm::parse(fasm).unwrap(), &device, "top").unwrap();
+    let lifted = lift(&fasm::parse(fasm).unwrap(), &device, "top", Some("part-a")).unwrap();
     assert_eq!(
         lifted.design.to_string(),
         r#"fasmpp 1

@@ -1,4 +1,4 @@
-use crate::{DeviceError, PinDirection, PipKind, SitePin, Sites, Target, Unsupported};
+use crate::{DeviceError, PinDirection, PipKind, Repr, SitePin, Sites, Target, Unsupported};
 use fasm::{Constant, Design, Driver, Header, Instance, Item, Line, Net, Pin, Pip};
 use indexmap::IndexMap;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -10,6 +10,10 @@ const NET_COMMENT: &str = " routing for net ";
 pub enum LiftError {
     #[error("no '#{NET_COMMENT}' comment names a net. Pass FASM that nextpnr wrote")]
     NoNets,
+    #[error("the device serves {}. Pass one of them as the part", .parts.join(", "))]
+    PartNotGiven { parts: Vec<String> },
+    #[error("the device has no part {}. It serves {}", Repr(.part), .parts.join(", "))]
+    UnknownPart { part: String, parts: Vec<String> },
     #[error(transparent)]
     Device(#[from] DeviceError),
 }
@@ -296,11 +300,33 @@ impl<D: Sites> Lifter<'_, D> {
     }
 }
 
+fn design_part<D: Sites>(device: &D, part: Option<&str>) -> Result<String, LiftError> {
+    let parts = device.parts();
+    match (part, parts) {
+        (Some(part), _) if parts.iter().any(|served| served == part) => Ok(part.to_owned()),
+        (Some(part), _) => Err(LiftError::UnknownPart {
+            part: part.to_owned(),
+            parts: parts.to_vec(),
+        }),
+        (None, [only]) => Ok(only.clone()),
+        (None, _) => Err(LiftError::PartNotGiven {
+            parts: parts.to_vec(),
+        }),
+    }
+}
+
 /// The FASM++ design `name` that compiles to the bits of `lines`.
 ///
 /// nextpnr's `# routing for net` comments name the nets. A net that passes through a
-/// LUT becomes one net per driver, called `net@site.pin`.
-pub fn lift<D: Sites>(lines: &[Line], device: &D, name: &str) -> Result<Lifted, LiftError> {
+/// LUT becomes one net per driver, called `net@site.pin`. `part` may be `None` only if
+/// the device serves one part.
+pub fn lift<D: Sites>(
+    lines: &[Line],
+    device: &D,
+    name: &str,
+    part: Option<&str>,
+) -> Result<Lifted, LiftError> {
+    let part = design_part(device, part)?;
     let mut lifter = Lifter {
         device,
         features: HashMap::new(),
@@ -350,7 +376,7 @@ pub fn lift<D: Sites>(lines: &[Line], device: &D, name: &str) -> Result<Lifted, 
         design: Design {
             header: Some(Header {
                 name: name.to_owned(),
-                part: device.part().to_owned(),
+                part,
             }),
             items,
         },

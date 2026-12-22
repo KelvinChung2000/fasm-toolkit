@@ -1,7 +1,5 @@
 """Lifting nextpnr FASM to FASM++."""
 
-import lzma
-import os
 from pathlib import Path
 
 import pytest
@@ -10,21 +8,15 @@ from typer.testing import CliRunner
 
 from fasm_toolkit import (
     Device,
-    FasmFile,
     FasmValidationError,
-    PipId,
-    PipKind,
-    PrjxrayDevice,
+    Header,
+    UnknownNameError,
     compile_design,
     lift_design,
     parse_design,
-    parse_design_file,
     parse_string,
 )
 from fasm_toolkit.cli import app
-
-_DATABASE = os.environ.get("PRJXRAY_ARTIX7_DB")
-_PART = "xc7a35tcsg324-1"
 
 _HEADER = 'fasmpp 1\ndesign "top" part "part-1"\n'
 
@@ -63,11 +55,52 @@ def test_nextpnr_fasm_becomes_instances_and_nets(device: Device) -> None:
     assert design.to_string() == _FASMPP
 
 
-def test_cli_lift(database: Path, tmp_path: Path) -> None:
+@pytest.mark.parametrize("options", [[], ["--part", "part-1"]])
+def test_cli_lift(chipdb: Path, tmp_path: Path, options: list[str]) -> None:
     path = tmp_path / "top.fasm"
     path.write_text(_FASM, encoding="utf-8")
-    command = ["lift", str(path), "--database", str(database), "--part", "part-1"]
+    command = ["lift", str(path), "--chipdb", str(chipdb), *options]
     assert CliRunner().invoke(app, command).stdout == _FASMPP
+
+
+def test_lifted_design_compiles_to_the_same_fasm(source_first: Device) -> None:
+    text = """\
+X0Y0.A.FF.ENABLE
+X1Y0.A.INIT[15:0] = 16'h8000
+X0Y0.Q.OUT
+X1Y0.IN.I0
+"""
+    file = parse_string(text.replace("X0Y0.Q", "# routing for net q\nX0Y0.Q"))
+    design = lift_design(file, device=source_first, name="top", part="part-b")
+    assert design.header == Header(name="top", part="part-b")
+    compiled = compile_design(design, device=source_first)
+    assert compiled.canonical() == parse_string(text).canonical()
+
+
+@pytest.mark.parametrize(
+    ("part", "error", "message"),
+    [
+        (None, FasmValidationError, "serves part-a, part-b. Pass one of them"),
+        ("part-1", UnknownNameError, "no part 'part-1'. It serves part-a, part-b"),
+    ],
+)
+def test_part_of_the_fasm_must_be_known(
+    source_first: Device, part: str | None, error: type[Exception], message: str
+) -> None:
+    file = parse_string("# routing for net n\n")
+    with pytest.raises(error, match=message):
+        lift_design(file, device=source_first, name="top", part=part)
+
+
+def test_cli_lift_asks_for_one_of_two_parts(
+    source_first_chipdb: Path, tmp_path: Path
+) -> None:
+    path = tmp_path / "top.fasm"
+    path.write_text(_FASM, encoding="utf-8")
+    command = ["lift", str(path), "--chipdb", str(source_first_chipdb)]
+    result = CliRunner().invoke(app, command)
+    assert result.exit_code == 1
+    assert "the device serves part-a, part-b" in result.stderr
 
 
 @pytest.mark.parametrize(
@@ -142,40 +175,11 @@ def test_fasm_without_net_comments_is_rejected(device: Device) -> None:
         _HEADER,
         'A # note\nB = 1 { x = "y" }\n\nnet "a\\\\\\"b" gnd {\n}\n\nC\nD\n',
         _FASMPP,
+        (DATA_DIR / "blinky.fasmpp").read_text(encoding="utf-8"),
     ],
+    ids=["feature", "header", "every line", "small design", "blinky"],
 )
 def test_written_design_parses_to_the_same_design(text: str) -> None:
     design = parse_design(text)
     assert parse_design(design.to_string()) == design
     assert design.to_string() == text
-
-
-def _nextpnr_fasm(name: str) -> FasmFile:
-    path = DATA_DIR / "openxc7" / f"{name}.fasm.xz"
-    return parse_string(lzma.decompress(path.read_bytes()).decode())
-
-
-@pytest.mark.skipif(_DATABASE is None, reason="PRJXRAY_ARTIX7_DB is not set")
-def test_blinky_lifts_to_the_example() -> None:
-    assert _DATABASE is not None
-    device = PrjxrayDevice.load(Path(_DATABASE), part=_PART)
-    file = _nextpnr_fasm("blinky-digilent-arty")
-    design = lift_design(file, device=device, name="blinky")
-    assert design == parse_design_file(DATA_DIR / "blinky.fasmpp")
-
-
-@pytest.mark.skipif(_DATABASE is None, reason="PRJXRAY_ARTIX7_DB is not set")
-def test_sonata_lifts_and_compiles_to_the_same_bits() -> None:
-    assert _DATABASE is not None
-    device = PrjxrayDevice.load(Path(_DATABASE), part=_PART)
-    file = _nextpnr_fasm("sonata-linux")
-    design = lift_design(file, device=device, name="sonata")
-    assert parse_design(design.to_string()) == design
-
-    original = set(file.canonical().features())
-    compiled = set(compile_design(design, device=device).canonical().features())
-    assert original <= compiled
-    for feature in compiled - original:
-        pip = device.resolve(feature)
-        assert isinstance(pip, int)
-        assert device.kind(PipId(pip)) in (PipKind.ALWAYS, PipKind.DEFAULT)

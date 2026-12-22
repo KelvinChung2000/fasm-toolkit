@@ -1,10 +1,8 @@
-"""The typed interface through which tools read device data."""
+"""The IDs, enums and records that :class:`~fasm_toolkit.Device` takes and gives."""
 
 from dataclasses import dataclass
 from enum import Enum, auto
-from typing import NewType, Protocol
-
-from fasm_toolkit.model import FasmFeature
+from typing import NewType
 
 TileId = NewType("TileId", int)
 WireId = NewType("WireId", int)
@@ -32,7 +30,7 @@ class PipKind(Enum):
     HINT = auto()
     """A router hint that two outputs carry the same value, without bits."""
     UNDOCUMENTED = auto()
-    """The device has the PIP, but the database has no feature for it."""
+    """The device has the PIP, but the chip database has no feature for it."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,118 +76,3 @@ class PipName:
     def __str__(self) -> str:
         """Return the PIP as a FASM++ file writes it."""
         return f"{self.tile} {self.source} -> {self.destination}"
-
-
-class Device(Protocol):
-    """One device. An unknown name raises :class:`~fasm_toolkit.UnknownNameError`."""
-
-    @property
-    def part(self) -> str:
-        """The part, such as ``xc7a35tcsg324-1``."""
-        ...
-
-    def tile(self, name: str) -> TileId:
-        """Return the tile called ``name``."""
-        ...
-
-    def wire(self, *, tile: TileId, name: str) -> WireId:
-        """Return the wire called ``name`` in ``tile``."""
-        ...
-
-    def pip(self, *, source: WireId, destination: WireId) -> PipId:
-        """Return the PIP from ``source`` to ``destination``.
-
-        Each direction of a bidirectional PIP has its own ID.
-        """
-        ...
-
-    def kind(self, pip: PipId) -> PipKind:
-        """Return how ``pip`` is configured."""
-        ...
-
-    def feature(self, pip: PipId) -> FasmFeature:
-        """Return the feature that names ``pip``.
-
-        Raises :class:`~fasm_toolkit.UndocumentedPipError` if it has none.
-        """
-        ...
-
-    def resolve(self, feature: FasmFeature) -> PipId | TileFeature:
-        """Return what ``feature`` configures. Every addressed bit must exist."""
-        ...
-
-    def endpoints(self, pip: PipId) -> tuple[WireId, WireId]:
-        """Return the source and destination of ``pip``."""
-        ...
-
-    def node(self, wire: WireId) -> NodeId:
-        """Return the node of ``wire``. Wires joined across tiles share a node."""
-        ...
-
-    def downhill(self, node: NodeId) -> tuple[PipId, ...]:
-        """Return the PIPs that ``node`` can drive, in every tile it crosses."""
-        ...
-
-    def uphill(self, node: NodeId) -> tuple[PipId, ...]:
-        """Return the PIPs that can drive ``node``, in every tile it crosses."""
-        ...
-
-    def pip_name(self, pip: PipId) -> PipName:
-        """Return the tile and wires that name ``pip``."""
-        ...
-
-    def pins(self, node: NodeId) -> tuple[SitePin, ...]:
-        """Return the site pins on ``node``."""
-        ...
-
-    def tie_off(self, wire: WireId) -> Constant | None:
-        """Return the constant that a tie-off site drives onto ``wire``, if any."""
-        ...
-
-    def site(self, name: str) -> SiteId:
-        """Return the site called ``name``, such as ``SLICE_X64Y50``."""
-        ...
-
-    def site_name(self, site: SiteId) -> str:
-        """Return the name of ``site``, such as ``SLICE_X64Y50``."""
-        ...
-
-    def site_type(self, site: SiteId) -> str:
-        """Return the type of ``site``, such as ``SLICEM``."""
-        ...
-
-    def pin(self, *, site: SiteId, name: str) -> WireId:
-        """Return the wire at the pin called ``name`` of ``site``."""
-        ...
-
-    def site_feature(self, *, site: SiteId, name: str) -> str:
-        """Return the full name of the feature that ``site`` calls ``name``.
-
-        Raises :class:`~fasm_toolkit.UnsupportedSiteError` for a site type whose
-        prefix is not known.
-        """
-        ...
-
-    def find_site_feature(self, name: str) -> SiteFeature | None:
-        """Return the site feature with the full name ``name``, if a site has it."""
-        ...
-
-    def site_through(self, pip: PipId) -> SiteId | None:
-        """Return the site that ``pip`` passes through, if any."""
-        ...
-
-    def is_clock_pip(self, pip: PipId) -> bool:
-        """Return whether ``pip`` may need more than its ``configuration``.
-
-        The global clock network has features that switch on whole rows or
-        columns, such as ``HCLK_R_X103Y78.ENABLE_BUFFER.HCLK_CK_BUFHCLK0``.
-        """
-        ...
-
-    def configuration(self, pip: PipId) -> tuple[FasmFeature, ...]:
-        """Return the features that switch ``pip`` on.
-
-        Raises :class:`~fasm_toolkit.UnsupportedSiteError` if ``pip`` passes
-        through a site in a way whose features are not known.
-        """
-        ...

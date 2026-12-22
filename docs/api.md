@@ -66,12 +66,15 @@
 
 ## Devices
 
+A device comes from a nextpnr-himbaechel chip database that has FASM names. No published
+generator writes these names yet, and a chip database without them is rejected.
+
 ```{eval-rst}
-.. automodule:: fasm_toolkit.device
+.. autoclass:: fasm_toolkit.Device
    :members:
 
-.. autoclass:: fasm_toolkit.prjxray.PrjxrayDevice
-   :members: load
+.. automodule:: fasm_toolkit.device
+   :members:
 ```
 
 ## Errors

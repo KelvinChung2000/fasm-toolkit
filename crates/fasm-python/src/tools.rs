@@ -1,26 +1,25 @@
 use crate::convert::read_line;
 use crate::design::DesignTypes;
-use crate::device::{DeviceTypes, PyPrjxrayDevice, device_error};
+use crate::device::{DeviceTypes, PyDevice, UnknownNameError, device_error};
 use crate::{FasmValidationError, parse_error};
 use fasm::Design;
 use fasm_device::{
-    DesignError, LiftError, LiftWarning, Occupancy, RouteSearch, compile, lift, occupy,
+    DesignError, Device, LiftError, LiftWarning, NodeId, Occupancy, PipId, RouteSearch, Unroutable,
+    WireId, compile, lift, occupy,
 };
-use fasm_prjxray::{NodeId, PipId, PrjxrayDevice};
 use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyTuple};
 use self_cell::self_cell;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 pyo3::import_exception!(fasm_toolkit.errors, UnroutableError);
 
-type DeviceOccupancy<'a> = Occupancy<'a, PrjxrayDevice>;
+type DeviceOccupancy<'a> = Occupancy<'a, Device>;
 
 self_cell!(
     struct OccupancyCell {
-        owner: Arc<PrjxrayDevice>,
+        owner: Arc<Device>,
         #[covariant]
         dependent: DeviceOccupancy,
     }
@@ -55,7 +54,7 @@ fn design_error(py: Python<'_>, error: &DesignError) -> PyResult<PyErr> {
     ))
 }
 
-fn compiled(py: Python<'_>, design: &Design, device: &PrjxrayDevice) -> PyResult<Vec<fasm::Line>> {
+fn compiled(py: Python<'_>, design: &Design, device: &Device) -> PyResult<Vec<fasm::Line>> {
     let compiled = py.detach(|| compile(design, device));
     compiled.or_else(|error| Err(design_error(py, &error)?))
 }
@@ -65,7 +64,7 @@ fn compiled(py: Python<'_>, design: &Design, device: &PrjxrayDevice) -> PyResult
 #[pyo3(signature = (design, *, device))]
 pub fn compile_design<'py>(
     design: &Bound<'py, PyAny>,
-    device: &Bound<'py, PyPrjxrayDevice>,
+    device: &Bound<'py, PyDevice>,
 ) -> PyResult<Bound<'py, PyTuple>> {
     let py = design.py();
     let types = DesignTypes::load(py)?;
@@ -76,26 +75,26 @@ pub fn compile_design<'py>(
     PyTuple::new(py, lines)
 }
 
-/// Compile FASM++ text to FASM text on the part that its header names.
+/// Compile FASM++ text, whose header names a part, to FASM text.
 #[pyfunction]
-#[pyo3(signature = (text, *, database))]
-pub fn compile_text(py: Python<'_>, text: &str, database: PathBuf) -> PyResult<String> {
+#[pyo3(signature = (text, *, device))]
+pub fn compile_text(text: &str, device: &Bound<'_, PyDevice>) -> PyResult<String> {
+    let py = device.py();
     let design = py
         .detach(|| fasm::parse_design(text))
         .map_err(parse_error)?;
-    let Some(header) = &design.header else {
+    if design.header.is_none() {
         return Err(FasmValidationError::new_err(
             "no design statement names a part",
         ));
-    };
-    let device = PyPrjxrayDevice::load(py, database, &header.part)?;
-    Ok(fasm::to_text(compiled(py, &design, &device.device)?))
+    }
+    Ok(fasm::to_text(compiled(py, &design, &device.get().device)?))
 }
 
 /// What a design uses of a device.
 #[pyclass(frozen, module = "fasm_toolkit._native", name = "Occupancy")]
 pub struct PyOccupancy {
-    device: Py<PyPrjxrayDevice>,
+    device: Py<PyDevice>,
     cell: Arc<OccupancyCell>,
 }
 
@@ -103,7 +102,7 @@ pub struct PyOccupancy {
 impl PyOccupancy {
     /// An empty occupancy of ``device``.
     #[new]
-    fn new(device: Bound<'_, PyPrjxrayDevice>) -> Self {
+    fn new(device: Bound<'_, PyDevice>) -> Self {
         let owner = device.get().device.clone();
         Self {
             cell: Arc::new(OccupancyCell::new(owner, |device| Occupancy::new(device))),
@@ -112,7 +111,7 @@ impl PyOccupancy {
     }
 
     #[getter]
-    fn device(&self, py: Python<'_>) -> Py<PyPrjxrayDevice> {
+    fn device(&self, py: Python<'_>) -> Py<PyDevice> {
         self.device.clone_ref(py)
     }
 
@@ -121,7 +120,7 @@ impl PyOccupancy {
     fn drivers<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         let drivers = PyDict::new(py);
         for (node, driver) in &self.cell.borrow_dependent().drivers {
-            drivers.set_item(u64::from(*node), driver.to_string())?;
+            drivers.set_item(node.0.raw(), driver.to_string())?;
         }
         Ok(drivers)
     }
@@ -131,7 +130,7 @@ impl PyOccupancy {
     fn sites<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         let sites = PyDict::new(py);
         for (site, instance) in &self.cell.borrow_dependent().sites {
-            sites.set_item(u32::from(*site), instance)?;
+            sites.set_item(site.0, instance)?;
         }
         Ok(sites)
     }
@@ -141,15 +140,15 @@ impl PyOccupancy {
     fn reached<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         let reached = PyDict::new(py);
         for (root, nodes) in &self.cell.borrow_dependent().reached {
-            let nodes: Vec<u64> = nodes.iter().copied().map(u64::from).collect();
-            reached.set_item(u64::from(*root), pyo3::types::PySet::new(py, nodes)?)?;
+            let nodes: Vec<u64> = nodes.iter().map(|node| node.0.raw()).collect();
+            reached.set_item(root.0.raw(), pyo3::types::PySet::new(py, nodes)?)?;
         }
         Ok(reached)
     }
 
     /// Whether a net could add ``pip`` without a new fault.
     fn is_free(&self, pip: u64) -> bool {
-        self.cell.borrow_dependent().is_free(PipId::from(pip))
+        self.cell.borrow_dependent().is_free(PipId::from_raw(pip))
     }
 }
 
@@ -158,7 +157,7 @@ impl PyOccupancy {
 #[pyo3(signature = (design, *, device))]
 pub fn occupy_design(
     design: &Bound<'_, PyAny>,
-    device: &Bound<'_, PyPrjxrayDevice>,
+    device: &Bound<'_, PyDevice>,
 ) -> PyResult<PyOccupancy> {
     let py = design.py();
     let design = DesignTypes::load(py)?.read_design(design)?;
@@ -187,7 +186,7 @@ impl PyRoutes {
             py.detach(|| routes.lock().expect("no route search panicked").next())
         });
         route
-            .map(|route| PyTuple::new(py, route.into_iter().map(u64::from)))
+            .map(|route| PyTuple::new(py, route.into_iter().map(PipId::raw)))
             .transpose()
     }
 }
@@ -201,11 +200,11 @@ pub fn find_routes(
     occupancy: &Bound<'_, PyOccupancy>,
     max_pips: usize,
 ) -> PyResult<PyRoutes> {
-    let (source, sink) = (NodeId::from(source), NodeId::from(sink));
+    let [source, sink] = [source, sink].map(|node| NodeId(WireId::from_raw(node)));
     let cell = RoutesCell::try_new(occupancy.get().cell.clone(), |cell| {
         let search = RouteSearch::new(source, sink, cell.borrow_dependent(), max_pips)?;
         let routes: Box<dyn Iterator<Item = Vec<PipId>> + Send + '_> = Box::new(search.routes());
-        Ok::<_, fasm_device::Unroutable>(Mutex::new(routes))
+        Ok::<_, Unroutable>(Mutex::new(routes))
     });
     let cell = cell.map_err(|unroutable| UnroutableError::new_err(unroutable.to_string()))?;
     Ok(PyRoutes { cell })
@@ -216,11 +215,12 @@ type LiftedDesign<'py> = (Bound<'py, PyAny>, Vec<(String, usize)>);
 
 /// Lift nextpnr FASM lines to a design and the nets left as plain lines.
 #[pyfunction(name = "lift")]
-#[pyo3(signature = (lines, *, device, name))]
+#[pyo3(signature = (lines, *, device, name, part))]
 pub fn lift_lines<'py>(
     lines: &Bound<'py, PyAny>,
-    device: &Bound<'py, PyPrjxrayDevice>,
+    device: &Bound<'py, PyDevice>,
     name: &str,
+    part: Option<&str>,
 ) -> PyResult<LiftedDesign<'py>> {
     let py = lines.py();
     let types = DesignTypes::load(py)?;
@@ -229,9 +229,12 @@ pub fn lift_lines<'py>(
         .collect::<PyResult<_>>()?;
     let device = &device.get().device;
     let lifted = py
-        .detach(|| lift(&read, device.as_ref(), name))
+        .detach(|| lift(&read, device.as_ref(), name, part))
         .map_err(|error| match error {
-            LiftError::NoNets => FasmValidationError::new_err(error.to_string()),
+            LiftError::NoNets | LiftError::PartNotGiven { .. } => {
+                FasmValidationError::new_err(error.to_string())
+            }
+            LiftError::UnknownPart { .. } => UnknownNameError::new_err(error.to_string()),
             LiftError::Device(error) => device_error(error),
         })?;
     let warnings = (lifted.warnings.into_iter())
@@ -241,7 +244,7 @@ pub fn lift_lines<'py>(
 }
 
 pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
-    module.add_class::<PyPrjxrayDevice>()?;
+    module.add_class::<PyDevice>()?;
     module.add_class::<PyOccupancy>()?;
     module.add_class::<PyRoutes>()?;
     module.add_function(wrap_pyfunction!(compile_design, module)?)?;

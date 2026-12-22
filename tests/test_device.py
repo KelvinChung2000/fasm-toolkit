@@ -1,11 +1,8 @@
-"""Devices read from a Project X-Ray database."""
+"""Devices read from a chip database."""
 
-import lzma
-import os
 from pathlib import Path
 
 import pytest
-from conftest import DATA_DIR
 
 from fasm_toolkit import (
     Constant,
@@ -14,15 +11,12 @@ from fasm_toolkit import (
     FasmFeature,
     PinDirection,
     PipKind,
-    PrjxrayDevice,
     TileFeature,
     UndocumentedPipError,
     UnknownNameError,
     UnsupportedSiteError,
     parse_string,
 )
-
-_DATABASE = os.environ.get("PRJXRAY_ARTIX7_DB")
 
 
 @pytest.mark.parametrize(
@@ -44,21 +38,21 @@ def test_pip_feature_resolves_to_the_same_pip(
         source=device.wire(tile=tile, name=source),
         destination=device.wire(tile=tile, name=destination),
     )
-    feature = device.feature(pip)
+    (feature,) = device.configuration(pip)
     assert device.kind(pip) is kind
     assert feature == FasmFeature(f"INT_X0Y0.{destination}.{source}")
     assert device.resolve(feature) == pip
 
 
-def test_undocumented_pip_has_no_feature(device: Device) -> None:
+def test_undocumented_pip_has_no_configuration(device: Device) -> None:
     tile = device.tile("INT_X0Y0")
     pip = device.pip(
         source=device.wire(tile=tile, name="VCC"),
         destination=device.wire(tile=tile, name="C"),
     )
     assert device.kind(pip) is PipKind.UNDOCUMENTED
-    with pytest.raises(UndocumentedPipError, match=r"INT_X0Y0\.C\.VCC"):
-        device.feature(pip)
+    with pytest.raises(UndocumentedPipError, match="INT_X0Y0 VCC -> C"):
+        device.configuration(pip)
 
 
 @pytest.mark.parametrize(
@@ -108,26 +102,32 @@ def test_unknown_feature_is_rejected(device: Device, text: str, message: str) ->
 
 
 @pytest.mark.parametrize(
-    ("file", "row"),
-    [("ppips_int.db", "INT.C.B sometimes\n"), ("segbits_int.db", "OTHER.B.A 00_01\n")],
+    ("kept", "message"),
+    [
+        (slice(0), "too small"),
+        (slice(8, None), "magic"),
+        (slice(-8), "no FASM section"),
+    ],
+    ids=["empty", "no chip data", "no FASM section"],
 )
-def test_malformed_database_is_rejected(database: Path, file: str, row: str) -> None:
-    (database / file).write_text(row, encoding="utf-8")
-    with pytest.raises(DeviceDatabaseError, match=file):
-        PrjxrayDevice.load(database, part="part-1")
+def test_malformed_chipdb_is_rejected(
+    chipdb: Path, tmp_path: Path, kept: slice, message: str
+) -> None:
+    path = tmp_path / "chipdb.bin"
+    path.write_bytes(chipdb.read_bytes()[kept])
+    with pytest.raises(DeviceDatabaseError, match=f"{path}.*{message}"):
+        Device.open(path)
 
 
-def test_unknown_pip_direction_is_rejected(database: Path) -> None:
-    path = database / "tile_type_INT.json"
-    text = path.read_text(encoding="utf-8")
-    path.write_text(text.replace('"is_directional": "0"', '"is_directional": 0'))
-    with pytest.raises(DeviceDatabaseError, match="is_directional"):
-        PrjxrayDevice.load(database, part="part-1")
+def test_missing_chipdb_is_an_os_error(tmp_path: Path) -> None:
+    path = tmp_path / "chipdb.bin"
+    with pytest.raises(FileNotFoundError, match=str(path)):
+        Device.open(path)
 
 
-def test_unknown_part_is_rejected(database: Path) -> None:
-    with pytest.raises(UnknownNameError, match="no part 'other'"):
-        PrjxrayDevice.load(database, part="other")
+def test_device_lists_its_parts(device: Device, source_first: Device) -> None:
+    assert device.parts == ("part-1",)
+    assert source_first.parts == ("part-a", "part-b")
 
 
 @pytest.mark.parametrize(
@@ -223,13 +223,6 @@ def test_site_feature_is_found_by_its_full_name(
     assert expected == (found and (device.site_name(found.site), found.name))
 
 
-def test_pin_without_a_direction_is_rejected(database: Path) -> None:
-    path = database / "tile_type_INT.json"
-    path.write_text(path.read_text(encoding="utf-8").replace('"cap"', '"x"'))
-    with pytest.raises(DeviceDatabaseError, match="cap or a res"):
-        PrjxrayDevice.load(database, part="part-1")
-
-
 def test_unknown_site_names_are_rejected(device: Device) -> None:
     with pytest.raises(UnknownNameError, match="no site"):
         device.site("SLICE_X9Y9")
@@ -277,16 +270,3 @@ def test_unknown_route_through_is_rejected(device: Device) -> None:
     )
     with pytest.raises(UnsupportedSiteError, match="SLICE_X3Y0 from A1 to A"):
         device.configuration(pip)
-
-
-@pytest.mark.skipif(_DATABASE is None, reason="PRJXRAY_ARTIX7_DB is not set")
-@pytest.mark.parametrize("design", ["blinky-digilent-arty", "sonata-linux"])
-def test_every_feature_of_a_design_resolves(design: str) -> None:
-    assert _DATABASE is not None
-    device = PrjxrayDevice.load(Path(_DATABASE), part="xc7a35tcsg324-1")
-    path = DATA_DIR / "openxc7" / f"{design}.fasm.xz"
-    features = parse_string(lzma.decompress(path.read_bytes()).decode()).features()
-    for feature in features:
-        target = device.resolve(feature)
-        if not isinstance(target, TileFeature):
-            assert device.feature(target).name == feature.name

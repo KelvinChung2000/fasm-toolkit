@@ -9,6 +9,7 @@ from importlib.metadata import version
 from loguru import logger
 
 from fasm_toolkit._merge import merge_features
+from fasm_toolkit._native import Device
 from fasm_toolkit.compiler import (
     DesignError,
     Diagnostic,
@@ -28,7 +29,6 @@ from fasm_toolkit.design import (
 )
 from fasm_toolkit.device import (
     Constant,
-    Device,
     NodeId,
     PinDirection,
     PipId,
@@ -70,7 +70,6 @@ from fasm_toolkit.model import (
     ValueFormat,
 )
 from fasm_toolkit.parser import parse_file, parse_string
-from fasm_toolkit.prjxray import PrjxrayDevice
 from fasm_toolkit.router import Route, find_routes
 
 __all__ = [
@@ -103,7 +102,6 @@ __all__ = [
     "PipId",
     "PipKind",
     "PipName",
-    "PrjxrayDevice",
     "Route",
     "Selection",
     "SiteFeature",

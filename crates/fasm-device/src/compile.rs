@@ -29,11 +29,18 @@ impl Display for WireDriver {
     }
 }
 
+fn served(parts: &[String]) -> String {
+    match parts {
+        [part] => format!("is {part}"),
+        _ => format!("serves {}", parts.join(", ")),
+    }
+}
+
 /// One fault in a design. The text matches fasm-toolkit's Python messages.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum Fault {
-    #[error("the design targets {design}, but the device is {device}")]
-    WrongPart { design: String, device: String },
+    #[error("the design targets {design}, but the device {}", served(.parts))]
+    WrongPart { design: String, parts: Vec<String> },
     #[error(transparent)]
     Device(#[from] DeviceError),
     #[error("site {site} is a {actual}, not a {expected}")]
@@ -437,11 +444,11 @@ impl<'a, 'd, D: Sites> Compiler<'a, 'd, D> {
 
     fn start(design: &'a Design, device: &'d D) -> Result<(Self, Vec<Line>), DesignError> {
         if let Some(header) = &design.header
-            && header.part != device.part()
+            && !device.parts().contains(&header.part)
         {
             let fault = Fault::WrongPart {
                 design: header.part.clone(),
-                device: device.part().to_owned(),
+                parts: device.parts().to_vec(),
             };
             return Err(DesignError {
                 diagnostics: vec![Diagnostic { fault, span: None }],

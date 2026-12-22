@@ -1,33 +1,21 @@
 """Finding routes between pins."""
 
-import os
-from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from conftest import DATA_DIR
 from typer.testing import CliRunner
 
 from fasm_toolkit import (
-    Design,
     DesignError,
     Device,
-    Instance,
-    Net,
     NodeId,
-    Pin,
-    Pip,
-    PrjxrayDevice,
+    Occupancy,
     UnroutableError,
-    compile_design,
     find_routes,
     occupy,
     parse_design,
-    parse_design_file,
 )
 from fasm_toolkit.cli import app
-
-_DATABASE = os.environ.get("PRJXRAY_ARTIX7_DB")
 
 _INSTANCES = 'inst "a" SLICEL at SLICE_X2Y0 {\n}\ninst "b" SLICEL at SLICE_X3Y0 {\n}\n'
 _HEADER = 'fasmpp 1\ndesign "top" part "part-1"\n'
@@ -89,16 +77,19 @@ def test_unroutable_sink_is_rejected(
         _routes(device, design=design, source=source, sink=sink, max_pips=max_pips)
 
 
-def test_clock_tiles_are_not_searched(database: Path) -> None:
-    for path in [p for p in database.rglob("*") if p.is_file()]:
-        text = f"\n{path.read_text(encoding='utf-8')}"
-        text = text.replace('"INT"', '"CLK_INT"').replace("\nINT.", "\nCLK_INT.")
-        path.unlink()
-        name = path.name.replace("INT", "CLK_INT").replace("int", "clk_int")
-        path.with_name(name).write_text(text[1:], encoding="utf-8")
-    device = PrjxrayDevice.load(database, part="part-1")
+def test_pip_that_needs_other_tiles_is_not_searched(source_first: Device) -> None:
+    tile = source_first.tile("X0Y0")
+    source, sink = (
+        source_first.wire(tile=tile, name=name) for name in ("SPINE", "CLK")
+    )
+    assert source_first.is_clock_pip(source_first.pip(source=source, destination=sink))
     with pytest.raises(UnroutableError, match="outside the clock network"):
-        _routes(device, design="", source="A", sink="C")
+        find_routes(
+            source=source_first.node(source),
+            sink=source_first.node(sink),
+            occupancy=Occupancy(source_first),
+            max_pips=10,
+        )
 
 
 def test_design_with_a_wrong_name_is_not_searched(device: Device) -> None:
@@ -113,7 +104,7 @@ def test_design_with_a_wrong_name_is_not_searched(device: Device) -> None:
     [
         (
             ["SLICE_X2Y0", "AQ", "SLICE_X3Y0", "AX"],
-            ["--part", "part-1"],
+            [],
             0,
             "# route 1, 1 PIP(s)\npip INT_X0Y0 A -> C  # hint\n",
         ),
@@ -135,11 +126,10 @@ def test_design_with_a_wrong_name_is_not_searched(device: Device) -> None:
             1,
             "not an input",
         ),
-        (["SLICE_X2Y0", "AQ", "SLICE_X3Y0", "AX"], [], 2, "give either"),
     ],
 )
 def test_cli_route(
-    database: Path,
+    chipdb: Path,
     tmp_path: Path,
     pins: list[str],
     options: list[str],
@@ -148,50 +138,8 @@ def test_cli_route(
 ) -> None:
     path = tmp_path / "top.fasmpp"
     path.write_text(f"{_HEADER}{_INSTANCES}{_NET}", encoding="utf-8")
-    command = ["query", "route", *pins, "--database", str(database)]
+    command = ["query", "route", *pins, "--chipdb", str(chipdb)]
     command += [str(path) if option == "FILE" else option for option in options]
     result = CliRunner().invoke(app, command)
     assert result.exit_code == exit_code
     assert output in result.output
-
-
-def _without_pips(design: Design, net: Net) -> Design:
-    items = (replace(n, pips=()) if n is net else n for n in design.items)
-    return replace(design, items=tuple(items))
-
-
-@pytest.mark.skipif(_DATABASE is None, reason="PRJXRAY_ARTIX7_DB is not set")
-def test_rerouted_blinky_needs_no_more_pips_than_nextpnr() -> None:
-    assert _DATABASE is not None
-    design = parse_design_file(DATA_DIR / "blinky.fasmpp")
-    assert design.header is not None
-    device = PrjxrayDevice.load(Path(_DATABASE), part=design.header.part)
-    sites = {i.name: i.site for i in design.items if isinstance(i, Instance)}
-
-    def node(pin: Pin) -> NodeId:
-        return device.node(
-            device.pin(site=device.site(sites[pin.instance]), name=pin.name)
-        )
-
-    nets = [
-        net
-        for net in design.items
-        if isinstance(net, Net) and isinstance(net.source, Pin) and len(net.sinks) == 1
-        if not any(pip.tile.startswith("CLK_") for pip in net.pips)
-    ]
-    assert len(nets) == 30
-    for net in nets:
-        assert isinstance(net.source, Pin)
-        route = next(
-            find_routes(
-                source=node(net.source),
-                sink=node(net.sinks[0]),
-                occupancy=occupy(_without_pips(design, net), device=device),
-                max_pips=len(net.pips),
-            )
-        )
-        names = map(device.pip_name, route)
-        pips = tuple(Pip(n.tile, n.source, n.destination) for n in names)
-        items = (replace(n, pips=pips) if n is net else n for n in design.items)
-        design = replace(design, items=tuple(items))
-    compile_design(design, device=device)

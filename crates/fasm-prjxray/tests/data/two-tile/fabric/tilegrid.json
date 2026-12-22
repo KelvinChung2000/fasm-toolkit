@@ -1,1 +1,0 @@
-{"INT_X0Y0": {"type": "INT", "bits": {"CLB_IO_CLK": {"words": 2}}, "grid_x": 0, "grid_y": 1, "sites": {"TIEOFF_X0Y0": "TIEOFF", "BUFHCE_X1Y13": "BUFHCE", "SLICE_X2Y0": "SLICEL", "SLICE_X3Y0": "SLICEL"}}, "HALF_X0Y1": {"type": "HALF", "bits": {"CLB_IO_CLK": {"words": 1, "alias": {"type": "INT", "start_offset": 1, "sites": {}}}}, "grid_x": 0, "grid_y": 0, "sites": {}}}

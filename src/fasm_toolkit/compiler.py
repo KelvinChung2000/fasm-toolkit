@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from loguru import logger
 
 from fasm_toolkit import _native
-from fasm_toolkit._native import Occupancy, PrjxrayDevice
+from fasm_toolkit._native import Device, Occupancy
 from fasm_toolkit.design import Design
 from fasm_toolkit.device import PipName
 from fasm_toolkit.errors import FasmError
@@ -46,7 +46,7 @@ class DesignError(FasmError):
         )
 
 
-def occupy(design: Design, *, device: PrjxrayDevice) -> Occupancy:
+def occupy(design: Design, *, device: Device) -> Occupancy:
     """Return what ``design`` uses of ``device``. Its nets may be incomplete.
 
     Raises :class:`DesignError` with every other fault.
@@ -54,7 +54,7 @@ def occupy(design: Design, *, device: PrjxrayDevice) -> Occupancy:
     return _native.occupy(design, device=device)
 
 
-def compile_design(design: Design, *, device: PrjxrayDevice) -> FasmFile:
+def compile_design(design: Design, *, device: Device) -> FasmFile:
     """Return the FASM of ``design``.
 
     Raises :class:`DesignError` with every fault: an unknown name, a site used

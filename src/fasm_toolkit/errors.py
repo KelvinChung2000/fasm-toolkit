@@ -25,15 +25,15 @@ class FasmBuildError(FasmError):
 
 
 class DeviceDatabaseError(FasmError):
-    """Raised when a device database is malformed."""
+    """Raised when a chip database has no FASM names or is malformed."""
 
 
 class UnknownNameError(FasmError):
-    """Raised when a device has no tile, wire, PIP or feature of the given name."""
+    """Raised when a device has nothing of the given name, such as a tile or a part."""
 
 
 class UndocumentedPipError(FasmError):
-    """Raised when a PIP exists but its database has no feature for it."""
+    """Raised when a PIP exists but the chip database has no feature for it."""
 
 
 class UnroutableError(FasmError):

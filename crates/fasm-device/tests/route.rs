@@ -1,6 +1,4 @@
 use fasm_device::{DesignError, Device, RouteSearch, Routing, Unroutable, occupy};
-use himbaechel_chipdb::chipdb::ChipDb;
-use himbaechel_chipdb::fasm_section::with_fasm_section;
 use rstest::{fixture, rstest};
 
 mod common;
@@ -85,14 +83,13 @@ fn unroutable_sink_is_rejected(
 }
 
 #[test]
-fn pips_that_need_other_tiles_are_not_searched() {
-    let file = two_tile::file();
-    let mut section = ChipDb::from_bytes(&file).unwrap().fasm().unwrap().clone();
-    for pip in section.tile_types[0].pips.iter_mut().flatten() {
-        pip.elsewhere = true;
-    }
-    let device = Device::from_bytes(&with_fasm_section(&file, &section).unwrap()).unwrap();
-    let fault = routes(&device, "", in_int(("A", "C")), 10).unwrap_err();
+fn pip_that_needs_other_tiles_is_not_searched() {
+    let device = Device::from_bytes(&source_first::file()).unwrap();
+    let tile = device.tile("X0Y0").unwrap();
+    let wire = |name| device.wire(tile, name).unwrap();
+    let pip = device.pip(wire("SPINE"), wire("CLK")).unwrap();
+    assert!(device.is_clock_pip(pip));
+    let fault = routes(&device, "", (("X0Y0", "SPINE"), ("X0Y0", "CLK")), 10).unwrap_err();
     assert_eq!(fault, Unroutable::TooLong { max_pips: 10 });
 }
 

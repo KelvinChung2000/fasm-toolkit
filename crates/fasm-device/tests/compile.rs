@@ -128,6 +128,23 @@ fn faulty_design_does_not_compile(
 }
 
 #[rstest]
+#[case::first("part-a", None)]
+#[case::second("part-b", None)]
+#[case::unknown(
+    "other",
+    Some("the design targets other, but the device serves part-a, part-b")
+)]
+fn header_of_a_device_with_two_parts(#[case] part: &str, #[case] fault: Option<&str>) {
+    let device = Device::from_bytes(&source_first::file()).unwrap();
+    let text = format!("fasmpp 1\ndesign \"top\" part \"{part}\"\n");
+    let compiled = compile(&fasm::parse_design(&text).unwrap(), &device);
+    assert_eq!(
+        compiled.err().map(|error| error.to_string()).as_deref(),
+        fault
+    );
+}
+
+#[rstest]
 fn every_fault_is_listed_by_line(device: Device) {
     let text = DESIGN
         .replace("AFF.ZINI", "AFF.TYPO")
