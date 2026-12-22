@@ -514,7 +514,7 @@ ANTLR is faster in two cases:
 ## Editor
 
 `fasm-toolkit lsp` serves an editor with the Language Server Protocol: faults as you type,
-definitions, hover, completion and formatting. In Neovim 0.11 or later:
+definitions, hover, completion, formatting and syntax highlighting. In Neovim 0.11 or later:
 
 ```lua
 vim.filetype.add({ extension = { fasmpp = "fasmpp" } })

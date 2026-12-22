@@ -531,6 +531,67 @@ fn format_gives_the_text_of_the_writer(
     editor.stop();
 }
 
+/// Each token as its line, its column, its length and its type.
+fn highlighted(editor: &mut Editor, name: &str) -> Vec<(u64, u64, u64, String)> {
+    let params = json!({ "textDocument": { "uri": editor.uri(name) } });
+    let found = editor.ask("textDocument/semanticTokens/full", params);
+    let types = &editor.capabilities["semanticTokensProvider"]["legend"]["tokenTypes"];
+    let numbers: Vec<u64> = serde_json::from_value(found.unwrap()["data"].take()).unwrap();
+    let (mut line, mut column) = (0, 0);
+    let tokens = numbers.chunks(5).map(|token| {
+        column = if token[0] == 0 { column } else { 0 } + token[1];
+        line += token[0];
+        let kind = types[token[3] as usize].as_str().unwrap().to_owned();
+        (line, column, token[2], kind)
+    });
+    tokens.collect()
+}
+
+#[rstest]
+#[case::utf_16(
+    &["utf-16"],
+    "A.B # é😀\ninst \"é😀\" MIX\n",
+    &[(0, 0, 3, "property"), (0, 4, 5, "comment"), (1, 0, 4, "keyword"), (1, 5, 5, "string"), (1, 11, 3, "type")]
+)]
+#[case::utf_8(
+    &["utf-8"],
+    "A.B # é😀\ninst \"é😀\" MIX\n",
+    &[(0, 0, 3, "property"), (0, 4, 8, "comment"), (1, 0, 4, "keyword"), (1, 5, 8, "string"), (1, 14, 3, "type")]
+)]
+#[case::syntax_fault(
+    &["utf-16"],
+    "fasmpp 2\nroute T W -> ->\n\n  attr A = B",
+    &[
+        (0, 0, 6, "keyword"),
+        (0, 7, 1, "number"),
+        (1, 0, 5, "keyword"),
+        (1, 6, 1, "namespace"),
+        (1, 8, 1, "function"),
+        (1, 10, 2, "operator"),
+        (1, 13, 2, "operator"),
+        (3, 2, 4, "keyword"),
+        (3, 7, 1, "property"),
+        (3, 9, 1, "operator"),
+        (3, 11, 1, "enumMember"),
+    ]
+)]
+fn highlighting_is_of_the_last_text(
+    #[values(None, Some(TWO_TILE))] fabric: Option<Names>,
+    #[case] encodings: &[&str],
+    #[case] text: &str,
+    #[case] expected: &[(u64, u64, u64, &str)],
+) {
+    let mut editor = Editor::start(fabric.map(|fabric| fabric.device()), encodings);
+    editor.open("main.fasmpp", 1, HEAD);
+    editor.change("main.fasmpp", 2, json!([{ "text": text }]));
+    let found = highlighted(&mut editor, "main.fasmpp");
+    let found: Vec<_> = (found.iter())
+        .map(|(line, column, length, kind)| (*line, *column, *length, kind.as_str()))
+        .collect();
+    assert_eq!(found, expected);
+    editor.stop();
+}
+
 #[rstest]
 fn without_a_device_there_are_syntax_faults_and_definitions(
     #[values(TWO_TILE, SOURCE_FIRST)] fabric: Names,

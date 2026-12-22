@@ -1,4 +1,4 @@
-use fasm::{NetStatementKind, Route, Wanted, names, opened_instance, wanted};
+use fasm::{NetStatementKind, Role, Route, Wanted, names, opened_instance, tokens, wanted};
 use rstest::rstest;
 
 /// `route` with the steps in `text`.
@@ -94,4 +94,232 @@ fn a_line_opens_an_instance(#[case] line: &str, #[case] expected: Option<(&str, 
         .as_ref()
         .map(|(site_type, site)| (site_type.as_str(), site.as_str()));
     assert_eq!(found, expected);
+}
+
+#[rstest]
+#[case::version("fasmpp 2 # é", &[(Role::Keyword, "fasmpp"), (Role::Number, "2"), (Role::Comment, "# é")])]
+#[case::design(
+    "design \"d\" part \"p#\"",
+    &[(Role::Keyword, "design"), (Role::String, "\"d\""), (Role::Keyword, "part"), (Role::String, "\"p#\"")]
+)]
+#[case::include(
+    "include \"a.fasmpp\" as \"a\"",
+    &[(Role::Keyword, "include"), (Role::String, "\"a.fasmpp\""), (Role::Keyword, "as"), (Role::String, "\"a\"")]
+)]
+#[case::instance(
+    "inst \"a \\\"b\" MIX at X0.M {",
+    &[
+        (Role::Keyword, "inst"),
+        (Role::Instance, "\"a \\\"b\""),
+        (Role::SiteType, "MIX"),
+        (Role::Keyword, "at"),
+        (Role::Site, "X0.M"),
+    ]
+)]
+#[case::net("net \"n\" gnd fixed {", &[(Role::Keyword, "net"), (Role::Net, "\"n\""), (Role::Constant, "gnd"), (Role::Keyword, "fixed")])]
+#[case::port_at_a_pin(
+    "net \"n\" port \"p\" at \"a\" I {",
+    &[
+        (Role::Keyword, "net"),
+        (Role::Net, "\"n\""),
+        (Role::Keyword, "port"),
+        (Role::Port, "\"p\""),
+        (Role::Keyword, "at"),
+        (Role::Instance, "\"a\""),
+        (Role::Pin, "I"),
+    ]
+)]
+#[case::port_at_a_wire(
+    "net \"n\" vcc port \"p\" at T W fixed {",
+    &[
+        (Role::Keyword, "net"),
+        (Role::Net, "\"n\""),
+        (Role::Constant, "vcc"),
+        (Role::Keyword, "port"),
+        (Role::Port, "\"p\""),
+        (Role::Keyword, "at"),
+        (Role::Tile, "T"),
+        (Role::Wire, "W"),
+        (Role::Keyword, "fixed"),
+    ]
+)]
+#[case::macro_statement(
+    "macro \"m\" anchor \"a\" {",
+    &[(Role::Keyword, "macro"), (Role::Macro, "\"m\""), (Role::Keyword, "anchor"), (Role::Instance, "\"a\"")]
+)]
+#[case::place(
+    "place \"m\" as \"u\" at X, Y.A fixed",
+    &[
+        (Role::Keyword, "place"),
+        (Role::Macro, "\"m\""),
+        (Role::Keyword, "as"),
+        (Role::Copy, "\"u\""),
+        (Role::Keyword, "at"),
+        (Role::Site, "X"),
+        (Role::Site, "Y.A"),
+        (Role::Keyword, "fixed"),
+    ]
+)]
+#[case::chain(
+    "chain \"u\" o[3:1] -> i",
+    &[
+        (Role::Keyword, "chain"),
+        (Role::Copy, "\"u\""),
+        (Role::Port, "o"),
+        (Role::Number, "3"),
+        (Role::Number, "1"),
+        (Role::Operator, "->"),
+        (Role::Port, "i"),
+    ]
+)]
+#[case::reserve_a_site("reserve X.A", &[(Role::Keyword, "reserve"), (Role::Site, "X.A")])]
+#[case::reserve_a_wire("reserve T to", &[(Role::Keyword, "reserve"), (Role::Tile, "T"), (Role::Wire, "to")])]
+#[case::reserve_a_region(
+    "reserve T to U except A, B",
+    &[
+        (Role::Keyword, "reserve"),
+        (Role::Tile, "T"),
+        (Role::Keyword, "to"),
+        (Role::Tile, "U"),
+        (Role::Keyword, "except"),
+        (Role::Wire, "A"),
+        (Role::Wire, "B"),
+    ]
+)]
+#[case::option(
+    "  attr A.B = C { cell = \"u{\", .k = \"\" } # c",
+    &[
+        (Role::Keyword, "attr"),
+        (Role::Setting, "A.B"),
+        (Role::Operator, "="),
+        (Role::SettingOption, "C"),
+        (Role::Annotation, "cell"),
+        (Role::Operator, "="),
+        (Role::String, "\"u{\""),
+        (Role::Annotation, ".k"),
+        (Role::Operator, "="),
+        (Role::String, "\"\""),
+        (Role::Comment, "# c"),
+    ]
+)]
+#[case::quoted_option("attr A = \"1.0\"", &[(Role::Keyword, "attr"), (Role::Setting, "A"), (Role::Operator, "="), (Role::SettingOption, "\"1.0\"")])]
+#[case::number("attr A = 8 'h F0", &[(Role::Keyword, "attr"), (Role::Setting, "A"), (Role::Operator, "="), (Role::Number, "8 'h F0")])]
+#[case::lut(
+    "lut A O6 = I1 & ~(I2 | 0) ^ I3",
+    &[
+        (Role::Keyword, "lut"),
+        (Role::Lut, "A"),
+        (Role::LutOutput, "O6"),
+        (Role::Operator, "="),
+        (Role::LutInput, "I1"),
+        (Role::Operator, "&"),
+        (Role::Operator, "~"),
+        (Role::LutInput, "I2"),
+        (Role::Operator, "|"),
+        (Role::Number, "0"),
+        (Role::Operator, "^"),
+        (Role::LutInput, "I3"),
+    ]
+)]
+#[case::outpin("outpin \"a\" O", &[(Role::Keyword, "outpin"), (Role::Instance, "\"a\""), (Role::Pin, "O")])]
+#[case::inpin("inpin \"a\" I", &[(Role::Keyword, "inpin"), (Role::Instance, "\"a\""), (Role::Pin, "I")])]
+#[case::pip(
+    "pip T A->B",
+    &[(Role::Keyword, "pip"), (Role::Tile, "T"), (Role::Wire, "A"), (Role::Operator, "->"), (Role::Wire, "B")]
+)]
+#[case::route(
+    "route \"a\" O ~> T W -> V -> through X.S I O -> port \"u[0]\" \"p\"",
+    &[
+        (Role::Keyword, "route"),
+        (Role::Instance, "\"a\""),
+        (Role::Pin, "O"),
+        (Role::Operator, "~>"),
+        (Role::Tile, "T"),
+        (Role::Wire, "W"),
+        (Role::Operator, "->"),
+        (Role::Wire, "V"),
+        (Role::Operator, "->"),
+        (Role::Keyword, "through"),
+        (Role::Site, "X.S"),
+        (Role::Pin, "I"),
+        (Role::Pin, "O"),
+        (Role::Operator, "->"),
+        (Role::Keyword, "port"),
+        (Role::Copy, "\"u[0]\""),
+        (Role::Port, "\"p\""),
+    ]
+)]
+#[case::route_from_a_constant(
+    "route gnd -> T W",
+    &[(Role::Keyword, "route"), (Role::Constant, "gnd"), (Role::Operator, "->"), (Role::Tile, "T"), (Role::Wire, "W")]
+)]
+#[case::tiles_called_as_keywords(
+    "route vcc W -> through W -> port W",
+    &[
+        (Role::Keyword, "route"),
+        (Role::Tile, "vcc"),
+        (Role::Wire, "W"),
+        (Role::Operator, "->"),
+        (Role::Tile, "through"),
+        (Role::Wire, "W"),
+        (Role::Operator, "->"),
+        (Role::Tile, "port"),
+        (Role::Wire, "W"),
+    ]
+)]
+#[case::closing_brace("} # c", &[(Role::Comment, "# c")])]
+#[case::fasm(
+    "A.INIT[3:0] = 4'b1010 { a = \"b\" } # c",
+    &[
+        (Role::Feature, "A.INIT"),
+        (Role::Number, "3"),
+        (Role::Number, "0"),
+        (Role::Operator, "="),
+        (Role::Number, "4'b1010"),
+        (Role::Annotation, "a"),
+        (Role::Operator, "="),
+        (Role::String, "\"b\""),
+        (Role::Comment, "# c"),
+    ]
+)]
+#[case::feature_called_attr("attr = 1", &[(Role::Feature, "attr"), (Role::Operator, "="), (Role::Number, "1")])]
+#[case::feature_called_net("net # c", &[(Role::Feature, "net"), (Role::Comment, "# c")])]
+#[case::feature_that_starts_as_a_keyword("lut.A", &[(Role::Feature, "lut.A")])]
+#[case::open_quote("inst \"a # b", &[(Role::Keyword, "inst"), (Role::Instance, "\"a # b")])]
+#[case::missing_name(
+    "inst MIX at X # c",
+    &[(Role::Keyword, "inst"), (Role::SiteType, "MIX"), (Role::Keyword, "at"), (Role::Site, "X"), (Role::Comment, "# c")]
+)]
+#[case::fault_in_the_middle(
+    "route T A => \"#\" # c",
+    &[(Role::Keyword, "route"), (Role::Tile, "T"), (Role::Wire, "A"), (Role::Comment, "# c")]
+)]
+#[case::number_without_digits("A = 4'h", &[(Role::Feature, "A"), (Role::Operator, "="), (Role::Number, "4")])]
+fn each_part_of_a_line_has_its_role(#[case] line: &str, #[case] expected: &[(Role, &str)]) {
+    let found: Vec<_> = (tokens(line).into_iter())
+        .map(|token| (token.role, &line[token.bytes]))
+        .collect();
+    assert_eq!(found, expected);
+}
+
+/// The source of a test has the lines of its designs as they are.
+#[rstest]
+#[case::version_1(include_str!("../../../tests/data/blinky.fasmpp"))]
+#[case::plain_fasm(include_str!("../../../tests/data/many.fasm"))]
+#[case::examples(include_str!("../../../README.md"))]
+#[case::designs(include_str!("design.rs"))]
+#[case::included_designs(include_str!("load.rs"))]
+#[case::statements(include_str!("cursor.rs"))]
+fn tokens_of_each_start_of_a_line_are_apart(#[case] text: &str) {
+    for line in text.lines() {
+        for (end, _) in line.char_indices().chain([(line.len(), ' ')]) {
+            let start = &line[..end];
+            let mut last = 0;
+            for token in tokens(start) {
+                assert!(last <= token.bytes.start, "{start}");
+                assert!(!start[token.bytes.clone()].is_empty(), "{start}");
+                last = token.bytes.end;
+            }
+        }
+    }
 }

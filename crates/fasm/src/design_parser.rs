@@ -21,12 +21,12 @@ use winnow::prelude::*;
 use winnow::token::{one_of, take_till, take_while};
 
 pub(crate) const SETTING: &str = "attr";
-const LUT: &str = "lut";
-const INCLUDE: &str = "include";
-const MACRO: &str = "macro";
+pub(crate) const LUT: &str = "lut";
+pub(crate) const INCLUDE: &str = "include";
+pub(crate) const MACRO: &str = "macro";
 pub(crate) const PLACE: &str = "place";
-const CHAIN: &str = "chain";
-const RESERVE: &str = "reserve";
+pub(crate) const CHAIN: &str = "chain";
+pub(crate) const RESERVE: &str = "reserve";
 const MOST_LEVELS: usize = 256;
 
 struct SourceLine<'s> {
@@ -89,18 +89,11 @@ impl<'s> SourceLine<'s> {
     }
 
     fn opens(&self, keyword: &str, next: impl Fn(char) -> bool) -> bool {
-        let Some(after) = self.content().strip_prefix(keyword) else {
-            return false;
-        };
-        let spaced = after.trim_start_matches([' ', '\t']);
-        spaced.len() < after.len() && spaced.starts_with(next)
+        opens(self.content(), keyword, next)
     }
 
-    /// Whether the line is a `keyword` statement and not a feature called `keyword`.
     fn states(&self, keyword: &str) -> bool {
-        self.opens(keyword, |c| {
-            !matches!(c, '=' | '[' | '{' | '#' | '\r' | '\n')
-        })
+        states(self.content(), keyword)
     }
 
     fn is_blank(&self) -> bool {
@@ -168,6 +161,21 @@ impl<'s> SourceLine<'s> {
             span: Some(remark.span),
         })
     }
+}
+
+fn opens(content: &str, keyword: &str, next: impl Fn(char) -> bool) -> bool {
+    let Some(after) = content.strip_prefix(keyword) else {
+        return false;
+    };
+    let spaced = after.trim_start_matches([' ', '\t']);
+    spaced.len() < after.len() && spaced.starts_with(next)
+}
+
+/// Whether a line with `content` is a `keyword` statement and not a feature called `keyword`.
+pub(crate) fn states(content: &str, keyword: &str) -> bool {
+    opens(content, keyword, |c| {
+        !matches!(c, '=' | '[' | '{' | '#' | '\r' | '\n')
+    })
 }
 
 struct Statement<T> {
@@ -345,12 +353,16 @@ fn port_ref(input: &mut &str) -> ModalResult<PortRef> {
     Ok(PortRef { placement, port })
 }
 
+/// `gnd` or `vcc`. A name after it makes it a tile.
+pub(crate) fn lone_constant(input: &mut &str) -> ModalResult<Constant> {
+    terminated(constant, not((space0, one_of(is_word)))).parse_next(input)
+}
+
 pub(crate) fn route_start(input: &mut &str) -> ModalResult<RouteStart> {
-    let alone = not((space0, one_of(is_word)));
     alt((
         preceded(peek('"'), cut_err(pin)).map(RouteStart::Pin),
         port_ref.map(RouteStart::Port),
-        terminated(constant, alone).map(RouteStart::Constant),
+        lone_constant.map(RouteStart::Constant),
         wire_name.map(RouteStart::Wire),
     ))
     .parse_next(input)
@@ -360,25 +372,26 @@ pub(crate) fn link(input: &mut &str) -> ModalResult<Link> {
     alt(("->".value(Link::Path), "~>".value(Link::Gap))).parse_next(input)
 }
 
-/// `through SITE ENTRY EXIT`. `through WIRE` is a wire of a tile called `through`.
-fn through(input: &mut &str) -> ModalResult<Step> {
+/// The `through` of `through SITE ENTRY EXIT`. `through WIRE` is a wire of a tile called
+/// `through`.
+pub(crate) fn through_word<'s>(input: &mut &'s str) -> ModalResult<&'s str> {
     let wire_alone = (
         identifier,
         space0,
         alt((link.void(), '#'.void(), end_of_line)),
     );
-    let names = (site_name, preceded(space0, name), preceded(space0, name));
-    preceded(
-        (
-            reserved("through"),
-            space1,
-            peek(identifier),
-            not(wire_alone),
-        ),
-        cut_err(names),
+    terminated(
+        reserved("through"),
+        (space1, peek(identifier), not(wire_alone)),
     )
-    .map(|(site, entry, exit)| Step::Through { site, entry, exit })
     .parse_next(input)
+}
+
+fn through(input: &mut &str) -> ModalResult<Step> {
+    let names = (site_name, preceded(space0, name), preceded(space0, name));
+    preceded(through_word, cut_err(names))
+        .map(|(site, entry, exit)| Step::Through { site, entry, exit })
+        .parse_next(input)
 }
 
 fn wire_step(input: &mut &str) -> ModalResult<Step> {

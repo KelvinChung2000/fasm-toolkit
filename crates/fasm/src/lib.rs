@@ -17,7 +17,7 @@ mod model;
 mod parser;
 mod writer;
 
-pub use cursor::{Wanted, names, opened_instance, wanted};
+pub use cursor::{Role, Token, Wanted, names, opened_instance, tokens, wanted};
 pub use design::{
     Chain, Comment, Constant, CopyId, CopyRef, Design, Expression, FileId, Header, Hop, Include,
     Included, Instance, InstanceStatement, Item, LineStatement, Link, Lut, Macro, MacroItem, Net,

@@ -5,6 +5,7 @@
 
 mod faults;
 mod files;
+mod highlight;
 mod look_up;
 mod server;
 mod text;

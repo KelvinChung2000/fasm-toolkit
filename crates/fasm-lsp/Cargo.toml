@@ -1,7 +1,7 @@
 [package]
 name = "fasm-lsp"
 version.workspace = true
-description = "A language server for FASM++: faults, definitions, hover, completion and formatting"
+description = "A language server for FASM++: faults, definitions, hover, completion, formatting and highlighting"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true

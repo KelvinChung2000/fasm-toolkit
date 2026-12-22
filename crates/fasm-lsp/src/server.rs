@@ -1,4 +1,5 @@
 use crate::files::{Document, Documents, new_path, uri};
+use crate::highlight::{highlight, options};
 use crate::look_up::Place;
 use crate::text::{Difference, Encoding, Text};
 use crate::tree::{Part, Tree};
@@ -9,13 +10,16 @@ use ls_types::notification::{
     Cancel, DidChangeTextDocument, DidCloseTextDocument, DidOpenTextDocument, Exit, LogMessage,
     Notification as _, PublishDiagnostics,
 };
-use ls_types::request::{Completion, Formatting, GotoDefinition, HoverRequest, Request as _};
+use ls_types::request::{
+    Completion, Formatting, GotoDefinition, HoverRequest, Request as _, SemanticTokensFullRequest,
+};
 use ls_types::{
     CancelParams, CompletionOptions, DidChangeTextDocumentParams, DidCloseTextDocumentParams,
     DidOpenTextDocumentParams, DocumentFormattingParams, HoverProviderCapability, InitializeParams,
     InitializeResult, LogMessageParams, MessageType, NumberOrString, OneOf, PositionEncodingKind,
-    ServerCapabilities, ServerInfo, TextDocumentPositionParams, TextDocumentSyncCapability,
-    TextDocumentSyncKind, TextDocumentSyncOptions, TextEdit, Uri, error_codes,
+    SemanticTokensParams, ServerCapabilities, ServerInfo, TextDocumentPositionParams,
+    TextDocumentSyncCapability, TextDocumentSyncKind, TextDocumentSyncOptions, TextEdit, Uri,
+    error_codes,
 };
 use lsp_server::{
     Connection, ErrorCode, Message, Notification, ProtocolError, Request, RequestId, Response,
@@ -49,11 +53,12 @@ pub enum ServerError {
     Io(#[from] io::Error),
 }
 
-struct Formatted {
+/// What a thread of its own found in the text of a file.
+struct Answer {
     id: RequestId,
     path: PathBuf,
     text: Text,
-    edit: Option<TextEdit>,
+    result: serde_json::Result<serde_json::Value>,
 }
 
 struct Server<'c> {
@@ -67,7 +72,7 @@ struct Server<'c> {
     /// Requests about files that are not read yet.
     waiting: Vec<(PathBuf, Request)>,
     jobs: Sender<Documents>,
-    formatted: Sender<Formatted>,
+    answers: Sender<Answer>,
 }
 
 /// The one edit that gives `text` the form that `format` writes, unless it has that form or has
@@ -164,6 +169,10 @@ impl Server<'_> {
                 serde_json::from_value::<DocumentFormattingParams>(request.params.clone())
                     .map(|params| params.text_document.uri)
             }
+            SemanticTokensFullRequest::METHOD => {
+                serde_json::from_value::<SemanticTokensParams>(request.params.clone())
+                    .map(|params| params.text_document.uri)
+            }
             GotoDefinition::METHOD | HoverRequest::METHOD | Completion::METHOD => {
                 serde_json::from_value::<TextDocumentPositionParams>(request.params.clone())
                     .map(|params| params.text_document.uri)
@@ -185,37 +194,52 @@ impl Server<'_> {
             let text = format!("`{}` is not open. Open it first", uri.as_str());
             return self.refuse(request.id, ErrorCode::InvalidParams as i32, text);
         };
-        if request.method == Formatting::METHOD {
-            self.format(request.id, path);
-            return Ok(());
+        match request.method.as_str() {
+            Formatting::METHOD => self.find(request.id, path, |text, encoding| {
+                serde_json::to_value(Vec::from_iter(format(text, encoding)))
+            }),
+            SemanticTokensFullRequest::METHOD => self.find(request.id, path, |text, encoding| {
+                serde_json::to_value(highlight(text, encoding))
+            }),
+            _ => {
+                self.waiting.push((path.clone(), request));
+                return self.answer_waiting(&path.clone());
+            }
         }
-        self.waiting.push((path.clone(), request));
-        self.answer_waiting(&path.clone())
+        Ok(())
     }
 
-    fn format(&self, id: RequestId, path: &Path) {
+    /// Answers with what `find` makes of the text alone, without a wait for the worker.
+    fn find(
+        &self,
+        id: RequestId,
+        path: &Path,
+        find: fn(&Text, Encoding) -> serde_json::Result<serde_json::Value>,
+    ) {
         let (path, text) = (path.to_owned(), self.open[path].text.clone());
-        let (encoding, formatted) = (self.encoding, self.formatted.clone());
+        let (encoding, answers) = (self.encoding, self.answers.clone());
         thread::spawn(move || {
-            let edit = format(&text, encoding);
-            let answer = Formatted {
+            let result = find(&text, encoding);
+            let answer = Answer {
                 id,
                 path,
                 text,
-                edit,
+                result,
             };
-            formatted.send(answer)
+            answers.send(answer)
         });
     }
 
-    /// The edit does not fit a text that changed in the meantime.
-    fn formatted(&self, answer: Formatted) -> Result<(), ServerError> {
+    /// The answer does not fit a text that changed in the meantime.
+    fn found(&self, answer: Answer) -> Result<(), ServerError> {
         let open = self.open.get(&answer.path);
         if open.is_some_and(|open| open.text.is(&answer.text)) {
-            let edits: Vec<_> = answer.edit.into_iter().collect();
-            return self.send(Response::new_ok(answer.id, edits));
+            return self.send(Response {
+                id: answer.id,
+                response_result: Ok(answer.result?),
+            });
         }
-        let text = "the text changed. Format it again".to_owned();
+        let text = "the text changed. Ask again".to_owned();
         self.refuse(answer.id, error_codes::CONTENT_MODIFIED as i32, text)
     }
 
@@ -306,6 +330,7 @@ fn capabilities(encoding: Encoding, has_device: bool) -> ServerCapabilities {
         text_document_sync: Some(TextDocumentSyncCapability::Options(sync)),
         definition_provider: Some(OneOf::Left(true)),
         document_formatting_provider: Some(OneOf::Left(true)),
+        semantic_tokens_provider: Some(options().into()),
         hover_provider: has_device.then_some(HoverProviderCapability::Simple(true)),
         completion_provider: has_device.then(|| CompletionOptions {
             trigger_characters: Some(triggers),
@@ -337,7 +362,7 @@ pub fn run(connection: &Connection, device: Option<Arc<Device>>) -> Result<(), S
     connection.initialize_finish(id, serde_json::to_value(result)?)?;
     let (jobs, worker_jobs) = unbounded();
     let (worker_events, events) = unbounded();
-    let (formatted, all_formatted) = unbounded();
+    let (answers, all_answers) = unbounded();
     let worker = Worker {
         device: device.clone(),
         encoding,
@@ -354,7 +379,7 @@ pub fn run(connection: &Connection, device: Option<Arc<Device>>) -> Result<(), S
         trees: HashMap::new(),
         waiting: Vec::new(),
         jobs,
-        formatted,
+        answers,
     };
     if server.device.is_none() {
         let message = "No chip database is open, so designs are not checked against a device. \
@@ -374,8 +399,8 @@ pub fn run(connection: &Connection, device: Option<Arc<Device>>) -> Result<(), S
                 Message::Response(_) => {}
             },
             recv(events) -> event => server.event(event.map_err(|_| ServerError::Failed)?)?,
-            recv(all_formatted) -> answer => {
-                server.formatted(answer.expect("the server has a sender"))?;
+            recv(all_answers) -> answer => {
+                server.found(answer.expect("the server has a sender"))?;
             }
         }
     }

@@ -45,13 +45,13 @@ pub(crate) fn identifier<'s>(input: &mut &'s str) -> ModalResult<&'s str> {
         .parse_next(input)
 }
 
-fn feature_name<'s>(input: &mut &'s str) -> ModalResult<&'s str> {
+pub(crate) fn feature_name<'s>(input: &mut &'s str) -> ModalResult<&'s str> {
     (identifier, repeat::<_, _, (), _, _>(0.., ('.', identifier)))
         .take()
         .parse_next(input)
 }
 
-fn decimal<'s>(input: &mut &'s str) -> ModalResult<&'s str> {
+pub(crate) fn decimal<'s>(input: &mut &'s str) -> ModalResult<&'s str> {
     (
         one_of(|c: char| c.is_ascii_digit()),
         take_while(0.., |c: char| c.is_ascii_digit() || c == '_'),
@@ -141,14 +141,18 @@ fn annotation_value<'s>(input: &mut &'s str) -> ModalResult<&'s str> {
     .parse_next(input)
 }
 
-fn annotation(input: &mut &str) -> ModalResult<Annotation> {
-    let name = (
+pub(crate) fn annotation_name<'s>(input: &mut &'s str) -> ModalResult<&'s str> {
+    (
         one_of(|c: char| c.is_ascii_alphabetic() || c == '.'),
         take_while(0.., is_word),
     )
         .take()
         .context(expected("an annotation name"))
-        .parse_next(input)?;
+        .parse_next(input)
+}
+
+fn annotation(input: &mut &str) -> ModalResult<Annotation> {
+    let name = annotation_name.parse_next(input)?;
     cut_err((space0, '='.context(expected("`=`")), space0)).parse_next(input)?;
     let value = cut_err(annotation_value).parse_next(input)?;
     Ok(Annotation::from_escaped(name, value).expect("the grammar accepts escaped text only"))

@@ -24,6 +24,13 @@ impl Encoding {
             Self::Utf16 => character.len_utf16(),
         }
     }
+
+    pub(crate) fn length(self, text: &str) -> usize {
+        match self {
+            Self::Utf8 => text.len(),
+            Self::Utf16 => text.encode_utf16().count(),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -80,8 +87,7 @@ impl Text {
     pub(crate) fn position(&self, byte: usize, encoding: Encoding) -> Position {
         let line = self.line_of(byte);
         let before = &self.as_ref()[self.0.starts[line]..byte];
-        let character: usize = before.chars().map(|c| encoding.width(c)).sum();
-        Position::new(line as u32, character as u32)
+        Position::new(line as u32, encoding.length(before) as u32)
     }
 
     pub(crate) fn range(&self, bytes: &Range<usize>, encoding: Encoding) -> ls_types::Range {
