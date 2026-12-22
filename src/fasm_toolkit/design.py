@@ -443,7 +443,8 @@ def load_design(path: Path) -> Design:
     """Read a FASM++ file and put the items of each file it includes in place.
 
     Raises :class:`FasmLoadError`, or as :func:`parse_design` does. ``as "cpu"`` puts
-    ``cpu/`` before the names of instances, nets, macros and copies of that file.
+    ``cpu/`` before the names of instances, nets, macros and copies of that file, but
+    not inside a macro. A file adds nothing the second time with the same prefix.
     """
     design = _native.load_design(path)
     logger.debug("Loaded {} FASM++ item(s)", len(design.items))

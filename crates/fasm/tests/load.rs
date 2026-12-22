@@ -102,21 +102,21 @@ A.B
 "#;
 
 const EVERY_NAME_WITH_A_PREFIX: &str = r#"
-macro "x/m" anchor "x/i" {
-  inst "x/i" S at X {
+macro "x/m" anchor "i" {
+  inst "i" S at X {
     A.B
   }
-  net "x/n" port "a" at "x/i" A {
-    outpin "x/i" O
-    inpin "x/i" I
+  net "n" port "a" at "i" A {
+    outpin "i" O
+    inpin "i" I
     pip T A -> B
-    route "x/i" O -> T A ~> "x/i" I -> port "x/p" "b"
-    route port "x/p[0]" "c" ~> port "x/p[*]" "d"
+    route "i" O -> T A ~> "i" I -> port "p" "b"
+    route port "p[0]" "c" ~> port "p[*]" "d"
   }
-  net "x/w" port "w" at T W {
+  net "w" port "w" at T W {
   }
-  place "x/o" as "x/p" at Y
-  chain "x/p" a -> b
+  place "x/o" as "p" at Y
+  chain "p" a -> b
 }
 
 inst "x/i" S at X {
@@ -135,7 +135,7 @@ A.B
 #[rstest]
 #[case::without_a_prefix("include \"lib.fasmpp\"", EVERY_NAME)]
 #[case::with_a_prefix("include \"lib.fasmpp\" as \"x\"", EVERY_NAME_WITH_A_PREFIX)]
-fn prefix_goes_before_every_name_but_those_of_ports(#[case] include: &str, #[case] items: &str) {
+fn prefix_goes_before_every_name_at_the_top_level(#[case] include: &str, #[case] items: &str) {
     let folder = Folder::new(&[
         ("top.fasmpp", &v2(include)),
         ("lib.fasmpp", &v2(EVERY_NAME)),
@@ -159,6 +159,32 @@ fn prefixes_of_nested_files_add_up() {
     let expected = "\nplace \"x/y/m\" as \"x/y/v\" at Y\nplace \"x/m\" as \"x/u\" at X\n\
                     place \"m\" as \"v\" at Y\n";
     assert_eq!(folder.load().unwrap().to_string(), v2(expected));
+}
+
+#[rstest]
+#[case::without_a_prefix("include \"m.fasmpp\"\ninclude \"./m.fasmpp\"\n", "\nA\n")]
+#[case::through_another_file("include \"b.fasmpp\"\ninclude \"m.fasmpp\"\n", "\nA\nB\n")]
+#[case::with_the_same_prefix(
+    "include \"p.fasmpp\" as \"x\"\ninclude \"p.fasmpp\" as \"x\"\n",
+    "\nplace \"x/m\" as \"x/u\" at X\n"
+)]
+#[case::with_a_prefix_in_two_parts(
+    "include \"q.fasmpp\" as \"x\"\ninclude \"p.fasmpp\" as \"x/y\"\n",
+    "\nplace \"x/y/m\" as \"x/y/u\" at X\n"
+)]
+#[case::with_another_prefix(
+    "include \"p.fasmpp\"\ninclude \"p.fasmpp\" as \"x\"\n",
+    "\nplace \"m\" as \"u\" at X\nplace \"x/m\" as \"x/u\" at X\n"
+)]
+fn file_adds_its_items_once_for_each_prefix(#[case] includes: &str, #[case] items: &str) {
+    let folder = Folder::new(&[
+        ("top.fasmpp", &v2(includes)),
+        ("m.fasmpp", &v2("A\n")),
+        ("b.fasmpp", &v2("include \"m.fasmpp\"\nB\n")),
+        ("p.fasmpp", &v2("place \"m\" as \"u\" at X\n")),
+        ("q.fasmpp", &v2("include \"p.fasmpp\" as \"y\"\n")),
+    ]);
+    assert_eq!(folder.load().unwrap().to_string(), v2(items));
 }
 
 #[test]

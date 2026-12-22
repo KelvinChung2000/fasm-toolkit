@@ -211,7 +211,8 @@ net "clk" fixed {
 
 - `include` puts the items of another version 2 file in its place. The path is relative to the
   file with the statement. `as "cpu"` puts `cpu/` before the names of the instances, nets,
-  macros and copies of that file.
+  macros and copies of that file, but not before those inside a macro. A file that is included
+  again with the same prefix adds nothing.
 - `macro` holds instances and nets as they are at one place of the device, and may place and
   chain other macros. A copy moves by the distance from the site of the `anchor` instance.
 - `port NAME at` a wire or a pin lets nets outside join a net of the macro.
