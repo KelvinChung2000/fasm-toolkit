@@ -522,6 +522,9 @@ vim.lsp.config("fasm", { cmd = { "fasm-toolkit", "lsp", "--chipdb", "chipdb.bin"
 vim.lsp.enable("fasm")
 ```
 
+VS Code needs the extension in [`editors/vscode`](editors/vscode).
+Its README has the steps to build and install it. Then set `fasm-toolkit.chipdb` to the chip database.
+
 ## Command line
 
 ```

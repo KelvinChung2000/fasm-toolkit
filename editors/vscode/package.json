@@ -1,0 +1,64 @@
+{
+  "name": "fasm-toolkit",
+  "displayName": "FASM++",
+  "description": "FASM and FASM++ with colours, faults as you type, definitions, hover, completion and formatting",
+  "version": "0.1.0",
+  "publisher": "KelvinChung2000",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/KelvinChung2000/fasm-toolkit.git",
+    "directory": "editors/vscode"
+  },
+  "categories": ["Programming Languages", "Formatters"],
+  "engines": {
+    "vscode": "^1.91.0"
+  },
+  "main": "./dist/extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "fasmpp",
+        "aliases": ["FASM++"],
+        "extensions": [".fasmpp", ".fasm"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "configurationDefaults": {
+      "[fasmpp]": {
+        "editor.semanticHighlighting.enabled": true
+      }
+    },
+    "configuration": {
+      "title": "FASM++",
+      "properties": {
+        "fasm-toolkit.command": {
+          "type": "string",
+          "default": "fasm-toolkit",
+          "minLength": 1,
+          "description": "Command that starts fasm-toolkit: a name on the PATH or an absolute path."
+        },
+        "fasm-toolkit.chipdb": {
+          "type": "string",
+          "default": "",
+          "description": "Path of the nextpnr-himbaechel chip database. A relative path is from the workspace folder. Without it, designs are not checked against a device."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "check": "tsc",
+    "build": "bun build src/extension.ts --outfile=dist/extension.js --target=node --format=cjs --external=vscode --minify",
+    "vscode:prepublish": "bun run check && bun run build",
+    "package": "vsce package --no-dependencies"
+  },
+  "dependencies": {
+    "vscode-languageclient": "^12.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "20",
+    "@types/vscode": "1.91.0",
+    "@vscode/vsce": "^4.1.1",
+    "typescript": "^7.1.2"
+  }
+}

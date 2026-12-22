@@ -438,7 +438,7 @@ def lsp(
     """Serve an editor with the Language Server Protocol, over stdin and stdout.
 
     The editor starts this command. It shows each fault of a FASM++ file as you type,
-    and has definitions, hover, completion and formatting.
+    and has colours, definitions, hover, completion and formatting.
     """
     with _exit_on_fasm_error():
         device = None if chipdb is None else Device.open(chipdb)
