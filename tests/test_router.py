@@ -82,7 +82,9 @@ def test_pip_that_needs_other_tiles_is_not_searched(source_first: Device) -> Non
     source, sink = (
         source_first.wire(tile=tile, name=name) for name in ("SPINE", "CLK")
     )
-    assert source_first.is_clock_pip(source_first.pip(source=source, destination=sink))
+    assert source_first.needs_other_tiles(
+        source_first.pip(source=source, destination=sink)
+    )
     with pytest.raises(UnroutableError, match="outside the clock network"):
         find_routes(
             source=source_first.node(source),

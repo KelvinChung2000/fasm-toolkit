@@ -15,13 +15,11 @@ use std::sync::{Arc, Mutex};
 
 pyo3::import_exception!(fasm_toolkit.errors, UnroutableError);
 
-type DeviceOccupancy<'a> = Occupancy<'a, Device>;
-
 self_cell!(
     struct OccupancyCell {
         owner: Arc<Device>,
         #[covariant]
-        dependent: DeviceOccupancy,
+        dependent: Occupancy,
     }
 );
 

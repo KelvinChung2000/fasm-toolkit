@@ -1,4 +1,4 @@
-use crate::{DeviceError, Repr, Routing, Sites, Target};
+use crate::{Device, DeviceError, NodeId, PipId, Repr, SiteId, Target};
 use fasm::{Design, Driver, Instance, Item, Line, Net, Pin, Pip, PipName, Span};
 use std::collections::{HashMap, HashSet};
 use std::fmt::{self, Display, Formatter};
@@ -142,15 +142,15 @@ impl Display for DesignError {
 ///
 /// `drivers` and `sites` name the user of each node and site. `reached` holds the
 /// nodes of each net by the node of its outpin.
-pub struct Occupancy<'d, D: Sites> {
-    pub device: &'d D,
-    pub drivers: HashMap<D::Node, WireDriver>,
-    pub sites: HashMap<D::Site, String>,
-    pub reached: HashMap<D::Node, HashSet<D::Node>>,
+pub struct Occupancy<'d> {
+    pub device: &'d Device,
+    pub drivers: HashMap<NodeId, WireDriver>,
+    pub sites: HashMap<SiteId, String>,
+    pub reached: HashMap<NodeId, HashSet<NodeId>>,
 }
 
-impl<'d, D: Sites> Occupancy<'d, D> {
-    pub fn new(device: &'d D) -> Self {
+impl<'d> Occupancy<'d> {
+    pub fn new(device: &'d Device) -> Self {
         Self {
             device,
             drivers: HashMap::new(),
@@ -160,7 +160,7 @@ impl<'d, D: Sites> Occupancy<'d, D> {
     }
 
     /// Whether a net could add `pip` without a new fault.
-    pub fn is_free(&self, pip: D::Pip) -> bool {
+    pub fn is_free(&self, pip: PipId) -> bool {
         let (_, destination) = self.device.endpoints(pip);
         if self.drivers.contains_key(&self.device.node(destination)) {
             return false;
@@ -173,28 +173,28 @@ impl<'d, D: Sites> Occupancy<'d, D> {
     }
 }
 
-struct Arc<'a, D: Routing> {
+struct Arc<'a> {
     pip: &'a Pip,
-    source: D::Node,
-    destination: D::Node,
+    source: NodeId,
+    destination: NodeId,
 }
 
-struct Route<'a, D: Routing> {
+struct Route<'a> {
     net: &'a Net,
-    roots: HashSet<D::Node>,
-    arcs: Vec<Arc<'a, D>>,
+    roots: HashSet<NodeId>,
+    arcs: Vec<Arc<'a>>,
 }
 
-struct Compiler<'a, 'd, D: Sites> {
-    device: &'d D,
+struct Compiler<'a, 'd> {
+    device: &'d Device,
     diagnostics: Vec<Diagnostic>,
-    sites: HashMap<&'a str, D::Site>,
-    occupancy: Occupancy<'d, D>,
-    routes: Vec<Route<'a, D>>,
+    sites: HashMap<&'a str, SiteId>,
+    occupancy: Occupancy<'d>,
+    routes: Vec<Route<'a>>,
 }
 
-fn reachable<D: Routing>(roots: &HashSet<D::Node>, arcs: &[Arc<'_, D>]) -> HashSet<D::Node> {
-    let mut downhill: HashMap<D::Node, Vec<D::Node>> = HashMap::new();
+fn reachable(roots: &HashSet<NodeId>, arcs: &[Arc<'_>]) -> HashSet<NodeId> {
+    let mut downhill: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
     for arc in arcs {
         downhill
             .entry(arc.source)
@@ -213,7 +213,7 @@ fn reachable<D: Routing>(roots: &HashSet<D::Node>, arcs: &[Arc<'_, D>]) -> HashS
     reached
 }
 
-impl<'a, 'd, D: Sites> Compiler<'a, 'd, D> {
+impl<'a, 'd> Compiler<'a, 'd> {
     fn report(&mut self, fault: impl Into<Fault>, span: Option<&Span>) {
         self.diagnostics.push(Diagnostic {
             fault: fault.into(),
@@ -256,7 +256,7 @@ impl<'a, 'd, D: Sites> Compiler<'a, 'd, D> {
         self.occupancy.sites.insert(site, instance.name.clone());
     }
 
-    fn drive(&mut self, node: D::Node, driver: WireDriver, span: Option<&Span>) {
+    fn drive(&mut self, node: NodeId, driver: WireDriver, span: Option<&Span>) {
         if let Some(other) = self.occupancy.drivers.get(&node) {
             let fault = Fault::SecondDriver {
                 driver: driver.clone(),
@@ -299,7 +299,7 @@ impl<'a, 'd, D: Sites> Compiler<'a, 'd, D> {
         }
     }
 
-    fn pin_node(&mut self, pin: &Pin) -> Option<D::Node> {
+    fn pin_node(&mut self, pin: &Pin) -> Option<NodeId> {
         let Some(&site) = self.sites.get(pin.instance.as_str()) else {
             let fault = Fault::UnknownInstance {
                 name: pin.instance.clone(),
@@ -311,7 +311,7 @@ impl<'a, 'd, D: Sites> Compiler<'a, 'd, D> {
         Some(self.device.node(wire))
     }
 
-    fn pip_id(&self, pip: &Pip) -> Result<D::Pip, DeviceError> {
+    fn pip_id(&self, pip: &Pip) -> Result<PipId, DeviceError> {
         let tile = self.device.tile(&pip.name.tile)?;
         let source = self.device.wire(tile, &pip.name.source)?;
         let destination = self.device.wire(tile, &pip.name.destination)?;
@@ -390,7 +390,7 @@ impl<'a, 'd, D: Sites> Compiler<'a, 'd, D> {
         }
     }
 
-    fn joining(&self, node: D::Node, net: &Net, reached: &HashSet<D::Node>) -> Vec<PipName> {
+    fn joining(&self, node: NodeId, net: &Net, reached: &HashSet<NodeId>) -> Vec<PipName> {
         let starts = |source| match net.driver {
             Driver::Constant(constant) => self.device.tie_off(source) == Some(constant),
             Driver::Pin(_) => false,
@@ -408,7 +408,7 @@ impl<'a, 'd, D: Sites> Compiler<'a, 'd, D> {
     }
 
     /// Reports where the net breaks, but not the PIPs beyond each break.
-    fn check_routing(&mut self, route: &Route<'a, D>) {
+    fn check_routing(&mut self, route: &Route<'a>) {
         let net = route.net;
         let reached = reachable(&route.roots, &route.arcs);
         let driven: HashSet<_> = route.arcs.iter().map(|arc| arc.destination).collect();
@@ -442,7 +442,7 @@ impl<'a, 'd, D: Sites> Compiler<'a, 'd, D> {
         }
     }
 
-    fn start(design: &'a Design, device: &'d D) -> Result<(Self, Vec<Line>), DesignError> {
+    fn start(design: &'a Design, device: &'d Device) -> Result<(Self, Vec<Line>), DesignError> {
         if let Some(header) = &design.header
             && !device.parts().contains(&header.part)
         {
@@ -484,7 +484,7 @@ impl<'a, 'd, D: Sites> Compiler<'a, 'd, D> {
 
 /// The FASM of `design`. Fails with every fault: an unknown name, a site used twice,
 /// a wire with two drivers or a pin that its net does not reach.
-pub fn compile<D: Sites>(design: &Design, device: &D) -> Result<Vec<Line>, DesignError> {
+pub fn compile(design: &Design, device: &Device) -> Result<Vec<Line>, DesignError> {
     let (mut compiler, lines) = Compiler::start(design, device)?;
     for route in std::mem::take(&mut compiler.routes) {
         compiler.check_routing(&route);
@@ -495,10 +495,7 @@ pub fn compile<D: Sites>(design: &Design, device: &D) -> Result<Vec<Line>, Desig
 
 /// What `design` uses of `device`. Its nets may be incomplete, but every other fault
 /// fails as [`compile`] fails.
-pub fn occupy<'d, D: Sites>(
-    design: &Design,
-    device: &'d D,
-) -> Result<Occupancy<'d, D>, DesignError> {
+pub fn occupy<'d>(design: &Design, device: &'d Device) -> Result<Occupancy<'d>, DesignError> {
     let (mut compiler, _) = Compiler::start(design, device)?;
     compiler.faults()?;
     for route in &compiler.routes {

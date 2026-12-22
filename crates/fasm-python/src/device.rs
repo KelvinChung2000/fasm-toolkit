@@ -2,7 +2,7 @@ use crate::convert::{LineTypes, read_feature};
 use crate::design::DesignTypes;
 use fasm_device::{
     ChipDbError, Device, DeviceError, LoadError, NodeId, PinDirection, PipId, PipKind, PipName,
-    Routing, SetFeature, SiteId, Sites, Target, TileId, Unsupported, WireId,
+    SetFeature, SiteId, Target, TileId, Unsupported, WireId,
 };
 use pyo3::intern;
 use pyo3::prelude::*;
@@ -283,11 +283,10 @@ impl PyDevice {
         Some(site.0)
     }
 
-    /// Return whether ``pip`` may need more than its ``configuration``.
-    ///
-    /// Such a PIP also needs features in other tiles.
-    fn is_clock_pip(&self, pip: u64) -> bool {
-        self.device.is_clock_pip(PipId::from_raw(pip))
+    /// Return whether ``pip`` may need more than its ``configuration``,
+    /// because it also needs features in other tiles.
+    fn needs_other_tiles(&self, pip: u64) -> bool {
+        self.device.needs_other_tiles(PipId::from_raw(pip))
     }
 
     /// Return the features that switch ``pip`` on. One that names ``pip`` comes first.

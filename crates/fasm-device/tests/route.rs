@@ -1,4 +1,4 @@
-use fasm_device::{DesignError, Device, RouteSearch, Routing, Unroutable, occupy};
+use fasm_device::{DesignError, Device, RouteSearch, Unroutable, occupy};
 use rstest::{fixture, rstest};
 
 mod common;
@@ -88,7 +88,7 @@ fn pip_that_needs_other_tiles_is_not_searched() {
     let tile = device.tile("X0Y0").unwrap();
     let wire = |name| device.wire(tile, name).unwrap();
     let pip = device.pip(wire("SPINE"), wire("CLK")).unwrap();
-    assert!(device.is_clock_pip(pip));
+    assert!(device.needs_other_tiles(pip));
     let fault = routes(&device, "", (("X0Y0", "SPINE"), ("X0Y0", "CLK")), 10).unwrap_err();
     assert_eq!(fault, Unroutable::TooLong { max_pips: 10 });
 }

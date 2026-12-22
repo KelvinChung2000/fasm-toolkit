@@ -1,4 +1,7 @@
-use crate::{DeviceError, PinDirection, PipKind, Repr, SitePin, Sites, Target, Unsupported};
+use crate::{
+    Device, DeviceError, NodeId, PinDirection, PipId, PipKind, Repr, SiteId, SitePin, Target,
+    Unsupported,
+};
 use fasm::{Constant, Design, Driver, Header, Instance, Item, Line, Net, Pin, Pip};
 use indexmap::IndexMap;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -33,28 +36,28 @@ pub struct Lifted {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-enum Source<S> {
-    Pin(SitePin<S>),
+enum Source {
+    Pin(SitePin),
     Constant(Constant),
 }
 
 /// PIPs that one driver reaches. `nodes` starts at the driver.
-struct Piece<D: Sites> {
-    source: Option<Source<D::Site>>,
-    nodes: Vec<D::Node>,
-    pips: Vec<D::Pip>,
+struct Piece {
+    source: Option<Source>,
+    nodes: Vec<NodeId>,
+    pips: Vec<PipId>,
 }
 
-struct Lifter<'d, D: Sites> {
-    device: &'d D,
-    features: HashMap<D::Site, Vec<Line>>,
+struct Lifter<'d> {
+    device: &'d Device,
+    features: HashMap<SiteId, Vec<Line>>,
     plain: Vec<Line>,
     nets: Vec<Net>,
-    used: HashSet<D::Site>,
+    used: HashSet<SiteId>,
     warnings: Vec<LiftWarning>,
 }
 
-impl<D: Sites> Lifter<'_, D> {
+impl Lifter<'_> {
     /// Gives a feature to the site that it configures, if one does.
     fn place(&mut self, line: Line) {
         let feature = line.set_feature.as_ref().expect("a line with a feature");
@@ -70,7 +73,7 @@ impl<D: Sites> Lifter<'_, D> {
         }
     }
 
-    fn ends(&self, pip: D::Pip) -> (D::Node, D::Node) {
+    fn ends(&self, pip: PipId) -> (NodeId, NodeId) {
         let (source, destination) = self.device.endpoints(pip);
         (self.device.node(source), self.device.node(destination))
     }
@@ -78,9 +81,9 @@ impl<D: Sites> Lifter<'_, D> {
     /// The PIPs through sites that `features` switch on. Removes those features.
     fn through_pips(
         &self,
-        pips: &[D::Pip],
+        pips: &[PipId],
         features: &mut IndexMap<String, Line>,
-    ) -> Result<Vec<D::Pip>, DeviceError> {
+    ) -> Result<Vec<PipId>, DeviceError> {
         if features.is_empty() {
             return Ok(Vec::new());
         }
@@ -117,7 +120,7 @@ impl<D: Sites> Lifter<'_, D> {
     }
 
     /// The PIP without bits that must drive `node`, if there is one.
-    fn only_way_in(&self, node: D::Node) -> Option<D::Pip> {
+    fn only_way_in(&self, node: NodeId) -> Option<PipId> {
         let uphill = self.device.uphill(node);
         let kinds: Vec<_> = uphill.iter().map(|&pip| self.device.kind(pip)).collect();
         let defaults: Vec<_> = (0..kinds.len())
@@ -131,7 +134,7 @@ impl<D: Sites> Lifter<'_, D> {
     }
 
     /// The pin or constant on `node` that drives it, if there is one.
-    fn driver(&self, node: D::Node) -> Result<Option<Source<D::Site>>, DeviceError> {
+    fn driver(&self, node: NodeId) -> Result<Option<Source>, DeviceError> {
         let mut outputs = (self.device.pins(node).into_iter())
             .filter(|pin| pin.direction == PinDirection::Output);
         let (Some(pin), None) = (outputs.next(), outputs.next()) else {
@@ -146,7 +149,7 @@ impl<D: Sites> Lifter<'_, D> {
 
     /// `pips`, and the PIPs without bits between them and their drivers. nextpnr
     /// leaves such PIPs out where a net starts.
-    fn completed(&self, pips: Vec<D::Pip>) -> Result<Vec<D::Pip>, DeviceError> {
+    fn completed(&self, pips: Vec<PipId>) -> Result<Vec<PipId>, DeviceError> {
         let mut driven: HashSet<_> = pips.iter().map(|&pip| self.ends(pip).1).collect();
         let mut pending = pips.clone();
         let mut result = pips;
@@ -165,8 +168,8 @@ impl<D: Sites> Lifter<'_, D> {
     }
 
     /// Splits `pips` into one piece per driver, each in order from its driver.
-    fn pieces(&self, pips: &[D::Pip]) -> Result<Vec<Piece<D>>, DeviceError> {
-        let mut downhill: IndexMap<D::Node, Vec<D::Pip>> = IndexMap::new();
+    fn pieces(&self, pips: &[PipId]) -> Result<Vec<Piece>, DeviceError> {
+        let mut downhill: IndexMap<NodeId, Vec<PipId>> = IndexMap::new();
         let mut driven = HashSet::new();
         for &pip in pips {
             let (source, destination) = self.ends(pip);
@@ -203,7 +206,7 @@ impl<D: Sites> Lifter<'_, D> {
         Ok(pieces)
     }
 
-    fn pin(&mut self, pin: &SitePin<D::Site>) -> Pin {
+    fn pin(&mut self, pin: &SitePin) -> Pin {
         self.used.insert(pin.site);
         Pin {
             instance: self.device.site_name(pin.site).to_owned(),
@@ -212,7 +215,7 @@ impl<D: Sites> Lifter<'_, D> {
         }
     }
 
-    fn label(&self, source: &Source<D::Site>) -> String {
+    fn label(&self, source: &Source) -> String {
         match source {
             Source::Constant(constant) => constant.keyword().to_owned(),
             Source::Pin(pin) => format!("{}.{}", self.device.site_name(pin.site), pin.name),
@@ -241,7 +244,7 @@ impl<D: Sites> Lifter<'_, D> {
             .iter()
             .map(|&pip| self.device.site_through(pip))
             .collect();
-        let mut groups: IndexMap<Source<D::Site>, Vec<Piece<D>>> = IndexMap::new();
+        let mut groups: IndexMap<Source, Vec<Piece>> = IndexMap::new();
         for piece in self.pieces(&self.completed(pips)?)? {
             match piece.source.clone() {
                 None => {
@@ -300,7 +303,7 @@ impl<D: Sites> Lifter<'_, D> {
     }
 }
 
-fn design_part<D: Sites>(device: &D, part: Option<&str>) -> Result<String, LiftError> {
+fn design_part(device: &Device, part: Option<&str>) -> Result<String, LiftError> {
     let parts = device.parts();
     match (part, parts) {
         (Some(part), _) if parts.iter().any(|served| served == part) => Ok(part.to_owned()),
@@ -320,9 +323,9 @@ fn design_part<D: Sites>(device: &D, part: Option<&str>) -> Result<String, LiftE
 /// nextpnr's `# routing for net` comments name the nets. A net that passes through a
 /// LUT becomes one net per driver, called `net@site.pin`. `part` may be `None` only if
 /// the device serves one part.
-pub fn lift<D: Sites>(
+pub fn lift(
     lines: &[Line],
-    device: &D,
+    device: &Device,
     name: &str,
     part: Option<&str>,
 ) -> Result<Lifted, LiftError> {
