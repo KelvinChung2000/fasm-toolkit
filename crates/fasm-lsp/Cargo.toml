@@ -1,0 +1,25 @@
+[package]
+name = "fasm-lsp"
+version.workspace = true
+description = "A language server for FASM++: faults, definitions, hover, completion and formatting"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "../../README.md"
+keywords = ["fasm", "fpga", "eda", "language-server", "lsp"]
+categories = ["development-tools", "science"]
+
+[dependencies]
+crossbeam-channel.workspace = true
+dunce.workspace = true
+fasm.workspace = true
+fasm-device.workspace = true
+ls-types.workspace = true
+lsp-server.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+himbaechel-chipdb = { workspace = true, features = ["test-utils"] }
+rstest.workspace = true
+tempfile.workspace = true
