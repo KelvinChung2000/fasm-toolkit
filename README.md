@@ -486,6 +486,17 @@ ANTLR is faster in two cases:
   five designs above have 3% to 5%.
 - **Small files.** fasm-toolkit takes about 45 ms longer to import.
 
+## Editor
+
+`fasm-toolkit lsp` serves an editor with the Language Server Protocol: faults as you type,
+definitions, hover, completion and formatting. In Neovim 0.11 or later:
+
+```lua
+vim.filetype.add({ extension = { fasmpp = "fasmpp" } })
+vim.lsp.config("fasm", { cmd = { "fasm-toolkit", "lsp", "--chipdb", "chipdb.bin" }, filetypes = { "fasmpp" } })
+vim.lsp.enable("fasm")
+```
+
 ## Command line
 
 ```

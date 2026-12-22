@@ -35,6 +35,10 @@ class DeviceDatabaseError(FasmError):
     """Raised when a chip database is malformed, or has no FASM names that fit it."""
 
 
+class LanguageServerError(FasmError):
+    """Raised when the language server stops before the editor tells it to."""
+
+
 class UnknownNameError(FasmError):
     """Raised when a device has nothing of the given name, such as a tile or a part."""
 

@@ -14,6 +14,7 @@ crate-type = ["cdylib"]
 [dependencies]
 fasm.workspace = true
 fasm-device.workspace = true
+fasm-lsp.workspace = true
 himbaechel-chipdb.workspace = true
 indexmap.workspace = true
 num-bigint.workspace = true

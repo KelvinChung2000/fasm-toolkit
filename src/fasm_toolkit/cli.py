@@ -1,6 +1,7 @@
 """Command line interface for fasm-toolkit."""
 
 import json
+import signal
 import sys
 from collections.abc import Generator
 from contextlib import contextmanager
@@ -12,7 +13,7 @@ from typing import Annotated
 import typer
 from loguru import logger
 
-from fasm_toolkit._native import Device, compile_file
+from fasm_toolkit._native import Device, compile_file, serve_editor
 from fasm_toolkit.compiler import (
     DesignError,
     Diagnostic,
@@ -420,6 +421,29 @@ def route(
         for number, pips in enumerate(islice(routes, count), start=1):
             typer.echo(f"# route {number}, {len(pips)} PIP(s)")
             _print_pips(device, pips)
+
+
+@app.command()
+def lsp(
+    chipdb: Annotated[
+        Path | None,
+        typer.Option(
+            exists=True,
+            dir_okay=False,
+            help="nextpnr-himbaechel chip database with FASM names. Without it, "
+            "designs are not checked against a device.",
+        ),
+    ] = None,
+) -> None:
+    """Serve an editor with the Language Server Protocol, over stdin and stdout.
+
+    The editor starts this command. It shows each fault of a FASM++ file as you type,
+    and has definitions, hover, completion and formatting.
+    """
+    with _exit_on_fasm_error():
+        device = None if chipdb is None else Device.open(chipdb)
+        signal.signal(signal.SIGINT, signal.SIG_DFL)
+        serve_editor(device=device)
 
 
 if __name__ == "__main__":  # pragma: no cover

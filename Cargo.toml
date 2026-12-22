@@ -19,6 +19,7 @@ crossbeam-channel = "0.5.17"
 dunce = "1.0.5"
 fasm = { package = "fasm-toolkit", path = "crates/fasm" }
 fasm-device = { path = "crates/fasm-device" }
+fasm-lsp = { path = "crates/fasm-lsp" }
 hashbrown = { version = "0.17.2", default-features = false }
 himbaechel-chipdb = { path = "crates/himbaechel-chipdb" }
 indexmap = "2.15.0"
