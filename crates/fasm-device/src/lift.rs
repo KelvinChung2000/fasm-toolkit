@@ -296,6 +296,7 @@ impl Lifter<'_> {
                 constant,
                 comment: None,
                 statements,
+                closing_comment: None,
                 span: None,
             });
         }
@@ -398,6 +399,7 @@ pub fn lift(
                 statements: (lines.into_iter())
                     .map(|line| InstanceStatement::Line(line.into()))
                     .collect(),
+                closing_comment: None,
                 span: None,
             })
         })
@@ -410,6 +412,8 @@ pub fn lift(
                 version: Version::V1,
                 name: name.to_owned(),
                 part,
+                version_comment: None,
+                design_comment: None,
             }),
             items,
         },

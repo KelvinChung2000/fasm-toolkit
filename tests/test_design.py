@@ -128,8 +128,8 @@ def test_statements_become_typed_items() -> None:
 
 
 _VERSION_2 = """\
-fasmpp 2
-design "top" part "p"
+fasmpp 2 # language
+design "top" part "p" # board
 
 TOP.FEATURE
 
@@ -141,7 +141,7 @@ inst "l0" SLICEL at SLICE_X64Y56 { # logic
   lut ALUT O6 = A1 & ~A2 | A3 ^ (A4 | 0) # one
   # own line
   AFF.ZINI
-}
+} # end of l0
 
 net "n" { # data
   route INT_R_X41Y56 LOGIC_OUTS4 -> SE6BEG0 -> through OLOGIC_X1Y51 D1 OQ -> "io" O
@@ -150,7 +150,7 @@ net "n" { # data
   inpin "l0" A3
   pip INT_R_X41Y56 A -> B
   route "l0" AQ -> INT_R_X41Y57 A
-}
+} # end of n
 
 net "z" gnd {
   route gnd -> INT_R_X41Y50 GFAN1
@@ -181,6 +181,7 @@ def test_version_2_statements_become_typed_items() -> None:
             ),
             *parse_string("# own line\nAFF.ZINI").lines,
         ),
+        closing_comment=" end of l0",
     )
     data = Net(
         name="n",
@@ -203,10 +204,17 @@ def test_version_2_statements_become_typed_items() -> None:
             NetStatement(pip),
             NetStatement(Route(start=q, steps=(WireStep("INT_R_X41Y57", "A"),))),
         ),
+        closing_comment=" end of n",
     )
     zero = Route(start=Constant.GND, steps=(WireStep("INT_R_X41Y50", "GFAN1"),))
     assert design == Design(
-        header=Header(version=Version.V2, name="top", part="p"),
+        header=Header(
+            version=Version.V2,
+            name="top",
+            part="p",
+            version_comment=" language",
+            design_comment=" board",
+        ),
         items=(
             *parse_string("TOP.FEATURE").lines,
             instance,

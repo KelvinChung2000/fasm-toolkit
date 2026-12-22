@@ -34,11 +34,15 @@ impl Constant {
 }
 
 /// The language version of a file, the design's name and the part it targets.
+/// `version_comment` is the text after a `#` on the `fasmpp` line, and `design_comment` the
+/// one on the `design` line.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Header {
     pub version: Version,
     pub name: String,
     pub part: String,
+    pub version_comment: Option<String>,
+    pub design_comment: Option<String>,
 }
 
 /// A line of plain FASM. Its span covers the whole line.
@@ -51,6 +55,7 @@ pub struct LineStatement {
 }
 
 /// A site in use. `comment`, here and below, is the text after a `#` on the same line.
+/// `closing_comment` is the one after the `}`.
 #[derive(Debug, Clone)]
 pub struct Instance {
     pub name: String,
@@ -58,6 +63,7 @@ pub struct Instance {
     pub site: String,
     pub comment: Option<String>,
     pub statements: Vec<InstanceStatement>,
+    pub closing_comment: Option<String>,
     pub span: Option<Span>,
 }
 
@@ -188,6 +194,7 @@ pub struct Net {
     pub constant: Option<Constant>,
     pub comment: Option<String>,
     pub statements: Vec<NetStatement>,
+    pub closing_comment: Option<String>,
     pub span: Option<Span>,
 }
 
@@ -282,9 +289,9 @@ macro_rules! equality_without_span {
 
 equality_without_span! {
     LineStatement { line }
-    Instance { name, site_type, site, comment, statements }
+    Instance { name, site_type, site, comment, statements, closing_comment }
     Setting { name, value, comment }
     Lut { name, output, function, comment }
-    Net { name, constant, comment, statements }
+    Net { name, constant, comment, statements, closing_comment }
     NetStatement { kind, comment }
 }

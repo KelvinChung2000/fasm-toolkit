@@ -117,7 +117,13 @@ impl<'py> DesignTypes<'py> {
         let header = (design.header.as_ref())
             .map(|header| {
                 let version = self.version(header.version);
-                self.header.call1((version, &header.name, &header.part))
+                self.header.call1((
+                    version,
+                    &header.name,
+                    &header.part,
+                    &header.version_comment,
+                    &header.design_comment,
+                ))
             })
             .transpose()?;
         let items = self.tuple(&design.items, |item| match item {
@@ -146,6 +152,7 @@ impl<'py> DesignTypes<'py> {
             &instance.site,
             statements,
             &instance.comment,
+            &instance.closing_comment,
             line_of(&instance.span),
         ))
     }
@@ -201,6 +208,7 @@ impl<'py> DesignTypes<'py> {
             net.constant.map(|constant| self.constant(constant)),
             statements,
             &net.comment,
+            &net.closing_comment,
             line_of(&net.span),
         ))
     }
@@ -252,6 +260,8 @@ impl<'py> DesignTypes<'py> {
             version,
             name: source.getattr(intern!(py, "name"))?.extract()?,
             part: source.getattr(intern!(py, "part"))?.extract()?,
+            version_comment: source.getattr(intern!(py, "version_comment"))?.extract()?,
+            design_comment: source.getattr(intern!(py, "design_comment"))?.extract()?,
         })
     }
 
@@ -279,6 +289,7 @@ impl<'py> DesignTypes<'py> {
             statements: read_all(source, intern!(py, "statements"), |statement| {
                 self.read_instance_statement(statement)
             })?,
+            closing_comment: source.getattr(intern!(py, "closing_comment"))?.extract()?,
             span: read_span(source)?,
         })
     }
@@ -403,6 +414,7 @@ impl<'py> DesignTypes<'py> {
             statements: read_all(source, intern!(py, "statements"), |statement| {
                 self.read_net_statement(statement)
             })?,
+            closing_comment: source.getattr(intern!(py, "closing_comment"))?.extract()?,
             span: read_span(source)?,
         })
     }

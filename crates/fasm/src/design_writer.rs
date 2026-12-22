@@ -268,7 +268,7 @@ fn write_instance(f: &mut Formatter<'_>, instance: &Instance) -> fmt::Result {
     for statement in &instance.statements {
         writeln!(f, "  {statement}")?;
     }
-    writeln!(f, "}}")
+    writeln!(f, "}}{}", after(&instance.closing_comment))
 }
 
 fn write_net(f: &mut Formatter<'_>, net: &Net, version: Version) -> fmt::Result {
@@ -284,7 +284,7 @@ fn write_net(f: &mut Formatter<'_>, net: &Net, version: Version) -> fmt::Result 
     for statement in statements {
         writeln!(f, "  {statement}")?;
     }
-    writeln!(f, "}}")
+    writeln!(f, "}}{}", after(&net.closing_comment))
 }
 
 /// FASM++ text that parses to the same design. Version 1 writes the `inpin` statements of
@@ -294,12 +294,18 @@ impl Display for Design {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         let mut written = false;
         if let Some(header) = &self.header {
-            writeln!(f, "fasmpp {}", header.version)?;
             writeln!(
                 f,
-                "design {} part {}",
+                "fasmpp {}{}",
+                header.version,
+                after(&header.version_comment)
+            )?;
+            writeln!(
+                f,
+                "design {} part {}{}",
                 Quoted(&header.name),
-                Quoted(&header.part)
+                Quoted(&header.part),
+                after(&header.design_comment)
             )?;
             written = true;
         }

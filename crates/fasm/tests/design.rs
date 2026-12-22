@@ -128,6 +128,8 @@ fn statements_become_typed_items() {
             version: Version::V1,
             name: "top".into(),
             part: "p".into(),
+            version_comment: None,
+            design_comment: None,
         }),
         items: vec![
             Item::Instance(Instance {
@@ -136,6 +138,7 @@ fn statements_become_typed_items() {
                 site: "SLICE_X0Y0".into(),
                 comment: None,
                 statements: instance_lines("AFF.ZINI"),
+                closing_comment: None,
                 span: None,
             }),
             Item::Net(Net {
@@ -150,6 +153,7 @@ fn statements_become_typed_items() {
                         destination: "Y".into(),
                     })),
                 ],
+                closing_comment: None,
                 span: None,
             }),
         ],
@@ -169,6 +173,8 @@ fn version_2_statements_become_typed_items() {
             version: Version::V2,
             name: "d".into(),
             part: "p".into(),
+            version_comment: None,
+            design_comment: None,
         }),
         items: vec![
             Item::Instance(Instance {
@@ -192,6 +198,7 @@ fn version_2_statements_become_typed_items() {
                     }),
                     instance_lines("AFF.ZINI").remove(0),
                 ],
+                closing_comment: None,
                 span: None,
             }),
             Item::Net(Net {
@@ -205,6 +212,7 @@ fn version_2_statements_become_typed_items() {
                     })),
                     statement(NetStatementKind::Outpin(pin("i", "AQ"))),
                 ],
+                closing_comment: None,
                 span: None,
             }),
         ],
@@ -320,9 +328,10 @@ fn unknown_version_is_rejected() {
 #[case::signal_net("net \"n\" {\n  outpin \"i\" O\n  inpin \"j\" I\n  pip T A -> B\n}\n")]
 #[case::constant_net_after_a_line("A\n\nnet \"n\" vcc {\n}\n")]
 #[case::comments(
-    "inst \"i\" S at X { # a\n  # b\n  A # c\n}\n\n\
+    "fasmpp 1 # j\ndesign \"d\" part \"p\" #k\n\n\
+     inst \"i\" S at X { # a\n  # b\n  A # c\n} # l\n\n\
      net \"n\" { # d\n  outpin \"i\" O # e\n  # f\n  inpin \"j\" I # g\n  \
-     # h\n  pip T A -> B #i\n  #\n}\n"
+     # h\n  pip T A -> B #i\n  #\n} #\n"
 )]
 #[case::version_2(
     r#"fasmpp 2
@@ -347,8 +356,9 @@ net "z" gnd {
 "#
 )]
 #[case::version_2_comments(
-    "fasmpp 2\ndesign \"d\" part \"p\"\n\ninst \"i\" S at X { # a\n  # b\n  attr A = B # c\n  \
-     lut A O = 1 # d\n  F # e\n}\n\nnet \"n\" vcc { # f\n  # g\n  route vcc -> T A # h\n  # i\n}\n"
+    "fasmpp 2 # j\ndesign \"d\" part \"p\" # k\n\n\
+     inst \"i\" S at X { # a\n  # b\n  attr A = B # c\n  lut A O = 1 # d\n  F # e\n} # l\n\n\
+     net \"n\" vcc { # f\n  # g\n  route vcc -> T A # h\n  # i\n} # m\n"
 )]
 #[case::version_2_net_keeps_its_order(
     "fasmpp 2\ndesign \"d\" part \"p\"\n\nnet \"n\" {\n  pip T A -> B\n  # c\n  \

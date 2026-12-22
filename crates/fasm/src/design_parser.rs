@@ -575,9 +575,11 @@ fn close(input: &mut &str) -> ModalResult<()> {
 }
 
 fn parse_header(source: &mut Source<'_>, first: &SourceLine<'_>) -> Result<Header, ParseError> {
-    let digits = first.statement(version)?.value;
+    let first_line = first.statement(version)?;
+    let digits = first_line.value;
     let line = source.next_filled_or("`design`")?;
-    let (name, part) = line.statement(design_statement)?.value;
+    let design_line = line.statement(design_statement)?;
+    let (name, part) = design_line.value;
     let version = match digits.trim_start_matches('0') {
         "1" => Version::V1,
         "2" => Version::V2,
@@ -594,6 +596,8 @@ fn parse_header(source: &mut Source<'_>, first: &SourceLine<'_>) -> Result<Heade
         version,
         name,
         part,
+        version_comment: first_line.comment,
+        design_comment: design_line.comment,
     })
 }
 
@@ -635,14 +639,15 @@ fn parse_instance(
     loop {
         let line = source.next_or("`}`")?;
         if line.closes() {
-            let closing = line.statement(close)?.place;
+            let closed = line.statement(close)?;
             return Ok(Instance {
                 name,
                 site_type,
                 site,
                 comment: opened.comment,
                 statements,
-                span: Some(opened.place.through(closing)),
+                closing_comment: closed.comment,
+                span: Some(opened.place.through(closed.place)),
             });
         }
         if version == Version::V2 && line.states(SETTING) {
@@ -682,13 +687,14 @@ fn parse_net(
     loop {
         let line = source.next_filled_or("`}`")?;
         if line.closes() {
-            let closing = line.statement(close)?.place;
+            let closed = line.statement(close)?;
             return Ok(Net {
                 name,
                 constant,
                 comment: opened.comment,
                 statements,
-                span: Some(opened.place.through(closing)),
+                closing_comment: closed.comment,
+                span: Some(opened.place.through(closed.place)),
             });
         }
         statements.push(if line.content().starts_with('#') {

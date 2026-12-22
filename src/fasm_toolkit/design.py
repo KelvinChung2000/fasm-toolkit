@@ -24,11 +24,17 @@ class Version(IntEnum):
 
 @dataclass(frozen=True, slots=True)
 class Header:
-    """The language version of a file, the design's name and the part it targets."""
+    """The language version of a file, the design's name and the part it targets.
+
+    ``version_comment`` is the text after a ``#`` on the ``fasmpp`` line, and
+    ``design_comment`` the one on the ``design`` line.
+    """
 
     version: Version
     name: str
     part: str
+    version_comment: str | None = None
+    design_comment: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,13 +117,17 @@ class Lut:
 
 @dataclass(frozen=True, slots=True)
 class Instance:
-    """A site in use. Version 1 has only lines as ``statements``."""
+    """A site in use. Version 1 has only lines as ``statements``.
+
+    ``closing_comment`` is the comment after the ``}``.
+    """
 
     name: str
     site_type: str
     site: str
     statements: tuple[FasmLine | Setting | Lut, ...]
     comment: str | None = None
+    closing_comment: str | None = None
     line: int | None = field(default=None, compare=False)
 
     @property
@@ -195,12 +205,16 @@ class NetStatement:
 
 @dataclass(frozen=True, slots=True)
 class Net:
-    """A routed net. ``constant`` is set when tie-off sites drive it."""
+    """A routed net. ``constant`` is set when tie-off sites drive it.
+
+    ``closing_comment`` is the comment after the ``}``.
+    """
 
     name: str
     constant: Constant | None
     statements: tuple[NetStatement, ...]
     comment: str | None = None
+    closing_comment: str | None = None
     line: int | None = field(default=None, compare=False)
 
     @property
