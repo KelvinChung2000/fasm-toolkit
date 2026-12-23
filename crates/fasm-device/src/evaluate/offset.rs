@@ -36,6 +36,7 @@ impl Offset {
         })
     }
 
+    /// The tile at the offset from `tile`. A fault calls the start of the move `from`.
     pub(super) fn tile_from(
         self,
         device: &Device,
@@ -61,49 +62,44 @@ impl Offset {
         })
     }
 
-    /// The Bel of the same type at the same place of the other tile.
+    /// The twin of `bel` in the tile at the offset from its own.
     pub(super) fn bel_from(self, device: &Device, bel: SiteId) -> Result<SiteId, ProgramFault> {
-        let (tile, index) = device.site_place(bel);
-        let tile = self.tile_from(device, tile, device.site_name(bel))?;
-        let site_type = device.site_type(bel);
-        let found = device.site_in(tile, index);
-        let found = found.filter(|&found| device.site_type(found) == site_type);
-        found.ok_or_else(|| ProgramFault::NoBelAtOffset {
+        let tile = self.tile_from(device, device.site_tile(bel), device.site_name(bel))?;
+        twin_in(device, tile, bel).ok_or_else(|| ProgramFault::NoBelAtOffset {
             bel: device.site_name(bel).to_owned(),
-            site_type: site_type.to_owned(),
+            site_type: device.site_type(bel).to_owned(),
             offset: self,
             tile: device.tile_name(tile).to_owned(),
         })
     }
-    /// The Bel that `~+` gives. A step goes to the next tile that has a Bel of the same type at
-    /// the same place.
+
+    /// The Bel that `~+` gives. Each step goes to the next tile that has a twin of `bel`.
     pub(super) fn next_bel(self, device: &Device, bel: SiteId) -> Result<SiteId, ProgramFault> {
-        let needed = match (self.columns, self.rows) {
+        let steps = match (self.columns, self.rows) {
             (0, count) | (count, 0) => count.unsigned_abs(),
             _ => return Err(ProgramFault::TwoDirections { offset: self }),
         };
-        let (tile, index) = device.site_place(bel);
-        let site_type = device.site_type(bel);
-        let (mut column, mut row) = device.grid_place(tile);
+        let [right, down] = [self.columns, self.rows].map(|count| count.signum() as i32);
+        let (column, row) = device.grid_place(device.site_tile(bel));
+        let tiles =
+            (1..).map_while(|away| device.tile_at(column + away * right, row + away * down));
+        let mut twins = tiles.filter_map(|tile| twin_in(device, tile, bel));
         let mut last = bel;
-        for found in 0..needed {
-            last = loop {
-                column += self.columns.signum() as i32;
-                row += self.rows.signum() as i32;
-                let tile = device
-                    .tile_at(column, row)
-                    .ok_or_else(|| ProgramFault::TooFewBels {
-                        bel: device.site_name(bel).to_owned(),
-                        site_type: site_type.to_owned(),
-                        offset: self,
-                        found,
-                    })?;
-                let next = device.site_in(tile, index);
-                if let Some(next) = next.filter(|&next| device.site_type(next) == site_type) {
-                    break next;
-                }
-            };
+        for found in 0..steps {
+            last = twins.next().ok_or_else(|| ProgramFault::TooFewBels {
+                bel: device.site_name(bel).to_owned(),
+                site_type: device.site_type(bel).to_owned(),
+                offset: self,
+                found,
+            })?;
         }
         Ok(last)
     }
+}
+
+/// The Bel of `tile` with the type of `bel` and the same place in its tile.
+fn twin_in(device: &Device, tile: TileId, bel: SiteId) -> Option<SiteId> {
+    let (_, index) = device.site_place(bel);
+    let twin = device.site_in(tile, index)?;
+    (device.site_type(twin) == device.site_type(bel)).then_some(twin)
 }
