@@ -1,8 +1,8 @@
 use fasm::language::{LoadedProgram, parse_expression, parse_program};
-use fasm::{Design, FileId, Item, NetStatementKind, RouteStart, Step};
+use fasm::{Design, FileId, Item, NetStatementKind, Pin, RouteStart, Step};
 use fasm_device::{
-    DesignError, LIBRARY, NameMeaning, NamedValue, Reachable, RouteOptions, Subject, compile,
-    evaluate, flat_program, load_design, name_at, names_at, route,
+    DesignError, FlatProgram, Hardware, LIBRARY, NameMeaning, NamedValue, Reachable, RouteOptions,
+    Subject, compile, evaluate, flat_program, load_design, name_at, names_at, route,
 };
 use rstest::rstest;
 use std::fs;
@@ -820,6 +820,46 @@ fn design_with_names_that_no_program_can_define_has_a_text(#[values(COLUMN, ROW)
     let evaluated = evaluate(&program.into(), &device).unwrap();
     let fasm = |design| fasm::to_canonical_text(compile(design, &device).unwrap());
     assert_eq!(fasm(&evaluated), fasm(&design));
+}
+
+#[rstest]
+#[case::net_called_like_a_cell_in_backticks("core-1", "core-1", &["`core-1`.Z"])]
+#[case::net_called_like_its_pin("core-1", "`core-1`.Z", &[])]
+#[case::net_called_like_a_pin_of_a_renamed_cell("loc", "loc.Z", &["PAD1"])]
+fn renamed_parts_have_the_names_of_the_text(
+    #[values(COLUMN, ROW)] fabric: Names,
+    #[case] cell: &str,
+    #[case] net: &str,
+    #[case] new_names: &[&str],
+) {
+    let mut design = evaluated(&fabric, "c = PAD1 {}\nn = c.Z -> TILE1/TWIN0\n").unwrap();
+    let [Item::Instance(instance), Item::Net(flat_net)] = &mut design.items[..] else {
+        panic!("{design:?}")
+    };
+    cell.clone_into(&mut instance.name);
+    net.clone_into(&mut flat_net.name);
+    let NetStatementKind::Route(route) = &mut flat_net.statements[0].kind else {
+        panic!("{design:?}")
+    };
+    route.start = RouteStart::Pin(Pin {
+        instance: cell.to_owned(),
+        name: "Z".to_owned(),
+    });
+    let device = fabric.device();
+    let FlatProgram { program, renamed } = flat_program(&design, &device).unwrap();
+    let new_name = |kind, name: &str| {
+        let part = (renamed.iter()).find(|part| (part.kind, &*part.name) == (kind, name));
+        part.map_or_else(|| name.to_owned(), |part| part.new_name.clone())
+    };
+    let found: Vec<_> = renamed.iter().map(|part| part.new_name.clone()).collect();
+    let expected: Vec<_> = new_names.iter().map(|name| fabric.fill(name)).collect();
+    assert_eq!(found, expected);
+    let again = evaluate(&program.into(), &device).unwrap();
+    let [Item::Instance(instance), Item::Net(flat_net)] = &again.items[..] else {
+        panic!("{again:?}")
+    };
+    assert_eq!(instance.name, new_name(Hardware::Cell, cell));
+    assert_eq!(flat_net.name, new_name(Hardware::Net, net));
 }
 
 #[test]

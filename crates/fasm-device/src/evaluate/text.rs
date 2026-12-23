@@ -395,6 +395,16 @@ impl<'a> Writer<'a> {
         is_output || self.device.setting(bel, feature).is_ok()
     }
 
+    /// The name that the text gives to a net without one that `pin` drives.
+    fn name_after(&self, pin: &Pin) -> Option<String> {
+        let cell = self.cells.get(&*pin.instance)?;
+        let pin = Pin {
+            instance: cell.name.clone(),
+            name: pin.name.clone(),
+        };
+        Some(pin.to_string())
+    }
+
     /// The target for the name of `net`. A net without one is called after its driver.
     fn net_name(&mut self, net: &Net) -> Option<Target> {
         let driver = driver(net);
@@ -407,7 +417,7 @@ impl<'a> Writer<'a> {
                 let starts = net.statements.iter().filter(is_constant).count();
                 starts <= 1 && net.name == constant.to_string()
             }
-            Some(RouteStart::Pin(pin)) => net.name == pin.to_string(),
+            Some(RouteStart::Pin(pin)) => self.name_after(pin).as_ref() == Some(&net.name),
             Some(RouteStart::Wire(_)) | None => false,
         };
         if has_default {
@@ -423,10 +433,7 @@ impl<'a> Writer<'a> {
                 let (target, name) = free.next().expect("the numbers have no end");
                 (Some(target), name)
             }
-            RouteStart::Pin(pin) => {
-                let cell = self.cells.get(&*pin.instance)?;
-                (None, format!("{}.{}", cell.name, pin.name))
-            }
+            RouteStart::Pin(pin) => (None, self.name_after(&pin)?),
             RouteStart::Wire(_) => return None,
         };
         self.renamed.push(Renamed {
