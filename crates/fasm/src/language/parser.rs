@@ -17,8 +17,9 @@ const OPERAND: &str = "a name, a value, `[` or `(`";
 const CONTINUATION: &str = "`=`, `->`, `~>` or `{`";
 const ONE_OPERATOR: &str = "no second comparison or range. Put the first one in `( )`";
 const SPACES: &str = "`,` or `>`. A comparison has spaces around `<`";
-const TYPE: &str = "a type, which is `Int`, `Bool`, `Str`, `Loc`, `Bel`, `Bel<KIND>`, `Wire`, \
-                    `Pip`, `Pin`, `Net`, `Macro`, `Instance` or `List<TYPE>`";
+const AROUND: &str = "`( )` around a comparison in `< >`";
+const TYPE: &str = "a type, which is `Int`, `Bool`, `Str`, `Bits`, `Loc`, `Bel`, `Bel<KIND>`, \
+                    `Wire`, `Pip`, `Pin`, `Net`, `Macro`, `Instance` or `List<TYPE>`";
 
 /// Parses a file of FASM++ version 2 whose spans refer to `file`. Returns the first fault.
 pub fn parse_program(text: &str, file: FileId) -> Result<Program, ParseError> {
@@ -200,7 +201,7 @@ fn angles<'s, T>(
 ) -> Parsed<NonEmpty<T>> {
     cursor.expect("<", "`<`")?;
     let outer = cursor.enter(Mode {
-        has_comparisons: false,
+        angles_compare: false,
         ..cursor.mode()
     })?;
     let mut items = NonEmpty::new(parse(cursor)?);
@@ -281,6 +282,7 @@ fn type_(cursor: &mut Cursor<'_>) -> Parsed<Located<Type>> {
         "Int" => Type::Int,
         "Bool" => Type::Bool,
         "Str" => Type::Str,
+        "Bits" => Type::Bits,
         "Loc" => Type::Loc,
         "Bel" if cursor.eat("<") => {
             let kind = cursor.name()?.value;
@@ -482,11 +484,24 @@ fn effect(cursor: &mut Cursor<'_>, start: Expression) -> Parsed<Statement> {
     }
     if cursor.ahead().starts_with(b"{") {
         let end = cursor.clone();
-        if let Some(annotations) = only_annotations(cursor) {
+        let line = annotations_of_line(cursor).map(|(annotations, after)| {
+            let is_entry = matches!(&annotations[..], [annotation] if is_entry_name(annotation));
             let feature = Feature::spelled(&start, None, None, annotations);
-            return feature_statement(feature, &end, "the end of the line");
-        }
-        return configure(cursor, start).map(Statement::Configure);
+            (is_entry, feature, after)
+        });
+        let is_line = match line {
+            Some((false, feature, after)) => {
+                *cursor = after;
+                return feature_statement(feature, &end, "the end of the line");
+            }
+            Some((true, feature, _)) => feature.is_some(),
+            None => false,
+        };
+        let configure = configure(cursor, start)?;
+        return Ok(Statement::Configure(Configure {
+            is_line,
+            ..configure
+        }));
     }
     match call(start) {
         Some(call) => Ok(Statement::Call(call)),
@@ -497,8 +512,8 @@ fn effect(cursor: &mut Cursor<'_>, start: Expression) -> Parsed<Statement> {
     }
 }
 
-/// The annotations of a feature, if the text cannot be a configuration with one entry.
-fn only_annotations(cursor: &mut Cursor<'_>) -> Option<Vec<Annotation>> {
+/// The annotations in the `{ }` ahead and the text after them, if all of it is on one line.
+fn annotations_of_line<'s>(cursor: &Cursor<'s>) -> Option<(Vec<Annotation>, Cursor<'s>)> {
     let mut ahead = cursor.clone();
     ahead.eat("{");
     if ahead.is_at_statement_end() {
@@ -506,11 +521,12 @@ fn only_annotations(cursor: &mut Cursor<'_>) -> Option<Vec<Annotation>> {
     }
     let mut end = cursor.clone();
     let annotations = optional_annotations(&mut end).ok()?;
-    let is_certain = annotations.len() > 1 || annotations[0].name().starts_with('.');
-    is_certain.then(|| {
-        *cursor = end;
-        annotations
-    })
+    Some((annotations, end))
+}
+
+/// Whether the name of `annotation` can be that of an entry in a configuration.
+fn is_entry_name(annotation: &Annotation) -> bool {
+    Name::new(annotation.name()).is_some_and(|name| name.is_plain())
 }
 
 fn call(expression: Expression) -> Option<Call> {
@@ -538,7 +554,11 @@ fn call(expression: Expression) -> Option<Call> {
 
 fn configure(cursor: &mut Cursor<'_>, bel: Expression) -> Parsed<Configure> {
     let entries = braces(cursor, config_statement)?;
-    Ok(Configure { bel, entries })
+    Ok(Configure {
+        bel,
+        entries,
+        is_line: false,
+    })
 }
 
 fn config_statement(cursor: &mut Cursor<'_>) -> Parsed<ConfigStatement> {
@@ -631,6 +651,9 @@ fn operators(cursor: &mut Cursor<'_>, mut left: Expression, outer: Level) -> Par
         if level == Level::Comparison && cursor.is_at("<") {
             return Err(cursor.fault("spaces around the `<` of a comparison"));
         }
+        if operator.has_angle() && has_generics(&left) {
+            return Err(cursor.fault_ahead(AROUND));
+        }
         cursor.skip();
         cursor.advance(length);
         let right = operand(cursor)?;
@@ -659,7 +682,7 @@ fn operator(cursor: &Cursor<'_>) -> Option<(BinaryOperator, usize)> {
         [b'*', ..] => (BinaryOperator::Multiply, 1),
         _ => return None,
     };
-    let is_open = operator.level() != Level::Comparison || cursor.mode().has_comparisons;
+    let is_open = !operator.has_angle() || cursor.mode().angles_compare;
     is_open.then_some((operator, length))
 }
 
@@ -700,7 +723,7 @@ fn steps(cursor: &mut Cursor<'_>, mut expression: Expression) -> Parsed<Expressi
             b'/' => Step::Wire(after_mark(cursor)?),
             b'[' => Step::Index(Box::new(group(cursor, ["[", "]"])?)),
             b'(' => Step::Call(Box::new(list(cursor, ["(", ")"], argument)?)),
-            _ => Step::Generics(Box::new(angles(cursor, SPACES, self::expression)?)),
+            _ => Step::Generics(Box::new(angles(cursor, SPACES, generic)?)),
         };
         expression = expression.with_step(cursor.located(start, step));
     }
@@ -710,6 +733,40 @@ fn ends_with_name(expression: &Expression) -> bool {
     match &expression.value {
         ExpressionKind::Name(_) => true,
         ExpressionKind::Postfix(postfix) => matches!(postfix.steps.last().value, Step::Field(_)),
+        _ => false,
+    }
+}
+
+/// An expression between `<` and `>`. Fails for a comparison with one of them.
+fn generic(cursor: &mut Cursor<'_>) -> Parsed<Expression> {
+    let expression = expression(cursor)?;
+    let mut ahead = cursor.clone();
+    let is_comparison = match cursor.ahead() {
+        [b'<', ..] => true,
+        [b'>', b'=', next @ ..] => next.first() != Some(&b'='),
+        [b'>', ..] => {
+            ahead.eat(">");
+            starts_primary(&ahead) && !matches!(ahead.ahead(), [b'(' | b'[', ..])
+        }
+        _ => false,
+    };
+    match is_comparison {
+        true => Err(cursor.fault_ahead(AROUND)),
+        false => Ok(expression),
+    }
+}
+
+/// Whether `expression` has a macro with `< >` as an operand, which nothing compares.
+fn has_generics(expression: &Expression) -> bool {
+    match &expression.value {
+        ExpressionKind::Postfix(postfix) => {
+            (postfix.steps.iter()).any(|step| matches!(step.value, Step::Generics(_)))
+        }
+        ExpressionKind::Unary(_, operand) => has_generics(operand),
+        ExpressionKind::Binary(binary) => {
+            let mut rest = binary.rest().iter().map(|(_, operand)| operand);
+            has_generics(binary.first()) || rest.any(has_generics)
+        }
         _ => false,
     }
 }

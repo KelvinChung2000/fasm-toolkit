@@ -515,6 +515,7 @@ one = cell(MIX4)
 pad = PAD1 {}
 n = pad.Z ~> one.d
 word = \"é\"
+mask = 8'h0F
 ";
 
 /// The first is a part of `MACROS` with a `§` in the word. The text of the hover has the others.
@@ -537,6 +538,7 @@ word = \"é\"
 #[case::instance("one§ = ", &["one: Instance = cell(MIX4)"])]
 #[case::net("§n = pad", &["n: Net", "The driver is `PAD1.Z`"])]
 #[case::text("wo§rd", &["word: Str = \"é\""])]
+#[case::bits("ma§sk", &["mask: Bits = 8'hF"])]
 fn hover_tells_the_type_and_the_value(
     #[values(COLUMN, ROW)] fabric: Names,
     #[case] marked: &str,
@@ -602,7 +604,7 @@ const LIBRARY_NAMES: &str = "up down left right loc tile region bels wires pips 
 /// The text with `marked` at its end does not parse, so the values come from the text before.
 /// After `...`, only the library and the device follow.
 #[rstest]
-#[case::name("x = §", "cell line none l one pad n word ...")]
+#[case::name("x = §", "cell line none l one pad n word mask ...")]
 #[case::part_of_a_name("x = wo§", "word")]
 #[case::tile("x = TILE1§", "TILE1")]
 #[case::pin_of_a_cell("pad.§", "D Z")]
@@ -615,17 +617,20 @@ const LIBRARY_NAMES: &str = "up down left right loc tile region bels wires pips 
 #[case::kind_of_bel("macro c(at: Bel<MI§", "MIX")]
 #[case::type_of_a_parameter(
     "macro c(at: §",
-    "Int Bool Str Loc Bel Wire Pip Pin Net Macro Instance List"
+    "Int Bool Str Bits Loc Bel Wire Pip Pin Net Macro Instance List"
 )]
 #[case::type_of_a_result("fn f() -> L§", "Loc List")]
 #[case::new_name("for §", "")]
 #[case::keyword_of_a_loop("for k §", "in")]
-#[case::name_in_a_loop("for k in 0..4 {\n  x[k] = §", "cell line none l one pad n word k ...")]
+#[case::name_in_a_loop(
+    "for k in 0..4 {\n  x[k] = §",
+    "cell line none l one pad n word mask k ..."
+)]
 #[case::setting("MIX3 {\n  §", "CLOCK TABLE LEVEL TABLE.LOW TABLE.HIGH for if")]
 #[case::part_of_a_setting("MIX3 {\n  TABLE.L§", "TABLE.LOW")]
 #[case::option(
     "m = MIX3 {\n  CLOCK = §",
-    "RISING FALLING cell line none l one pad n word m ..."
+    "RISING FALLING cell line none l one pad n word mask m ..."
 )]
 #[case::option_with_quotes("m = MIX3 {\n  LEVEL = \"1.§", "\"1.0\" \"1.8\"")]
 #[case::input_of_a_lut("m = MIX3 {\n  TABLE.LOW = I0 & I§", "I0 I1")]
@@ -855,6 +860,12 @@ fn highlighting_is_of_the_last_text(
      x:variable.cell =:operator at:parameter CLOCK:property =:operator RISING:enumMember \
      fn:keyword f:function n:parameter Int:type ->:operator Int:type return:keyword \
      n:parameter +:operator 1:number"
+)]
+#[case::bits_and_equality(
+    "macro m<A: Bool>(at: Bel, n: Bits) {\n}\nu = m<i == 0>(TILE1.MIX, 8'hFF)\n",
+    "macro:keyword m:macro A:parameter Bool:type at:parameter Bel:type n:parameter Bits:type \
+     u:variable.instance =:operator m:macro i:variable ==:operator 0:number TILE1:namespace \
+     MIX:struct 8'hFF:number"
 )]
 #[case::uses(
     "import \"l\" as lib\nmacro m(at: Bel) {\n}\nu = m(TILE1.MIX)\nk = up(u.x, 3)\nn = lib.y.Z ~> u.d\nif k == true {\n}\n",

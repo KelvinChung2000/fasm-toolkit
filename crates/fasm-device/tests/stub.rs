@@ -186,31 +186,31 @@ fn vhdl_names_that_differ_in_case_are_escaped(#[values(COLUMN, ROW)] fabric: Nam
 #[case::missing_bit(
     with_ports("m", &["a[0]", "a[2]"]),
     &["m"],
-    "bus 'a' of macro `m` has no port 'a[1]'. Number the ports of a bus from 0 without a gap",
+    "bus `a` of macro `m` has no port `a[1]`. Number the ports of a bus from 0 without a gap",
     "bus-gap"
 )]
 #[case::missing_first_bit(
     with_ports("m", &["a[2]", "a[1]"]),
     &["m"],
-    "bus 'a' of macro `m` has no port 'a[0]'. Number the ports of a bus from 0 without a gap",
+    "bus `a` of macro `m` has no port `a[0]`. Number the ports of a bus from 0 without a gap",
     "bus-gap"
 )]
 #[case::bus_of_both_directions(
     with_ports("m", &["a[0]", "a[1]"]).replacen("I0", "O", 1),
     &["m"],
-    "bus 'a' of macro `m` has inputs and outputs. Give the outputs a bus of their own",
+    "bus `a` of macro `m` has inputs and outputs. Give the outputs a bus of their own",
     "mixed-bus"
 )]
 #[case::space_in_the_name_of_a_port(
     with_ports("m", &["`a b`"]),
     &["m"],
-    "Verilog and VHDL tools cannot read the name 'a b'. Rename it with visible ASCII characters and no spaces",
+    "Verilog and VHDL tools cannot read the name `a b`. Rename it with visible ASCII characters and no spaces",
     "unwritable-hdl-name"
 )]
 #[case::letter_that_is_not_ascii(
     with_ports("m", &["`é`[0]"]),
     &["m"],
-    "Verilog and VHDL tools cannot read the name 'é'. Rename it with visible ASCII characters and no spaces",
+    "Verilog and VHDL tools cannot read the name `é`. Rename it with visible ASCII characters and no spaces",
     "unwritable-hdl-name"
 )]
 #[case::two_macros_with_one_name(

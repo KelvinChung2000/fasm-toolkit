@@ -86,7 +86,7 @@ impl LoneMacro<'_> {
         evaluator.span_calls.clear();
         evaluator.budget = Some(MOST_WORK);
         let arguments = vec![(Value::Bel(bel), *range)];
-        let instance = evaluator.instance(value, arguments, *range, "".into());
+        let instance = evaluator.instance(value, arguments, *range, None);
         let design = evaluator.design()?;
         let Ok(Value::Instance(instance)) = instance else {
             unreachable!("a call of a macro without a fault gives an instance")

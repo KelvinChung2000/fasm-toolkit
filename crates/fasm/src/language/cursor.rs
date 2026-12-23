@@ -40,17 +40,18 @@ pub(super) struct Position {
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Mode {
     pub newlines_are_free: bool,
-    pub has_comparisons: bool,
+    /// Whether `<` and `>` compare. If not, they are brackets.
+    pub angles_compare: bool,
 }
 
 impl Mode {
     pub const LINES: Self = Self {
         newlines_are_free: false,
-        has_comparisons: true,
+        angles_compare: true,
     };
     pub const BRACKETS: Self = Self {
         newlines_are_free: true,
-        has_comparisons: true,
+        angles_compare: true,
     };
 }
 

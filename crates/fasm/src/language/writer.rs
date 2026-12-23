@@ -36,14 +36,21 @@ impl Display for Expression {
     }
 }
 
+impl Name {
+    /// Whether a program writes the name without backticks.
+    pub fn is_plain(&self) -> bool {
+        let text = self.as_str();
+        text.chars().all(is_word)
+            && !text.starts_with(|first: char| first.is_ascii_digit())
+            && !is_reserved(text)
+    }
+}
+
 /// The name in backticks if it needs them.
 impl Display for Name {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         let text = self.as_str();
-        let is_plain = text.chars().all(is_word)
-            && !text.starts_with(|first: char| first.is_ascii_digit())
-            && !is_reserved(text);
-        match is_plain {
+        match self.is_plain() {
             true => f.write_str(text),
             false => write!(f, "`{text}`"),
         }
@@ -56,6 +63,7 @@ impl Display for Type {
             Self::Int => "Int",
             Self::Bool => "Bool",
             Self::Str => "Str",
+            Self::Bits => "Bits",
             Self::Loc => "Loc",
             Self::Bel(None) => "Bel",
             Self::Bel(Some(kind)) => return write!(f, "Bel<{kind}>"),
@@ -395,9 +403,22 @@ impl Writer {
         }
     }
 
-    fn configure(&mut self, Configure { bel, entries }: &Configure) -> fmt::Result {
+    fn configure(&mut self, configure: &Configure) -> fmt::Result {
+        let Configure {
+            bel,
+            entries,
+            is_line,
+        } = configure;
         self.expression(bel)?;
         self.write_str(" ")?;
+        if *is_line {
+            self.write_str("{ ")?;
+            self.separated(
+                entries.items.iter().map(|item| &item.value),
+                Self::config_statement,
+            )?;
+            return self.write_str(" }");
+        }
         self.braces(entries, Self::config_statement)
     }
 
@@ -459,7 +480,7 @@ impl Writer {
         self.operand(expression, Level::Loosest)
     }
 
-    /// An item between `<` and `>`, where a comparison needs `( )`.
+    /// An item between `<` and `>`, where a comparison with one of them needs `( )`.
     fn generic(&mut self, expression: &Expression) -> fmt::Result {
         self.within(expression, Level::Loosest, false)
     }
@@ -473,15 +494,18 @@ impl Writer {
         &mut self,
         expression: &Expression,
         outer: Level,
-        has_comparisons: bool,
+        angles_compare: bool,
     ) -> fmt::Result {
+        let is_closed = |binary: &Binary| !angles_compare && binary.rest().first.0.has_angle();
+        let needs_brackets =
+            matches!(&expression.value, ExpressionKind::Binary(binary) if is_closed(binary));
         let level = match &expression.value {
             ExpressionKind::Binary(binary) => binary.level(),
             ExpressionKind::Unary(..) => Level::Unary,
             ExpressionKind::Int(int) if int.is_negative() => Level::Unary,
             _ => Level::Postfix,
         };
-        if level <= outer || (level == Level::Comparison && !has_comparisons) {
+        if level <= outer || needs_brackets {
             self.write_str("(")?;
             self.expression(expression)?;
             return self.write_str(")");
@@ -503,16 +527,16 @@ impl Writer {
                 })?;
                 self.operand(operand, Level::Unary)
             }
-            ExpressionKind::Binary(binary) => self.binary(binary, has_comparisons),
+            ExpressionKind::Binary(binary) => self.binary(binary, angles_compare),
         }
     }
 
-    fn binary(&mut self, binary: &Binary, has_comparisons: bool) -> fmt::Result {
+    fn binary(&mut self, binary: &Binary, angles_compare: bool) -> fmt::Result {
         let level = binary.level();
-        self.within(binary.first(), level, has_comparisons)?;
+        self.within(binary.first(), level, angles_compare)?;
         for (operator, operand) in binary.rest().iter() {
             self.write_str(operator.text())?;
-            self.within(operand, level, has_comparisons)?;
+            self.within(operand, level, angles_compare)?;
         }
         Ok(())
     }

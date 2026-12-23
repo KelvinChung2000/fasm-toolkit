@@ -177,6 +177,7 @@ X1Y13.A.FF { cell = "u_shift/q_reg" }
 | `Int` | Whole number of 64 bits, with a sign | `4`, `1_000` |
 | `Bool` | Truth value | `true`, `i > 0` |
 | `Str` | Text on one line | `"I0"` |
+| `Bits` | FASM value, with a width or without one | `16'hF0F0`, `1'b1` |
 | `Loc` | Tile, as a place on the grid | `X1Y13`, `INT_L_X8Y20` |
 | `Bel`, `Bel<KIND>` | Bel of any type, or of the type `KIND` | `X1Y13.A`, `SLICE_X0Y99` |
 | `Wire` | Wire of a tile | `X1Y13/LA_O` |
@@ -188,8 +189,9 @@ X1Y13.A.FF { cell = "u_shift/q_reg" }
 | `List<T>` | List of items of the type `T` | `[1, 2]`, `0..4`, `region(X1Y1, X2Y2)` |
 
 Each parameter has a type, and a call with another type is a fault. A variable has the type of its
-value. A FASM value, such as `16'hF0F0`, has no type name, so it cannot be an argument. It is the
-number of a setting or a feature. `1'b0` and `1'b1` are also the constants of a path.
+value. `Bits` are the value of a setting or a feature, as in `macro lut<init: Bits>(at: Bel)`. They
+have no arithmetic, and `==` compares them by their number. `1'b0` and `1'b1` are also the constants
+of a path. A setting and a feature take an `Int` too.
 
 These operators are in order, and the first one binds tightest:
 
@@ -199,11 +201,12 @@ These operators are in order, and the first one binds tightest:
 | `*` | `Int` |
 | `+`, `-` | `Int`. `+` also joins two `Str` |
 | `..` | `Int`. `0..4` has the numbers 0 to 3 |
-| `==`, `!=`, `<`, `<=`, `>`, `>=` | `Int`. `==` and `!=` also take other types, but no `List`, `Net`, `Macro` or `Instance` |
+| `==`, `!=`, `<`, `<=`, `>`, `>=` | `Int`. `==` and `!=` also take two values of another type, but no `List`, `Net`, `Macro` or `Instance` |
 | `&`, then `^`, then `\|` | `Bool` or LUT inputs |
 
 Put a space before the `<` of a comparison, because `stage<4>` without one starts `< >` arguments.
-Division has no operator. Use the functions `div` and `mod`.
+In `< >`, put a comparison with `<`, `<=`, `>` or `>=` in `( )`, as in `cell<(i < 4)>`. `==` and `!=`
+need no `( )`, as in `cell<i == 0>`. Division has no operator. Use the functions `div` and `mod`.
 
 ### Names and scopes
 
@@ -308,8 +311,9 @@ or `1'b1`. Each step after that is a pin, a wire or a PIP. The last step can be 
 - After a wire, a single name is a wire of the same tile. `SE6BEG0` above is in `INT_R_X41Y56`. If a
   value of the program has that name too, that is a fault. Write the wire with its tile then.
 
-Write a wire step as the destination of a PIP, in the tile of that PIP. A step to another wire of the
-same node adds no PIP. You can leave out a PIP that is always on, if it is the only way to the next
+Write a wire step as the destination of a PIP. If the tile of the wire has no PIP from the step
+before it, `compile` takes the PIP of another tile that the node of the wire crosses. A step to
+another wire of the same node adds no PIP. You can leave out a PIP that is always on, if it is the only way to the next
 step, and the default PIP of a wire. `compile` then adds it.
 
 A path can go through a Bel, from an input pin to an output pin of it. `OLOGIC_X1Y51.D1 ->
@@ -622,7 +626,7 @@ Each limit is a fault that says what to change:
 - A range has at most 16777216 numbers.
 - The loops and calls of a program take at most 16777216 steps. Each turn, each call and each
   statement in them is a step.
-- An `Int` has 64 bits. Write a larger number as a FASM value.
+- An `Int` has 64 bits. Write a larger number as `Bits`.
 
 ### Version 1
 

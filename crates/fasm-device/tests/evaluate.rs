@@ -52,6 +52,20 @@ fn flat(design: &Design, fabric: &Names) -> String {
      MIX3 {\n  TABLE = 3\n  INIT[0] = 1\n  INIT[4] = 1\n}\n\
      MIX4 {\n  INIT[5:4] = 2'b10\n}\n"
 )]
+#[case::bits(
+    "macro table<init: Bits>(at: Bel<MIX>) {\n  t = at {\n    TABLE = init\n  }\n}\n\
+     fn first(of: List<Bits>) -> Bits {\n  return of[0]\n}\n\
+     u = table<8'hAA>(MIX1)\nones = [4'hF, 'd1]\nlow = 1'b0\n\
+     MIX2 {\n  INIT[3:0] = first(ones)\n  if 8'h0F == 4'hF & 1'b1 != low {\n    TABLE.HIGH = low\n  }\n}\n\
+     low ~> MIX1.I0\n",
+    "u.t = MIX1 {\n  TABLE = 8'hAA\n}\nMIX2 {\n  INIT[3:0] = 4'hF\n  TABLE.HIGH = 1'b0\n}\n\n\
+     1'b0 ~> u.t.I0\n"
+)]
+#[case::equality_in_generics(
+    "macro m<is_first: Bool, N: Int>(at: Bel) {\n  if is_first {\n    c = at {}\n  }\n}\n\
+     for i in 0..3 {\n  u[i] = m<i == 0, 1>(MIX1)\n  v[i] = m<i != 0 & (i < 2), 1>(MIX2)\n}\n",
+    "u[0].c = MIX1 {}\nv[1].c = MIX2 {}\n"
+)]
 #[case::second_name_of_a_bel(
     "a = MIX1\nb = a {}\nc = b\nc.O ~> MIX2.I0\n",
     "b = MIX1 {}\nMIX2 {}\n\nb.O ~> MIX2.I0\n"
@@ -138,6 +152,16 @@ fn program_gives_a_flat_design(
     "line 5: `a` already has a value on line 4. Choose another name",
     &["name-twice"]
 )]
+#[case::name_below_a_value(
+    "x = 7\nx.y = 3",
+    "line 5: `x` already has a value on line 4. Choose another name",
+    &["name-twice"]
+)]
+#[case::name_two_steps_below_a_value(
+    "x[0].`y/z` = 7\nx[0].`y/z`.a[1] = 3",
+    "line 5: x[0].`y/z` already has a value on line 4. Choose another name",
+    &["name-twice"]
+)]
 #[case::name_of_the_library(
     "up = 1",
     "line 4: `up` is a function of the library, so it cannot get a value. Choose another name",
@@ -212,6 +236,33 @@ fn program_gives_a_flat_design(
     "x = 1 == true",
     "line 4: `==` compares two values of one type, but these are the Int 1 and the Bool true",
     &["different-types"]
+)]
+#[case::compared_lists(
+    "x = [1] == [1]",
+    "line 4: `==` cannot compare lists, nets, macros and instances. Compare two values of one \
+     type, which is Int, Bool, Str, Bits, Loc, Bel, Wire, Pip or Pin",
+    &["not-comparable"]
+)]
+#[case::number_and_list(
+    "x = 1 != [1]",
+    "line 4: `!=` cannot compare lists, nets, macros and instances. Compare two values of one \
+     type, which is Int, Bool, Str, Bits, Loc, Bel, Wire, Pip or Pin",
+    &["not-comparable"]
+)]
+#[case::bits_and_number(
+    "x = 4'h1 == 1",
+    "line 4: `==` compares two values of one type, but these are the Bits 4'h1 and the Int 1",
+    &["different-types"]
+)]
+#[case::number_for_bits(
+    "macro m(n: Bits) {\n}\nx = m(1)",
+    "line 6: parameter `n` of `m` needs a Bits, but this is the Int 1",
+    &["wrong-type"]
+)]
+#[case::sum_of_bits(
+    "x = 4'h1 + 4'h1",
+    "line 4: the left side of `+` needs an Int, but this is the Bits 4'h1",
+    &["wrong-type"]
 )]
 #[case::number_and_text(
     "x = 1 + \"a\"",
@@ -343,6 +394,49 @@ fn program_gives_a_flat_design(
     "line 5: `c` is already the name of another net on line 5. In a loop, write `c[m]`",
     &["shared-name"]
 )]
+#[case::name_of_two_instances_in_a_loop(
+    "macro m(at: Bel) {\n  c = at {}\n}\nfor b in [MIX1, MIX2] {\n  u = m(b)\n}",
+    "line 5 (via u = m(...) on line 8): `u.c` is already the name of another cell on line 5 (via \
+     u = m(...) on line 8). In a loop, write `u[b]`",
+    &["shared-name"]
+)]
+#[case::name_of_two_nets_of_instances_in_a_loop(
+    "macro m(at: Bel) {\n  n = at.O ~> PAD1.D\n}\nfor b in [MIX1, MIX2] {\n  u = m(b)\n}",
+    "line 5 (via u = m(...) on line 8): `u.n` is already the name of another net on line 5 (via \
+     u = m(...) on line 8). In a loop, write `u[b]`",
+    &["shared-name"]
+)]
+#[case::name_of_an_instance_in_an_instance_in_a_loop(
+    "macro m(at: Bel) {\n  c = at {}\n}\nmacro n(at: Bel) {\n  v = m(at)\n}\n\
+     for b in [MIX1, MIX2] {\n  `u/x` = n(b)\n}",
+    "line 5 (via `u/x.v` = m(...) on line 8, `u/x` = n(...) on line 11): `u/x.v.c` is already \
+     the name of another cell on line 5 (via `u/x.v` = m(...) on line 8, `u/x` = n(...) on \
+     line 11). In a loop, write `u/x`[b]",
+    &["shared-name"]
+)]
+#[case::name_of_two_instances_in_a_loop_of_a_macro(
+    "macro m(at: Bel) {\n  c = at {}\n}\n\
+     macro n() {\n  for b in [MIX1, MIX2] {\n    v = m(b)\n  }\n}\nu = n()",
+    "line 5 (via u.v = m(...) on line 9, u = n(...) on line 12): `u.v.c` is already the name \
+     of another cell on line 5 (via u.v = m(...) on line 9, u = n(...) on line 12). In a \
+     loop, write `v[b]`",
+    &["shared-name"]
+)]
+#[case::name_with_backticks_in_a_loop(
+    "for m in [MIX1, MIX2] {\n  `c/x` = m {}\n}",
+    "line 5: `c/x` is already the name of another cell on line 5. In a loop, write `c/x`[m]",
+    &["shared-name"]
+)]
+#[case::call_of_an_instance_with_backticks(
+    "macro `m/x`() {\n}\nx = `m/x`()()",
+    "line 6: an instance of macro `m/x` needs a name. Write NAME = `m/x`(...)",
+    &["unnamed-instance"]
+)]
+#[case::name_of_an_instance_with_backticks(
+    "macro m() {\n  `b c` = 1\n}\n`k/1` = m()\nx = `k/1`.z",
+    "line 8: instance `k/1` has no name `z`. It has only `b c`",
+    &["unknown-field"]
+)]
 #[case::two_names_for_one_net(
     "a = MIX1.O ~> MIX2.I0\nb = MIX1.O ~> MIX2.I1",
     "line 5: this net is already called `a` on line 4. Remove the name `b`",
@@ -439,7 +533,7 @@ fn program_gives_a_flat_design(
 )]
 #[case::wrong_type_of_a_setting(
     "MIX1 {\n  CLOCK = true\n}",
-    "line 5: setting CLOCK needs a Str, a FASM value or an Int that is not negative, but \
+    "line 5: setting CLOCK needs a Str, a Bits or an Int that is not negative, but \
      this is the Bool true",
     &["wrong-type"]
 )]
@@ -461,7 +555,7 @@ fn program_gives_a_flat_design(
 )]
 #[case::wrong_value_of_a_feature(
     "MIX1 {\n  INIT[1] = MIX1\n}",
-    "line 5: feature INIT needs a FASM value or an Int that is not negative, but this is the \
+    "line 5: feature INIT needs a Bits or an Int that is not negative, but this is the \
      Bel<MIX> MIX1",
     &["wrong-type"]
 )]
@@ -587,6 +681,29 @@ fn gap_goes_around_a_prohibited_pip(#[values(COLUMN, ROW)] fabric: Names) {
     assert_eq!(routed("prohibit(TILE2/RAIL -> GOAL)"), fabric.fill(around));
 }
 
+/// `format` finds nothing to change in what `elaborate` and `route` write.
+#[rstest]
+fn format_keeps_the_flat_text(#[values(COLUMN, ROW)] fabric: Names) {
+    let statements = "\
+        TILE1.TWIN0>MEET\nTILE1.TWIN0>TAP { a = \"b\" }\nTILE1.TWIN1>MEET { in = \"\\\"\" }\n\
+        TILE2.MIX_NAME.L0 { .a = \"\", b = \"c\" }\nTILE1.MIX_NAME.INIT[3:0] = 4'b1010 { a = \"b\" }\n\
+        TILE1.MIX_NAME.INIT[7]\nTILE1.MIX_NAME.L1 = 1\n\
+        `u/a b` = MIX2 {\n  LEVEL = \"1.8\"\n}\n\
+        u[0].c = MIX3 {\n  CLOCK = RISING { a = \"b\" }\n  TABLE.LOW = I0\n  TABLE.HIGH = 1'b0\n  L0\n  \
+          INIT[3:0] = 4'hF\n}\n\
+        PAD1 {}\n\
+        PAD1.Z -> TILE1/TWIN0 -> TAP -> MIX1.I -> MIX1.O\n\
+        `n 1` = PAD2.Z ~> [`u/a b`.I0, u[0].c.I0]\n\
+        1'b0 ~> MIX4.I0\none = 1'b1 ~> [MIX4.I1, u[0].c.I1]\n\
+        prohibit(MIX1)\nprohibit(TILE4/TAP)\nprohibit(TILE4/TWIN0 -> TAP)\n\
+        prohibit(region(TILE2, TILE3))\n";
+    let design = evaluated(&fabric, statements).unwrap_or_else(|error| panic!("{error}"));
+    let device = fabric.device();
+    let text = flat_program(&design, &device).unwrap().program.to_string();
+    let program = parse_program(&text, FileId::MAIN).unwrap();
+    assert_eq!(program.to_string(), text);
+}
+
 #[rstest]
 #[case::statements_of_version_1(
     "inst \"core/cell_with_a_long_name$1\" MIX at MIX1 {\n  L0\n}\ninst \"pad\" PAD at PAD1 {\n}\n\
@@ -679,6 +796,7 @@ fn typed(values: &[NamedValue]) -> Vec<String> {
 #[rstest]
 #[case::variable("a = 1\nb = §a + 1\n", &["a: Int = 1"], Some("a = 1"), 0)]
 #[case::own_name("§a = \"x\"\n", &["a: Str = \"x\""], Some("a = "), 0)]
+#[case::bits("a = 8'h0F\nb = §a\n", &["a: Bits = 8'hF"], Some("a = "), 0)]
 #[case::parameter_of_one_call(
     "macro m(n: Int) {\n  x = §n\n}\nu = m(3)\n",
     &["n: Int = 3"], Some("n: Int"), 1

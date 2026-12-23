@@ -146,34 +146,12 @@ fn bel(device: &Device, site: SiteId) -> Written<Expression> {
 }
 
 fn is_plain(name: &str) -> bool {
-    Name::new(name).is_some_and(|written| written.to_string() == name)
+    Name::new(name).is_some_and(|name| name.is_plain())
 }
 
-/// The target that spells `text`, such as `a.b[3]`, if it has only plain names and indices.
+/// The target that spells `text`, if it has only plain names and indices.
 fn target(text: &str) -> Option<Target> {
-    let mut root = None;
-    let mut steps = Vec::new();
-    for part in text.split('.') {
-        let (field, indices) = part.split_at(part.find('[').unwrap_or(part.len()));
-        if !is_plain(field) {
-            return None;
-        }
-        match root {
-            None => root = Some(located(Name::new(field)?)),
-            Some(_) => steps.push(located(TargetStep::Field(Name::new(field)?))),
-        }
-        for index in indices.split_inclusive(']') {
-            let digits = index.strip_prefix('[')?.strip_suffix(']')?;
-            let index: i64 = digits.parse().ok()?;
-            if index.to_string() != digits || index < 0 {
-                return None;
-            }
-            let index = located(ExpressionKind::Int(index));
-            steps.push(located(TargetStep::Index(index)));
-        }
-    }
-    let is_short = steps.len() <= MOST_STEPS;
-    root.filter(|_| is_short).map(|name| Target { name, steps })
+    Target::plain(text).filter(|target| target.steps.len() <= MOST_STEPS)
 }
 
 fn quoted(text: &str) -> Option<Target> {
@@ -377,6 +355,7 @@ impl<'a> Writer<'a> {
         let configure = Configure {
             bel: place,
             entries: block(entries.into_iter().map(ConfigStatement::Entry)),
+            is_line: false,
         };
         self.add(match target {
             Some(target) => Statement::Assign(Assign {

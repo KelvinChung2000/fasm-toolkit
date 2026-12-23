@@ -1,5 +1,5 @@
 use crate::Direction;
-use crate::fault::{Location, located};
+use crate::fault::{Code, Location, located};
 use fasm::language::BinaryOperator;
 use fasm::{ValidationError, WireName};
 use std::fmt::{self, Display, Formatter};
@@ -64,8 +64,8 @@ impl Display for Role {
             Self::Called => f.write_str("a call needs"),
             Self::Generics => f.write_str("`< >` needs"),
             Self::Configured => f.write_str("`{ }` configures"),
-            Self::Field { name } => write!(f, "`.{name}` needs"),
-            Self::Wire { name } => write!(f, "`/{name}` needs"),
+            Self::Field { name } => write!(f, "{} needs", Code(&format!(".{name}"))),
+            Self::Wire { name } => write!(f, "{} needs", Code(&format!("/{name}"))),
             Self::PathItem => f.write_str("a step of a path needs"),
             Self::LutFunction => f.write_str("the function of a LUT needs"),
             Self::Setting { name } => write!(f, "setting {name} needs"),
@@ -187,7 +187,7 @@ pub enum ProgramFault {
         name: String,
         similar: Option<String>,
     },
-    #[error("`{name}` already has a value{}. Choose another name", located(.other))]
+    #[error("{} already has a value{}. Choose another name", Code(.name), located(.other))]
     NameTwice {
         name: String,
         other: Option<Location>,
@@ -200,6 +200,11 @@ pub enum ProgramFault {
         expected: String,
         found: String,
     },
+    #[error(
+        "`{operator}` cannot compare lists, nets, macros and instances. Compare two values of one \
+         type, which is Int, Bool, Str, Bits, Loc, Bel, Wire, Pip or Pin"
+    )]
+    NotComparable { operator: BinaryOperator },
     #[error("`{operator}` compares two values of one type, but these are {left} and {right}")]
     DifferentTypes {
         operator: BinaryOperator,
@@ -228,9 +233,17 @@ pub enum ProgramFault {
         parameters: String,
         found: usize,
     },
-    #[error("`{name}` is a function, not a value. Call it, as in `{name}(...)`")]
+    #[error(
+        "{} is a function, not a value. Call it, as in {}",
+        Code(.name),
+        Code(&format!("{name}(...)"))
+    )]
     FunctionAsValue { name: String },
-    #[error("`{name}` is an imported file, not a value. Name a part of it, as in `{name}.part`")]
+    #[error(
+        "{} is an imported file, not a value. Name a part of it, as in {}",
+        Code(.name),
+        Code(&format!("{name}.part"))
+    )]
     ImportAsValue { name: String },
     #[error("{owner} has no name `{name}`. {}", names(.known, "It has no names"))]
     UnknownField {
@@ -254,7 +267,7 @@ pub enum ProgramFault {
         name: String,
         similar: Option<String>,
     },
-    #[error("`{list}` has no item {index}. {}", match .count {
+    #[error("{} has no item {index}. {}", Code(.list), match .count {
         0 => "It has no items".to_owned(),
         count => format!("Its items are 0 to {}", count - 1),
     })]
@@ -264,8 +277,9 @@ pub enum ProgramFault {
         count: u64,
     },
     #[error(
-        "`{name}` is not a list, because its names are not the numbers from 0 on without a gap. \
-         Name one of its parts"
+        "{} is not a list, because its names are not the numbers from 0 on without a gap. Name \
+         one of its parts",
+        Code(.name)
     )]
     NotAList { name: String },
     #[error("the result of `{operation}` does not fit in 64 bits. Use smaller numbers")]
@@ -296,9 +310,17 @@ pub enum ProgramFault {
     NoReturn { function: String },
     #[error("a `fn` only computes a value, so {statement} is not possible. Use a `macro`")]
     HardwareInFunction { statement: &'static str },
-    #[error("an instance of macro `{name}` needs a name. Write `NAME = {name}(...)`")]
+    #[error(
+        "an instance of macro {} needs a name. Write {}",
+        Code(.name),
+        Code(&format!("NAME = {name}(...)"))
+    )]
     UnnamedInstance { name: String },
-    #[error("the result of `{function}` is not used. Write `NAME = {function}(...)`")]
+    #[error(
+        "the result of {} is not used. Write {}",
+        Code(.function),
+        Code(&format!("NAME = {function}(...)"))
+    )]
     UnusedResult { function: String },
     #[error("`{function}` gives no value. Write the call on a line of its own")]
     NoResult { function: String },
@@ -323,7 +345,7 @@ pub enum ProgramFault {
         located(.other),
         .in_loop.as_ref().map_or_else(
             || "Choose another name".to_owned(),
-            |name| format!("In a loop, write `{name}`"),
+            |name| format!("In a loop, write {}", Code(name)),
         )
     )]
     SharedName {
@@ -396,6 +418,7 @@ impl ProgramFault {
             Self::NameTwice { .. } => "name-twice",
             Self::TakenName { .. } => "taken-name",
             Self::WrongType { .. } => "wrong-type",
+            Self::NotComparable { .. } => "not-comparable",
             Self::DifferentTypes { .. } => "different-types",
             Self::WrongCount { .. } => "wrong-count",
             Self::WrongGenerics { .. } => "wrong-generics",

@@ -472,7 +472,7 @@ def test_route_fills_the_gaps_of_the_named_nets(
             ["x*"],
             None,
             "unknown-net",
-            "no net is called 'x*'. Correct the name, or put `*` for any text",
+            "no net is called `x*`. Correct the name, or put `*` for any text",
             id="unknown-net",
         ),
     ],

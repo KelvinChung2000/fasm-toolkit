@@ -269,7 +269,7 @@ impl<'a> Evaluator<'a> {
             Value::Int(int) => int.to_string(),
             Value::Bool(value) => value.to_string(),
             Value::Str(text) => format!("{text:?}"),
-            Value::Number(number) => SettingValue::Number((*number).clone()).to_string(),
+            Value::Bits(number) => SettingValue::Number((*number).clone()).to_string(),
             Value::Loc(tile) => device.tile_name(*tile).to_owned(),
             Value::Bel(bel) => device.site_name(*bel).to_owned(),
             Value::Wire(wire) => device.wire_name(*wire).to_string(),
@@ -318,7 +318,7 @@ impl<'a> Evaluator<'a> {
             Value::Int(_)
             | Value::Bool(_)
             | Value::Str(_)
-            | Value::Number(_)
+            | Value::Bits(_)
             | Value::List(_)
             | Value::Group(_) => Subject::Data,
         }
@@ -334,7 +334,7 @@ impl<'a> Evaluator<'a> {
             | Value::Int(_)
             | Value::Bool(_)
             | Value::Str(_)
-            | Value::Number(_)
+            | Value::Bits(_)
             | Value::Loc(_)
             | Value::Wire(_)
             | Value::Pip(_)
@@ -380,7 +380,7 @@ impl<'a> Evaluator<'a> {
         meaning: impl FnOnce(&Self) -> Option<(NameMeaning, Option<NetId>)>,
     ) {
         let body = self.bodies.last().expect("a statement has a body");
-        let (file, call) = (body.file, body.call.is_some().then_some(body.number));
+        let (file, call) = (body.file, body.call.is_some().then_some(body.frame.number));
         let Some(Look::Name(look)) = self.look.as_deref() else {
             return;
         };

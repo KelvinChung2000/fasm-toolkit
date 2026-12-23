@@ -3,6 +3,7 @@ use super::library::{self, LIBRARY, LibraryFunction, Run};
 use super::scopes::{Binding, Group, Key, Origin, Scope};
 use super::values::{AnyOf, Callable, Instance, Kind, List, MacroValue, ModuleId, Value, depth_of};
 use super::{BodyKind, Evaluated, Evaluator, Flow, Place, Reported};
+use crate::fault::{Code, Spelled};
 use fasm::FileId;
 use fasm::language::{
     Argument, Binary, BinaryOperator, Block, Expression, ExpressionKind, Function, Located, Name,
@@ -124,7 +125,7 @@ impl<'a> Evaluator<'a> {
         Ok(match &expression.value {
             ExpressionKind::Name(name) => return self.name(name, expression.range),
             ExpressionKind::Int(int) => Value::Int(*int),
-            ExpressionKind::Value(number) => Value::Number(number),
+            ExpressionKind::Value(number) => Value::Bits(number),
             ExpressionKind::Str(text) => Value::Str((&**text).into()),
             ExpressionKind::Bool(value) => Value::Bool(*value),
             ExpressionKind::List(block) => {
@@ -226,18 +227,18 @@ impl<'a> Evaluator<'a> {
                 self.reporting(range, pin.map_err(|fault| *fault))
             }
             (Step::Field(name), Value::Instance(instance)) => {
-                let owner = || format!("instance `{}`", owner());
+                let owner = || format!("instance {}", Code(&owner()));
                 self.field(instance.names.part(name.as_str()), name, owner, range)
             }
             (Step::Field(name), Value::Import(module)) => {
                 let part = self.modules[module.0].part(name.as_str());
-                self.field(part, name, || format!("file `{}`", owner()), range)
+                self.field(part, name, || format!("file {}", Code(&owner())), range)
             }
             (Step::Field(name), Value::Group(group)) => {
                 self.group_part(&group, Key::Field(name.as_str()), owner, range)
             }
             (Step::Field(name), other) => {
-                let name = name.as_str().to_owned();
+                let name = name.to_string();
                 let kinds = &[Kind::Loc, Kind::Bel, Kind::Instance];
                 Err(self.wrong_type(range, Role::Field { name }, one(kinds), &other))
             }
@@ -246,7 +247,7 @@ impl<'a> Evaluator<'a> {
                 self.reporting(range, wire.map_err(|fault| *fault))
             }
             (Step::Wire(name), other) => {
-                let name = name.as_str().to_owned();
+                let name = name.to_string();
                 Err(self.wrong_type(range, Role::Wire { name }, one(&[Kind::Loc]), &other))
             }
             (Step::Index(index), Value::List(list)) => {
@@ -323,7 +324,7 @@ impl<'a> Evaluator<'a> {
                 known.sort_unstable();
                 known.extend(indices);
                 ProgramFault::UnknownField {
-                    owner: format!("`{}`", owner()),
+                    owner: Code(&owner()).to_string(),
                     name: match key {
                         Key::Field(name) => name.to_owned(),
                         Key::Index(index) => format!("[{index}]"),
@@ -395,10 +396,13 @@ impl<'a> Evaluator<'a> {
             }
             BinaryOperator::Equal | BinaryOperator::NotEqual => {
                 let is_equal = left.0.same(&right.0).ok_or_else(|| {
-                    let fault = ProgramFault::DifferentTypes {
-                        operator,
-                        left: left.0.described(self.device),
-                        right: right.0.described(self.device),
+                    let fault = match left.0.is_comparable() && right.0.is_comparable() {
+                        true => ProgramFault::DifferentTypes {
+                            operator,
+                            left: left.0.described(self.device),
+                            right: right.0.described(self.device),
+                        },
+                        false => ProgramFault::NotComparable { operator },
                     };
                     self.report(range, fault)
                 })?;
@@ -644,7 +648,8 @@ impl<'a> Evaluator<'a> {
             &mut scope,
         )?;
         let text: Rc<str> = format!("{}(...)", name.value).into();
-        self.open(BodyKind::Function, module, (text, "".into()), scope, range)?;
+        let names = (text, "".into(), None);
+        self.open(BodyKind::Function, module, names, scope, range)?;
         let before = self.found.len();
         let flow = self.block(body);
         let value = match flow {
@@ -754,19 +759,19 @@ impl<'a> Evaluator<'a> {
         let range = expression.range;
         if let Value::Macro(value) = callee {
             let arguments = self.arguments(arguments)?;
-            return self.instance(&value, arguments, range, place.full.clone());
+            return self.instance(&value, arguments, range, Some(place));
         }
         let value = self.step(callee, (postfix, count), last)?;
         self.settled(value, expression)
     }
 
-    /// Runs the body of a macro, whose cells and nets are below `name`.
+    /// Runs the body of a macro, whose cells and nets are below the name of `place`.
     pub(super) fn instance(
         &mut self,
         value: &MacroValue<'a>,
         arguments: Vec<Given<'a>>,
         range: TextRange,
-        name: Rc<str>,
+        place: Option<&Place<'a>>,
     ) -> Evaluated<Value<'a>> {
         let source = value.source;
         let callee = &source.name.value;
@@ -786,11 +791,15 @@ impl<'a> Evaluator<'a> {
         )?;
         let parameters = source.parameters.items.iter().map(|item| &item.value);
         self.given(callee, file, parameters, arguments, &mut scope)?;
-        let text = match &*name {
-            "" => format!("{callee}(...)").into(),
-            _ => format!("{name} = {callee}(...)").into(),
+        let call = format!("{callee}(...)");
+        let (text, name, in_loop) = match place {
+            Some(Place { full, name, .. }) => {
+                let text = format!("{} = {call}", Spelled(full));
+                (text, full.clone(), name.in_loop.clone())
+            }
+            None => (call, "".into(), None),
         };
-        let names = (text, name.clone());
+        let names = (text.into(), name.clone(), in_loop);
         self.open(BodyKind::Macro, value.module, names, scope, range)?;
         self.block(&source.body);
         let body = self.bodies.pop().expect("the call has a body");

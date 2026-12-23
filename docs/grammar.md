@@ -20,8 +20,8 @@ macro       = "macro" name [ "<" parameter { "," parameter } ">" ] parameters bl
 function    = "fn" name parameters "->" type block
 parameters  = "(" [ parameter { "," parameter } [ "," ] ] ")"
 parameter   = name ":" type
-type        = "Int" | "Bool" | "Str" | "Loc" | "Bel" [ "<" name ">" ] | "Wire" | "Pip" | "Pin"
-            | "Net" | "Macro" | "Instance" | "List" "<" type ">"
+type        = "Int" | "Bool" | "Str" | "Bits" | "Loc" | "Bel" [ "<" name ">" ] | "Wire" | "Pip"
+            | "Pin" | "Net" | "Macro" | "Instance" | "List" "<" type ">"
 
 block       = "{" [ END ] { statement END } "}"
 for         = "for" name "in" expression block
@@ -104,7 +104,8 @@ it can be after the first bracket, after a comma and after the last item.
 - `bits` and `annotations` are on one line.
 - Spaces are free between tokens, except before a `<` in an expression. The `<` of `generics` follows
   its name without a space. The `<` of a comparison has a space before it.
-- A comparison in `< >` needs `( )` around it, as in `m<(a < b)>`.
+- A comparison with `<`, `<=`, `>` or `>=` in `< >` needs `( )` around it, as in `m<(a < b)>`. One
+  with `==` or `!=` needs none, as in `m<a == b>`. `m<a>` is not an operand of `<`, `<=`, `>` or `>=`.
 - `( )` around a whole expression changes nothing, so `(stage)<4>` is `stage<4>`.
 - After a `=` and a number alone, a `{` starts annotations and not a configuration.
 - If the first name of a line is a tile, the line is a feature or the configuration of a Bel in that

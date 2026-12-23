@@ -1,6 +1,7 @@
 use super::library::LibraryFunction;
 use super::scopes::{Group, Scope};
 use crate::device::PinId;
+use crate::fault::Spelled;
 use crate::{Device, PipId, SiteId, TileId, WireId};
 use fasm::language::{Function, Macro, Type};
 use fasm::{Number, SettingValue};
@@ -23,7 +24,7 @@ pub(super) enum Value<'a> {
     Bool(bool),
     Str(Rc<str>),
     /// A FASM value, such as `16'hFF`.
-    Number(&'a Number),
+    Bits(&'a Number),
     Loc(TileId),
     Bel(SiteId),
     Wire(WireId),
@@ -84,7 +85,7 @@ pub enum Kind {
     Int,
     Bool,
     Str,
-    Number,
+    Bits,
     Loc,
     Bel,
     Wire,
@@ -121,7 +122,7 @@ impl Display for Kind {
             Self::Int => "Int",
             Self::Bool => "Bool",
             Self::Str => "Str",
-            Self::Number => "FASM value",
+            Self::Bits => "Bits",
             Self::Loc => "Loc",
             Self::Bel => "Bel",
             Self::Wire => "Wire",
@@ -169,7 +170,7 @@ impl<'a> Value<'a> {
             Self::Int(_) => Kind::Int,
             Self::Bool(_) => Kind::Bool,
             Self::Str(_) => Kind::Str,
-            Self::Number(_) => Kind::Number,
+            Self::Bits(_) => Kind::Bits,
             Self::Loc(_) => Kind::Loc,
             Self::Bel(_) => Kind::Bel,
             Self::Wire(_) => Kind::Wire,
@@ -188,6 +189,7 @@ impl<'a> Value<'a> {
             (Type::Int, Self::Int(_))
             | (Type::Bool, Self::Bool(_))
             | (Type::Str, Self::Str(_))
+            | (Type::Bits, Self::Bits(_))
             | (Type::Loc, Self::Loc(_))
             | (Type::Bel(None), Self::Bel(_))
             | (Type::Wire, Self::Wire(_))
@@ -222,9 +224,9 @@ impl<'a> Value<'a> {
             Self::Int(int) => format!("the Int {int}"),
             Self::Bool(value) => format!("the Bool {value}"),
             Self::Str(text) => format!("the Str {text:?}"),
-            Self::Number(number) => {
+            Self::Bits(number) => {
                 let number = SettingValue::Number((*number).clone());
-                format!("the FASM value {number}")
+                format!("the Bits {number}")
             }
             Self::Loc(tile) => format!("the Loc {}", device.tile_name(*tile)),
             Self::Bel(site) => {
@@ -238,11 +240,16 @@ impl<'a> Value<'a> {
             Self::Pin(pin) => format!("the Pin {}", device.pin_text(*pin)),
             Self::Net(_) => "a Net".to_owned(),
             Self::Macro(value) => format!("the Macro {}", value.source.name.value),
-            Self::Instance(instance) => format!("the Instance {}", instance.name),
+            Self::Instance(instance) => format!("the Instance {}", Spelled(&instance.name)),
             Self::List(_) | Self::Group(_) => "a List".to_owned(),
             Self::Function(_) => "a function".to_owned(),
             Self::Import(_) => "an imported file".to_owned(),
         }
+    }
+
+    /// Whether a value of the same type can be the same.
+    pub(super) fn is_comparable(&self) -> bool {
+        self.same(self).is_some()
     }
 
     /// `None` for values that nothing compares.
@@ -251,7 +258,7 @@ impl<'a> Value<'a> {
             (Self::Int(left), Self::Int(right)) => left == right,
             (Self::Bool(left), Self::Bool(right)) => left == right,
             (Self::Str(left), Self::Str(right)) => left == right,
-            (Self::Number(left), Self::Number(right)) => left.value().bits == right.value().bits,
+            (Self::Bits(left), Self::Bits(right)) => left.value().bits == right.value().bits,
             (Self::Loc(left), Self::Loc(right)) => left == right,
             (Self::Bel(left), Self::Bel(right)) => left == right,
             (Self::Wire(left), Self::Wire(right)) => left == right,

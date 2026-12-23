@@ -20,8 +20,8 @@ use std::rc::Rc;
 pub(super) struct Parts {
     pub(super) items: Vec<Part>,
     pub(super) cells: FxHashMap<SiteId, Cell>,
-    /// The cell with each name.
-    cell_names: FxHashMap<Rc<str>, SiteId>,
+    /// The cell with each name, and the number of the call that made it.
+    cell_names: FxHashMap<Rc<str>, (SiteId, usize)>,
     pub(super) nets: Vec<NetText>,
 }
 
@@ -95,24 +95,27 @@ impl<'a> Evaluator<'a> {
             Some(place) => place.full.clone(),
             None => self.device.site_name(bel).into(),
         };
-        let other_of = |this: &Self, bel| {
-            let cell: Option<&Cell> = this.parts.cells.get(&bel);
-            cell.map(|cell| cell.span.as_ref().map(|span| this.sources().locate(span)))
+        let other_of = |this: &Self, cell: &Cell| {
+            let span = cell.span.as_ref();
+            span.map(|span| this.sources().locate(span))
         };
-        if let Some(other) = other_of(self, bel) {
+        if let Some(cell) = self.parts.cells.get(&bel) {
+            let other = other_of(self, cell);
             let bel = self.device.site_name(bel).to_owned();
             return Err(self.report(range, ProgramFault::ConfiguredTwice { bel, other }));
         }
-        if let Some(&known) = self.parts.cell_names.get(&name) {
+        if let Some(&(known, call)) = self.parts.cell_names.get(&name) {
+            let in_loop = place.and_then(|place| place.name.loop_name(call));
             let fault = ProgramFault::SharedName {
                 kind: Hardware::Cell,
                 name: name.to_string(),
-                other: other_of(self, known).flatten(),
-                in_loop: place.and_then(|place| place.in_loop.clone()),
+                other: other_of(self, &self.parts.cells[&known]),
+                in_loop: in_loop.map(str::to_owned),
             };
             return Err(self.report(range, fault));
         }
-        self.parts.cell_names.insert(name.clone(), bel);
+        let call = self.body().frame.number;
+        self.parts.cell_names.insert(name.clone(), (bel, call));
         self.parts.cells.insert(bel, Cell { name, span });
         let place = self.parts.items.len();
         self.parts.items.push(Part::Cell(bel, Vec::new()));
@@ -278,12 +281,12 @@ impl<'a> Evaluator<'a> {
         }
         let value = self.expression(expression)?;
         let number = match value {
-            Value::Number(number) => Some(Cow::Borrowed(number)),
+            Value::Bits(number) => Some(Cow::Borrowed(number)),
             Value::Int(int) => plain(int).map(Cow::Owned),
             _ => None,
         };
         number.ok_or_else(|| {
-            let expected = "a FASM value or an Int that is not negative";
+            let expected = "a Bits or an Int that is not negative";
             self.wrong_type(expression.range, role(), expected, &value)
         })
     }
@@ -309,7 +312,7 @@ impl<'a> Evaluator<'a> {
         let found = self.expression(value)?;
         let number = match &found {
             Value::Str(text) => return Ok(SettingValue::Option(text.to_string())),
-            Value::Number(number) => Some((*number).clone()),
+            Value::Bits(number) => Some((*number).clone()),
             Value::Int(int) => plain(*int),
             _ => None,
         };
@@ -317,7 +320,7 @@ impl<'a> Evaluator<'a> {
             let role = Role::Setting {
                 name: setting.name.clone(),
             };
-            let expected = "a Str, a FASM value or an Int that is not negative";
+            let expected = "a Str, a Bits or an Int that is not negative";
             self.wrong_type(value.range, role, expected, &found)
         })
     }
@@ -333,7 +336,7 @@ impl<'a> Evaluator<'a> {
         let text = name.as_str();
         let value = match self.lookup(text).map(|binding| &binding.value) {
             Some(None) => return Err(Reported),
-            Some(Some(Value::Str(_) | Value::Int(_) | Value::Number(_))) => Some(true),
+            Some(Some(Value::Str(_) | Value::Int(_) | Value::Bits(_))) => Some(true),
             Some(Some(_)) => Some(false),
             None => None,
         };
@@ -403,7 +406,7 @@ impl<'a> Evaluator<'a> {
     fn constant_of(&mut self, value: &Value<'a>, range: TextRange) -> Evaluated<Logic> {
         match value {
             Value::Bool(value) => Ok(Logic::Constant(*value)),
-            Value::Number(number) if number.width() == Some(1) => {
+            Value::Bits(number) if number.width() == Some(1) => {
                 Ok(Logic::Constant(number.value().bits.bit(0)))
             }
             other => {

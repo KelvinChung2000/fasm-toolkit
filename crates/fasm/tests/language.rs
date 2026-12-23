@@ -77,7 +77,7 @@ fn value(text: &str) -> Expression {
 #[case::example(EXAMPLE.strip_prefix("fasmpp 2\ndesign shift for \"eFPGA\"\n\n").unwrap())]
 #[case::import("import \"lib/a.fasmpp\"\nimport \"b\\\"c\" as b # why\n\na = b.c\n")]
 #[case::types(
-    "macro m(a: Int, b: Bool, c: Str, d: Loc, e: Bel, f: Wire, g: Pip, h: Pin) {}\n\
+    "macro m(a: Int, b: Bool, c: Str, d: Loc, e: Bel, f: Wire, g: Pip, h: Pin, i: Bits) {}\n\
      macro n(a: Net, b: Macro, c: Instance, d: List<List<Bel<SLICEL>>>) {}\n"
 )]
 #[case::function("fn half(n: Int) -> Int {\n  return div(n, 2)\n}\n")]
@@ -89,11 +89,15 @@ fn value(text: &str) -> Expression {
 #[case::named_paths("n = [a.O -> X1Y1/B, X1Y1/B ~> b.I]\n")]
 #[case::values("a = [1, 16'hFF, 4'b1010, 'd5, 8'o17, \"t \\\\ \\\"\", true, false, []]\n")]
 #[case::steps("a = lib.m<M<1>, (a > b), N - 1>(X1Y1/A -> B, c)[0].d\n")]
+#[case::equality_in_generics("a = M<i == 0, a != b & c, [d == e]>(b)\n")]
+#[case::order_in_generics("a = M<(i < 0), (i >= 0), ~(i > 0), [i <= 0], a == (b < c)>(b)\n")]
 #[case::operators("a = -b * c + d..e == f & ~g ^ h | i\n")]
 #[case::needed_brackets("a = ((b | c) & d == (e & f) - (g - h))..1\n")]
 #[case::entries(
     "a {\n  A\n  B.C\n  D[3]\n  E[7:0] = 8'hF0 { x = \"y\", .z = \"\" }\n  F = \"1.0\"\n}\n"
 )]
+#[case::annotation("X.A.B { c = \"d\" }\nX { c = \"\\\"\" } # e\n")]
+#[case::text_entry("X.A.B {\n  c = \"d\"\n}\nu = X.A {\n  c = \"d\"\n}\n")]
 #[case::entry_blocks(
     "a {\n  for i in 0..2 {\n    A = i\n  }\n  if b {\n    C\n  } else {\n    D\n  }\n}\n"
 )]
@@ -118,6 +122,8 @@ fn formatted_text_is_unchanged(#[case] text: &str) {
 #[case::redundant_brackets("a = ((b * c) + (d))\n", "a = b * c + d\n")]
 #[case::underscores("a = 1_000\nb = 16'hF_F\n", "a = 1000\nb = 16'hFF\n")]
 #[case::unneeded_backticks("`a`.`b` = 1", "a.b = 1\n")]
+#[case::equality_in_generics("a = M<(i == 0)>(b)", "a = M<i == 0>(b)\n")]
+#[case::one_line_of_a_cell("a[i] { b = \"c\" }", "a[i] {\n  b = \"c\"\n}\n")]
 #[case::comment_after_the_last_item("a = [\n  b # c\n]\n", "a = [\n  b, # c\n]\n")]
 fn other_spellings_are_normalised(#[case] text: &str, #[case] expected: &str) {
     assert_eq!(formatted(text), expected);
@@ -234,6 +240,7 @@ fn a_parameter_has_a_type() {
 #[case::value_with_annotations("X.A = 1'b1 { a = \"b\" }", "X.A = 1'b1")]
 #[case::two_annotations("X.A { a = \"b\", c = \"d\" }", "X.A")]
 #[case::dotted_annotation("X.A { .a = \"b\" }", "X.A")]
+#[case::reserved_annotation("X.A { for = \"b\" }", "X.A")]
 fn a_text_that_only_fasm_has_is_a_feature(#[case] text: &str, #[case] set_feature: &str) {
     let Statement::Feature(feature) = only_statement(text) else {
         panic!("{text} is a feature");
@@ -506,6 +513,30 @@ fn a_faulty_header_names_its_place(#[case] text: &str, #[case] message: &str) {
     "M<a -> b>(c)",
     "'-' at line 4, column 5, expected `,` or `>`. A comparison has spaces around `<`"
 )]
+#[case::less_in_generics(
+    "a = M<i < 0>(b)",
+    "'<' at line 4, column 9, expected `( )` around a comparison in `< >`"
+)]
+#[case::less_or_equal_in_generics(
+    "a = M<i <= 0>(b)",
+    "'<' at line 4, column 9, expected `( )` around a comparison in `< >`"
+)]
+#[case::greater_in_generics(
+    "a = M<i > 0>(b)",
+    "'>' at line 4, column 9, expected `( )` around a comparison in `< >`"
+)]
+#[case::greater_or_equal_in_generics(
+    "a = M<i >= 0>(b)",
+    "'>' at line 4, column 9, expected `( )` around a comparison in `< >`"
+)]
+#[case::greater_than_a_group_in_generics(
+    "a = M<i > (0)>(b)",
+    "'>' at line 4, column 14, expected `( )` around a comparison in `< >`"
+)]
+#[case::greater_than_a_negative_value_in_generics(
+    "a = M<i > -1>(b)",
+    "'>' at line 4, column 13, expected `( )` around a comparison in `< >`"
+)]
 #[case::path_without_an_end(
     "a ->",
     "end of line at line 4, column 5, expected a name, a value, `[` or `(`"
@@ -565,8 +596,8 @@ fn a_faulty_header_names_its_place(#[case] text: &str, #[case] message: &str) {
 )]
 #[case::unknown_type(
     "macro m(a: Tile) {}",
-    "'T' at line 4, column 12, expected a type, which is `Int`, `Bool`, `Str`, `Loc`, `Bel`, \
-     `Bel<KIND>`, `Wire`, `Pip`, `Pin`, `Net`, `Macro`, `Instance` or `List<TYPE>`"
+    "'T' at line 4, column 12, expected a type, which is `Int`, `Bool`, `Str`, `Bits`, `Loc`, \
+     `Bel`, `Bel<KIND>`, `Wire`, `Pip`, `Pin`, `Net`, `Macro`, `Instance` or `List<TYPE>`"
 )]
 #[case::list_without_an_item_type(
     "macro m(a: List) {}",

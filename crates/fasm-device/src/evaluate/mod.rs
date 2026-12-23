@@ -26,7 +26,7 @@ use crate::fault::{Location, Sources, settled};
 use crate::{DesignError, Device, Diagnostic, Fault};
 use fasm::language::{
     Assign, Assigned, Block, Call, Configure, Expression, ExpressionKind, Feature, For, If, Import,
-    Item, LoadedProgram, Parameter, Statement, Step, Target, TargetStep, TextRange,
+    Item, LoadedProgram, Name, Parameter, Statement, Step, Target, TargetStep, TextRange,
 };
 use fasm::{CallId, Design, FileId, Header, Span, ValidationError, Version};
 use fault::{MOST_CALLS, MOST_STEPS, MOST_WORK};
@@ -34,6 +34,7 @@ use hardware::Parts;
 use look::{Look, Moment};
 use scopes::{Binding, Key, Origin, Scope};
 use std::collections::HashMap;
+use std::iter;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::thread;
@@ -74,13 +75,30 @@ struct Body<'a> {
     /// only the loops, and its names are in its module.
     scopes: Vec<Scope<'a>>,
     /// The variable of each open loop.
-    loops: Vec<&'a str>,
-    /// The number of the call, or 0 for a file.
-    number: usize,
+    loops: Vec<&'a Name>,
+    frame: Rc<Frame>,
     /// The text of the call and where it is, or `None` for a file.
     call: Option<(Rc<str>, Option<Origin>)>,
     /// The call in `span_calls`, once a span needs it.
     id: Option<CallId>,
+}
+
+/// A file or a call in the order of the evaluation, with the ones around it.
+#[derive(Default)]
+struct Frame {
+    /// The number of the call, or 0 for a file.
+    number: usize,
+    /// The name of the instance with the variable of the loop around it as an index.
+    in_loop: Option<String>,
+    outer: Option<Rc<Frame>>,
+}
+
+impl Frame {
+    /// The outermost call that has started after the one with `number`.
+    fn first_after(&self, number: usize) -> Option<&Self> {
+        let frames = iter::successors(Some(self), |frame| frame.outer.as_deref());
+        frames.take_while(|frame| frame.number > number).last()
+    }
 }
 
 /// Where an assignment puts its value.
@@ -90,8 +108,24 @@ struct Place<'a> {
     origin: Origin,
     /// The name of the cell, net or instance that the value makes.
     full: Rc<str>,
+    name: NamePlace,
+}
+
+/// Where a program gives a name.
+#[derive(Clone)]
+struct NamePlace {
     /// The target with the variable of the loop as an index.
     in_loop: Option<String>,
+    frame: Rc<Frame>,
+}
+
+impl NamePlace {
+    /// The target that is new in each step of a loop, where a part from the call with the number
+    /// `other` has the name already.
+    fn loop_name(&self, other: usize) -> Option<&str> {
+        let call = self.frame.first_after(other);
+        call.map_or(&self.in_loop, |call| &call.in_loop).as_deref()
+    }
 }
 
 struct Evaluator<'a> {
@@ -159,7 +193,7 @@ impl<'a> Body<'a> {
             base,
             scopes: Vec::new(),
             loops: Vec::new(),
-            number: 0,
+            frame: Rc::default(),
             call: None,
             id: None,
         }
@@ -461,40 +495,48 @@ impl<'a> Evaluator<'a> {
         }
         let mut keys = Vec::with_capacity(target.steps.len());
         let mut text = root.to_owned();
+        let mut spelled = vec![target.name.value.to_string()];
         for step in &target.steps {
-            keys.push(match &step.value {
+            let (key, part) = match &step.value {
                 TargetStep::Field(name) => {
                     text.extend([".", name.as_str()]);
-                    Key::Field(name.as_str())
+                    (Key::Field(name.as_str()), format!(".{name}"))
                 }
                 TargetStep::Index(index) => {
                     let index = self.int(index, Role::Index)?;
                     text += &format!("[{index}]");
-                    Key::Index(index)
+                    (Key::Index(index), format!("[{index}]"))
                 }
-            });
+            };
+            keys.push(key);
+            spelled.push(part);
         }
         let group = self.scope().names.get(root).filter(|_| !keys.is_empty());
         let conflict = group.map(|group| {
             let conflict = group.conflict(&keys);
-            conflict.map(|binding| (binding.value.is_some(), binding.origin))
+            conflict.map(|(binding, count)| (binding.value.is_some(), binding.origin, count))
         });
         match conflict {
             None => self.check_new(root, range)?,
             Some(None) => {}
-            Some(Some((false, _))) => return Err(Reported),
-            Some(Some((true, origin))) => {
+            Some(Some((false, ..))) => return Err(Reported),
+            Some(Some((true, origin, count))) => {
                 let other = Some(self.location(origin));
-                return Err(self.report(range, ProgramFault::NameTwice { name: text, other }));
+                let name = spelled[..=count].concat();
+                return Err(self.report(range, ProgramFault::NameTwice { name, other }));
             }
         }
         let body = self.body();
-        let in_loop = (body.loops.last()).map(|variable| format!("{text}[{variable}]"));
+        let variable = body.loops.last();
+        let in_loop = variable.map(|variable| format!("{}[{variable}]", spelled.concat()));
         Ok(Place {
             root,
             keys,
             full: joined(&body.base, &text),
-            in_loop,
+            name: NamePlace {
+                in_loop,
+                frame: body.frame.clone(),
+            },
             origin: self.origin(range).expect("an assignment is in a file"),
         })
     }
@@ -581,7 +623,7 @@ impl<'a> Evaluator<'a> {
         };
         let origin = self.origin(name.range).expect("a loop is in a file");
         let before = self.found.len();
-        self.body().loops.push(name.value.as_str());
+        self.body().loops.push(&name.value);
         let mut flow = Flow::Next;
         for value in list.values(self.device) {
             if self.work(body.items.len(), name.range).is_err() {
@@ -760,7 +802,7 @@ impl<'a> Evaluator<'a> {
         &mut self,
         kind: BodyKind,
         module: ModuleId,
-        (name, base): (Rc<str>, Rc<str>),
+        (text, base, in_loop): (Rc<str>, Rc<str>, Option<String>),
         parameters: Scope<'a>,
         range: TextRange,
     ) -> Evaluated<()> {
@@ -769,6 +811,11 @@ impl<'a> Evaluator<'a> {
         }
         let origin = self.origin(range);
         self.calls += 1;
+        let frame = Frame {
+            number: self.calls,
+            in_loop,
+            outer: Some(self.body().frame.clone()),
+        };
         self.bodies.push(Body {
             kind,
             module,
@@ -776,8 +823,8 @@ impl<'a> Evaluator<'a> {
             base,
             scopes: vec![parameters, Scope::default()],
             loops: Vec::new(),
-            number: self.calls,
-            call: Some((name, origin)),
+            frame: frame.into(),
+            call: Some((text, origin)),
             id: None,
         });
         if self.look.is_some() {

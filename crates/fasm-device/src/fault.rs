@@ -1,16 +1,50 @@
 use crate::evaluate::ProgramFault;
 use crate::{DeviceError, Direction, Repr};
+use fasm::language::Target;
 use fasm::{Call, Design, FileId, Pin, PipName, SettingValue, Span, Version, WireName};
 use std::fmt::{self, Display, Formatter};
 use std::ops::Range;
 use std::path::PathBuf;
 use thiserror::Error;
 
+/// A part of a program in backticks, or as it is if it has some.
+pub(crate) struct Code<'a>(pub(crate) &'a str);
+
+impl Display for Code<'_> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self.0.contains('`') {
+            true => f.write_str(self.0),
+            false => write!(f, "`{}`", self.0),
+        }
+    }
+}
+
+/// The name of a cell, a net or an instance as a program writes it, such as `a.b[3]`.
+pub(crate) struct Spelled<'a>(pub(crate) &'a str);
+
+impl Display for Spelled<'_> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match Target::plain(self.0) {
+            Some(_) => f.write_str(self.0),
+            None => Code(self.0).fmt(f),
+        }
+    }
+}
+
 /// `pin` as a design of `version` writes it.
-fn pin_text(pin: &Pin, version: Version) -> String {
+pub(crate) fn pin_text(pin: &Pin, version: Version) -> String {
+    let Pin { instance, name } = pin;
     match version {
-        Version::V1 => format!("\"{}\" {}", pin.instance, pin.name),
-        Version::V2 => pin.to_string(),
+        Version::V1 => format!("\"{instance}\" {name}"),
+        Version::V2 => format!("{}.{name}", Spelled(instance)),
+    }
+}
+
+/// The name of a cell or a net in a fault of a design of `version`.
+fn name_text(name: &str, version: Version) -> String {
+    match version {
+        Version::V1 => Repr(name).to_string(),
+        Version::V2 => Code(name).to_string(),
     }
 }
 
@@ -36,7 +70,12 @@ impl Display for WireDriver {
             Self::Feature(feature) => f.write_str(feature),
             Self::Outpin { pin, version } => write!(f, "pin {}", pin_text(pin, *version)),
             Self::Pip { pip, net, version } => {
-                write!(f, "PIP {} of net {}", pip.text(*version), Repr(net))
+                write!(
+                    f,
+                    "PIP {} of net {}",
+                    pip.text(*version),
+                    name_text(net, *version)
+                )
             }
         }
     }
@@ -90,7 +129,7 @@ impl Display for Obstacle {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {
             Self::Driven { wire, driver } => write!(f, "{driver} already drives wire {wire}"),
-            Self::Needed { wire, net } => write!(f, "net {} needs wire {wire}", Repr(net)),
+            Self::Needed { wire, net } => write!(f, "net {} needs wire {wire}", Code(net)),
             Self::ProhibitedWire { wire, place } => {
                 write!(f, "wire {wire} is prohibited{}", located(place))
             }
@@ -99,7 +138,7 @@ impl Display for Obstacle {
                 write!(f, "PIP {pip} is prohibited{}", located(place))
             }
             Self::UsedSite { site, holder } => {
-                write!(f, "Bel {site} already holds {}", Repr(holder))
+                write!(f, "Bel {site} already holds {}", Code(holder))
             }
             Self::ProhibitedSite { site, place } => {
                 write!(f, "Bel {site} is prohibited{}", located(place))
@@ -334,18 +373,21 @@ pub enum Fault {
         needed: u64,
     },
     #[error(
-        "macro `{expression}` fits at no Bel. The other faults here are those at {bel}. Correct \
-         the macro, or give it other arguments"
+        "macro {} fits at no Bel. The other faults here are those at {bel}. Correct the macro, \
+         or give it other arguments",
+        Code(.expression)
     )]
     NoAnchor { expression: String, bel: String },
     #[error(
-        "macro `{expression}` fits at no Bel, because the device has none of the type of its \
-         parameter. Correct the type"
+        "macro {} fits at no Bel, because the device has none of the type of its parameter. \
+         Correct the type",
+        Code(.expression)
     )]
     NoBelOfType { expression: String },
     #[error(
-        "macros `{first}` and `{second}` both give a black box called {name}. Write them to two \
-         files"
+        "macros {} and {} both give a black box called {name}. Write them to two files",
+        Code(.first),
+        Code(.second)
     )]
     SameBlackBox {
         name: String,
@@ -353,9 +395,10 @@ pub enum Fault {
         second: String,
     },
     #[error(
-        "bus {} of macro `{name}` has no port {}. Number the ports of a bus from 0 without a gap",
-        Repr(.bus),
-        Repr(&format!("{bus}[{missing}]"))
+        "bus {} of macro {} has no port {}. Number the ports of a bus from 0 without a gap",
+        Code(.bus),
+        Code(.name),
+        Code(&format!("{bus}[{missing}]"))
     )]
     BusGap {
         name: String,
@@ -363,14 +406,15 @@ pub enum Fault {
         missing: i64,
     },
     #[error(
-        "bus {} of macro `{name}` has inputs and outputs. Give the outputs a bus of their own",
-        Repr(.bus)
+        "bus {} of macro {} has inputs and outputs. Give the outputs a bus of their own",
+        Code(.bus),
+        Code(.name)
     )]
     MixedBus { name: String, bus: String },
     #[error(
         "Verilog and VHDL tools cannot read the name {}. Rename it with visible ASCII characters \
          and no spaces",
-        Repr(.0)
+        Code(.0)
     )]
     UnwritableHdlName(String),
     #[error(
@@ -416,7 +460,7 @@ pub enum Fault {
     #[error(
         "net {} uses wire {wire}, which is prohibited{}. Choose another path, or change the \
          `prohibit`",
-        Repr(.net),
+        Code(.net),
         located(.place)
     )]
     ProhibitedWire {
@@ -426,7 +470,7 @@ pub enum Fault {
     },
     #[error(
         "net {} uses PIP {}, which is prohibited{}. Choose another path, or change the `prohibit`",
-        Repr(.net),
+        Code(.net),
         .pip.text(Version::V2),
         located(.place)
     )]
@@ -435,7 +479,7 @@ pub enum Fault {
         pip: PipName,
         place: Option<Location>,
     },
-    #[error("no net is called {}. Correct the name, or put `*` for any text", Repr(.0))]
+    #[error("no net is called {}. Correct the name, or put `*` for any text", Code(.0))]
     UnknownNet(String),
     #[error("no {}", no_path(.from, .to, .obstacle))]
     NoPath {
@@ -451,27 +495,27 @@ pub enum Fault {
     },
     #[error("no cell is called {}", Repr(.name))]
     UnknownInstance { name: String },
-    #[error("PIP {} passes through the Bel of {}", .pip.text(*.version), Repr(.holder))]
+    #[error("PIP {} passes through the Bel of {}", .pip.text(*.version), name_text(.holder, *.version))]
     ThroughUsedSite {
         pip: PipName,
         holder: String,
         version: Version,
     },
-    #[error("net {} does not reach PIP {}", Repr(.net), .pip.text(*.version))]
+    #[error("net {} does not reach PIP {}", name_text(.net, *.version), .pip.text(*.version))]
     UnreachedPip {
         net: String,
         pip: PipName,
         version: Version,
         suggestions: Vec<PipName>,
     },
-    #[error("net {} does not reach pin {}", Repr(.net), pin_text(.pin, *.version))]
+    #[error("net {} does not reach pin {}", name_text(.net, *.version), pin_text(.pin, *.version))]
     UnreachedSink {
         net: String,
         pin: Pin,
         version: Version,
         suggestions: Vec<PipName>,
     },
-    #[error("net {} does not reach wire {wire}", Repr(.net))]
+    #[error("net {} does not reach wire {wire}", Code(.net))]
     UnreachedWire {
         net: String,
         wire: WireName,
@@ -533,7 +577,7 @@ pub enum Fault {
     },
     #[error(
         "setting {setting} of cell {} is {value} here, but {other}{}. Keep one of them",
-        Repr(.instance),
+        Code(.instance),
         located(.other_place)
     )]
     SettingTwice {
@@ -565,7 +609,7 @@ pub enum Fault {
         "output {output} of LUT {lut} of Bel {site} is right only while input {input} is high, \
          but net {} uses that pin. Tie {input} to a `1'b1` net, or write {input} in the \
          equation, such as `{input} & f | ~{input} & g`",
-        Repr(.net)
+        Code(.net)
     )]
     LutInputNotHigh {
         site: String,

@@ -234,6 +234,8 @@ pub enum Type {
     Int,
     Bool,
     Str,
+    /// A FASM value, such as `16'hFF`.
+    Bits,
     Loc,
     /// `Bel` or `Bel<KIND>`
     Bel(Option<Name>),
@@ -327,6 +329,9 @@ pub enum Argument {
 pub struct Configure {
     pub bel: Expression,
     pub entries: Block<ConfigStatement>,
+    /// Whether the text is that of a FASM feature with an annotation, such as `A.B { c = "d" }`,
+    /// which is on one line.
+    pub is_line: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -457,6 +462,14 @@ impl Binary {
 }
 
 impl BinaryOperator {
+    /// Whether `< >` around the operator can be read in two ways.
+    pub(super) fn has_angle(self) -> bool {
+        matches!(
+            self,
+            Self::Less | Self::LessOrEqual | Self::Greater | Self::GreaterOrEqual
+        )
+    }
+
     pub fn level(self) -> Level {
         match self {
             Self::Or => Level::Or,
@@ -524,6 +537,44 @@ impl Expression {
             value: ExpressionKind::Postfix(postfix),
             range,
         }
+    }
+}
+
+impl Target {
+    /// The target that spells `text`, such as `a.b[3]`, if it has only names without backticks
+    /// and indices.
+    pub fn plain(text: &str) -> Option<Self> {
+        let at = |value| Located {
+            value,
+            range: TextRange::default(),
+        };
+        let mut root = None;
+        let mut steps = Vec::new();
+        for part in text.split('.') {
+            let (field, indices) = part.split_at(part.find('[').unwrap_or(part.len()));
+            let field = Name::new(field).filter(Name::is_plain)?;
+            match root {
+                None => root = Some(field),
+                Some(_) => steps.push(at(TargetStep::Field(field))),
+            }
+            for index in indices.split_inclusive(']') {
+                let digits = index.strip_prefix('[')?.strip_suffix(']')?;
+                let index: i64 = digits.parse().ok()?;
+                if index.to_string() != digits || index < 0 {
+                    return None;
+                }
+                let index = Located {
+                    value: ExpressionKind::Int(index),
+                    range: TextRange::default(),
+                };
+                steps.push(at(TargetStep::Index(index)));
+            }
+        }
+        let name = Located {
+            value: root?,
+            range: TextRange::default(),
+        };
+        Some(Self { name, steps })
     }
 }
 
@@ -653,7 +704,7 @@ impl Statement {
                 let number = expression.value.literal()?;
                 Feature::spelled(&target.clone().into(), None, Some(&number), Vec::new())
             }
-            Self::Configure(Configure { bel, entries }) => {
+            Self::Configure(Configure { bel, entries, .. }) => {
                 let [item] = entries.items.as_slice() else {
                     return None;
                 };

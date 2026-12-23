@@ -104,16 +104,17 @@ impl<'a> Binding<'a> {
         binding
     }
 
-    /// The binding that leaves no place for a new one below `keys`.
-    pub(super) fn conflict(&self, keys: &[Key<'a>]) -> Option<&Self> {
+    /// The binding that leaves no place for a new one below `keys`, and the number of the keys
+    /// that lead to it.
+    pub(super) fn conflict(&self, keys: &[Key<'a>]) -> Option<(&Self, usize)> {
         let mut binding = self;
-        for key in keys {
+        for (count, key) in keys.iter().enumerate() {
             let Some(Value::Group(group)) = &binding.value else {
-                return Some(binding);
+                return Some((binding, count));
             };
             binding = group.get(*key)?;
         }
-        Some(binding)
+        Some((binding, keys.len()))
     }
 
     /// Adds `binding` below `keys`, where nothing is in [`conflict`](Self::conflict) with it.

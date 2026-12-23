@@ -70,7 +70,7 @@ fn starts_plain(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'$')
 }
 
-/// Whether `name` needs no quotes in a fault. Its brackets are in pairs.
+/// Whether `name` needs no backticks. Its brackets are in pairs.
 fn is_plain(name: &str) -> bool {
     let depth = name.bytes().try_fold(0_usize, |depth, byte| match byte {
         b'[' => Some(depth + 1),
@@ -81,11 +81,11 @@ fn is_plain(name: &str) -> bool {
     name.bytes().next().is_some_and(starts_plain) && depth == Some(0)
 }
 
-/// `name`, in quotes only if it needs them.
+/// `name`, in backticks only if it needs them.
 fn chosen(name: &str, is_plain: bool) -> impl Display {
     fmt::from_fn(move |f| match is_plain {
         true => f.write_str(name),
-        false => Quoted(name).fmt(f),
+        false => write!(f, "`{name}`"),
     })
 }
 

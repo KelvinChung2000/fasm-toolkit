@@ -4,7 +4,7 @@ use rstest::rstest;
 use std::collections::{HashMap, HashSet};
 
 mod common;
-use common::names::{Names, SOURCE_FIRST, TWO_TILE, codes};
+use common::names::{COLUMN, Names, ROW, SOURCE_FIRST, TWO_TILE, codes};
 use common::program::{mix, net};
 
 impl Names {
@@ -157,7 +157,7 @@ fn input_that_must_be_high(#[case] equation: &str, #[case] net: &str, #[case] us
     };
     let fault = format!(
         "line 5: output O6 of LUT ALUT of Bel SLICE_X3Y0 is right only while input A2 is high, \
-         but net '{user}' uses that pin. Tie A2 to a `1'b1` net, or write A2 in the equation, \
+         but net `{user}` uses that pin. Tie A2 to a `1'b1` net, or write A2 in the equation, \
          such as `A2 & f | ~A2 & g`"
     );
     TWO_TILE.assert_faults(&design, &fault, &["lut-input-not-high"]);
@@ -228,6 +228,47 @@ fn route_on_one_fabric_compiles(#[case] fabric: Names, #[case] design: &str, #[c
     fabric.assert_fasm(design, fasm);
 }
 
+/// `MIX_I0` of `TILE2` is on one node with `MEET` of `TILE1`, where the PIPs of the node are.
+/// `RAIL` is one node in all tiles, and each tile has a PIP that drives it.
+#[rstest]
+#[case::pip_of_another_tile("TILE1/TWIN0 -> TILE2/MIX_I0", "TILE1.TWIN0>MEET\n")]
+#[case::pin_with_the_pip_of_another_tile("TILE1/TWIN0 -> mix.I0", "TILE1.TWIN0>MEET\n")]
+#[case::pip_from_the_wire_named_last("TILE1/TWIN1 -> TILE2/MIX_I0", "TILE1.TWIN1>MEET\n")]
+#[case::one_of_several_tiles("TILE1/TWIN0 -> TILE3/RAIL", "TILE1.RAIL.TWIN0\n")]
+#[case::pip_of_the_tile_of_the_wire(
+    "TILE1/RAIL -> TILE1/GOAL",
+    "TILE1.RAIL.TWIN0\nTILE1.GOAL.RAIL\n"
+)]
+fn step_takes_the_pip_of_any_tile_of_the_node(
+    #[values(COLUMN, ROW)] fabric: Names,
+    #[case] steps: &str,
+    #[case] fasm: &str,
+) {
+    let design = format!("mix = MIX2 {{}}\npad = PAD1 {{}}\nn = pad.Z -> {steps}\n");
+    fabric.assert_fasm(&design, &format!("# net n\n{fasm}"));
+}
+
+#[rstest]
+#[case::several_pips_of_another_tile(
+    "TILE2/MIX_I0",
+    "line 4: 2 PIPs lead from TILE1/PAD_OUT to TILE2/MIX_I0: TILE1/TWIN0 -> MEET, TILE1/TWIN1 -> MEET. Write the source wire of one of them as a step before it",
+    "several-pips-for-step"
+)]
+#[case::no_pip_from_the_wire(
+    "TILE1/TAP -> TILE2/MIX_I0",
+    "line 4: no PIP leads from TILE1/TAP to TILE2/MIX_I0. Write the steps to one of the PIPs that drive TILE2/MIX_I0: TILE1/TWIN0 -> MEET, TILE1/TWIN1 -> MEET",
+    "no-pip-for-step"
+)]
+fn faulty_step_lists_the_pips_of_each_tile(
+    #[values(COLUMN, ROW)] fabric: Names,
+    #[case] steps: &str,
+    #[case] fault: &str,
+    #[case] code: &str,
+) {
+    let design = format!("pad = PAD1 {{}}\nn = pad.Z -> {steps}\n");
+    fabric.assert_faults(&design, fault, &[code]);
+}
+
 #[rstest]
 #[case::unknown_name_with_a_value(
     "TYPO = 1",
@@ -276,7 +317,7 @@ fn route_on_one_fabric_compiles(#[case] fabric: Names, #[case] design: &str, #[c
 )]
 #[case::setting_twice(
     "CLOCK = RISING\nCLOCK = FALLING",
-    "line 5: setting CLOCK of cell 'mix' is FALLING here, but RISING on line 4. Keep one of them",
+    "line 5: setting CLOCK of cell `mix` is FALLING here, but RISING on line 4. Keep one of them",
     "setting-twice"
 )]
 #[case::unknown_lut(
@@ -376,12 +417,12 @@ fn faulty_instance(
 )]
 #[case::unreached_start(
     "pad.Z -> TILE/TWIN0\nTILE/MEET -> MEET",
-    "line 7: net 'n' does not reach wire TILE/MEET. To connect it, add `TILE/TWIN0 -> MEET` or `TILE/TWIN1 -> MEET`",
+    "line 7: net `n` does not reach wire TILE/MEET. To connect it, add `TILE/TWIN0 -> MEET` or `TILE/TWIN1 -> MEET`",
     "unreached-wire"
 )]
 #[case::second_driver(
     "pad.Z -> TILE/TWIN0 -> MEET\npad.Z -> TILE/TWIN0 -> TWIN1 -> MEET",
-    "line 7: PIP TILE/TWIN1 -> MEET of net 'n' drives a wire that PIP TILE/TWIN0 -> MEET of net 'n' already drives",
+    "line 7: PIP TILE/TWIN1 -> MEET of net `n` drives a wire that PIP TILE/TWIN0 -> MEET of net `n` already drives",
     "second-driver"
 )]
 fn faulty_route(
@@ -415,12 +456,12 @@ const TWO_CLOCKS: &str = "mix = MIX_SITE {\n  CLOCK = RISING\n}\n\
 )]
 #[case::line_and_pip_drive_one_wire(
     format!("TILE.TWIN1>MEET\n{}", net("pad.Z -> TILE/TWIN0 -> MEET")),
-    "line 7: PIP TILE/TWIN0 -> MEET of net 'n' drives a wire that TILE.TWIN1>MEET already drives",
+    "line 7: PIP TILE/TWIN0 -> MEET of net `n` drives a wire that TILE.TWIN1>MEET already drives",
     &["second-driver"]
 )]
 #[case::through_a_used_site(
     mix("") + &net("pad.Z -> MIX_SITE.I -> MIX_SITE.O"),
-    "line 9: PIP TILE/TAP -> TAP_OUT passes through the Bel of 'mix'",
+    "line 9: PIP TILE/TAP -> TAP_OUT passes through the Bel of `mix`",
     &["through-used-site"]
 )]
 #[case::every_statement(
@@ -534,6 +575,27 @@ fn gap_is_a_fault(
     let error = compile(&design, &device).unwrap_err();
     assert_eq!(error.to_string(), faults);
     assert_eq!(codes(&error), vec!["open-gap"; faults.lines().count()]);
+}
+
+#[rstest]
+#[case::cells(
+    "`n/1` = `pad/1`.Z ~> `mix 1`.I",
+    "line 5: the path from `pad/1`.Z to `mix 1`.I is open. Run `route` to fill it, or write its steps",
+    "open-gap"
+)]
+#[case::net(
+    "`n/1` = `pad/1`.Z -> TILE/TWIN0 -> MEET\nTILE.TWIN1>MEET",
+    "line 5: PIP TILE/TWIN0 -> MEET of net `n/1` drives a wire that TILE.TWIN1>MEET already drives",
+    "second-driver"
+)]
+fn fault_shows_names_as_a_program_writes_them(
+    #[values(TWO_TILE, SOURCE_FIRST)] fabric: Names,
+    #[case] statements: &str,
+    #[case] fault: &str,
+    #[case] code: &str,
+) {
+    let design = format!("`pad/1` = PAD_SITE {{}}\n`mix 1` = MIX_SITE {{}}\n{statements}\n");
+    fabric.assert_faults(&design, fault, &[code]);
 }
 
 #[rstest]

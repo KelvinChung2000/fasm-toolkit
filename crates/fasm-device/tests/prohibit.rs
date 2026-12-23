@@ -13,38 +13,38 @@ const PATH: &str = "Choose another path, or change the `prohibit`";
 #[rstest]
 #[case::bel(
     "prohibit(PAD2)",
-    "line 3: cell 'src' uses Bel PAD2, which is prohibited on line 5. BEL",
+    "line 3: cell `src` uses Bel PAD2, which is prohibited on line 5. BEL",
     &["prohibited-site"]
 )]
 #[case::region(
     "prohibit(region(TILE1, TILE2))",
-    "line 3: cell 'src' uses Bel PAD2, which is prohibited on line 5. BEL\n\
-     line 4: net 'n' uses wire TILE2/PAD_OUT, which is prohibited on line 5. PATH",
+    "line 3: cell `src` uses Bel PAD2, which is prohibited on line 5. BEL\n\
+     line 4: net `n` uses wire TILE2/PAD_OUT, which is prohibited on line 5. PATH",
     &["prohibited-site", "prohibited-wire"]
 )]
 #[case::wire_of_a_pip(
     "prohibit(TILE2/TWIN1)",
-    "line 4: net 'n' uses wire TILE2/TWIN0, which is prohibited on line 5. PATH",
+    "line 4: net `n` uses wire TILE2/TWIN0, which is prohibited on line 5. PATH",
     &["prohibited-wire"]
 )]
 #[case::wire_of_the_driver(
     "prohibit(TILE2/PAD_OUT)",
-    "line 4: net 'n' uses wire TILE2/PAD_OUT, which is prohibited on line 5. PATH",
+    "line 4: net `n` uses wire TILE2/PAD_OUT, which is prohibited on line 5. PATH",
     &["prohibited-wire"]
 )]
 #[case::node_that_ends_in_the_region(
     "prohibit(region(LAST, TILE3))",
-    "line 4: net 'n' uses wire TILE3/MIX_I0, which is prohibited on line 5. PATH",
+    "line 4: net `n` uses wire TILE3/MIX_I0, which is prohibited on line 5. PATH",
     &["prohibited-wire"]
 )]
 #[case::pip(
     "prohibit(TILE2/TWIN0 -> MEET)",
-    "line 4: net 'n' uses PIP TILE2/TWIN0 -> MEET, which is prohibited on line 5. PATH",
+    "line 4: net `n` uses PIP TILE2/TWIN0 -> MEET, which is prohibited on line 5. PATH",
     &["prohibited-pip"]
 )]
 #[case::first_of_two(
     "prohibit(TILE2/MEET)\nprohibit(region(TILE3, TILE4))",
-    "line 4: net 'n' uses wire TILE2/MEET, which is prohibited on line 5. PATH",
+    "line 4: net `n` uses wire TILE2/MEET, which is prohibited on line 5. PATH",
     &["prohibited-wire"]
 )]
 fn prohibited_part_is_not_for_the_design(
@@ -71,7 +71,7 @@ fn constant_net_stays_out_of_the_prohibited_part(#[case] wire: &str) {
     let text = format!("prohibit(TILE/{wire})\nzero = 1'b0 -> TILE/B\n");
     let error = TWO_TILE.compiled(&text).unwrap_err();
     let fault =
-        format!("line 4: net 'zero' uses wire TILE/{wire}, which is prohibited on line 3. {PATH}");
+        format!("line 4: net `zero` uses wire TILE/{wire}, which is prohibited on line 3. {PATH}");
     assert_eq!(error.to_string(), TWO_TILE.fill(&fault));
 }
 
@@ -99,9 +99,9 @@ fn design_beside_the_prohibited_part_compiles(
 #[case::one_fault_for_a_path(
     "prohibit(region(TILE1, TILE4))",
     "src.Z -> TILE2/TWIN0 -> MEET,\nTILE2/TWIN0 -> TAP",
-    "line 4: cell 'src' uses Bel PAD2, which is prohibited on line 3. BEL\n\
-     line 6: net 'n' uses wire TILE2/PAD_OUT, which is prohibited on line 3. PATH\n\
-     line 7: net 'n' uses wire TILE2/TAP, which is prohibited on line 3. PATH",
+    "line 4: cell `src` uses Bel PAD2, which is prohibited on line 3. BEL\n\
+     line 6: net `n` uses wire TILE2/PAD_OUT, which is prohibited on line 3. PATH\n\
+     line 7: net `n` uses wire TILE2/TAP, which is prohibited on line 3. PATH",
     &["prohibited-site", "prohibited-wire", "prohibited-wire"]
 )]
 fn each_statement_has_its_fault(

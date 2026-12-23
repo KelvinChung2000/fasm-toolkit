@@ -1,5 +1,6 @@
 """A routed design on a real fabric, from FASM to FASM++ and back."""
 
+import ast
 import lzma
 import re
 from collections import Counter
@@ -100,9 +101,13 @@ def test_version_2_has_the_pips_of_version_1(
 ) -> None:
     first = lift_design(routed, device=device, name="counter", version=Version.V1)
     assert upgrade_design(first, device=device) == lifted
-    pip, outpin = r"^PIP (\S+) ", r'^pin "(.+)" '
+    pip, outpin = r"^PIP (\S+) (.+) of net (.+)$", r'^pin "(.+)" '
+
+    def of_version_2(pip: re.Match[str]) -> str:
+        return f"PIP {pip[1]}/{pip[2]} of net `{ast.literal_eval(pip[3])}`"
+
     expected = {
-        node: re.sub(pip, r"PIP \1/", re.sub(outpin, r"pin \1.", driver))
+        node: re.sub(pip, of_version_2, re.sub(outpin, r"pin \1.", driver))
         for node, driver in occupy(first, device=device).drivers.items()
     }
     assert occupy(lifted, device=device).drivers == expected

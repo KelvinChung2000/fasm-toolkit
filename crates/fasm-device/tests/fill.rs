@@ -221,15 +221,15 @@ fn path_agrees_with_the_bits_that_are_set(#[values(COLUMN, ROW)] fabric: Names) 
 #[case::driven_end(
     "GOAL",
     "x = o.Z -> TILE2/TWIN0 -> RAIL -> TILE3/GOAL",
-    "PIP TILE3/RAIL -> GOAL of net 'x' already drives wire TILE3/GOAL"
+    "PIP TILE3/RAIL -> GOAL of net `x` already drives wire TILE3/GOAL"
 )]
-#[case::needed_wire("EAST", "x = o.Z ~> TILE2/EAST", "net 'x' needs wire TILE2/EAST")]
+#[case::needed_wire("EAST", "x = o.Z ~> TILE2/EAST", "net `x` needs wire TILE2/EAST")]
 #[case::prohibited_wire(
     "EAST",
     "prohibit(region(TILE2, TILE2))",
     "wire TILE2/WEST is prohibited on line 8"
 )]
-#[case::used_bel("MIX_I1", "x = MIX1 {}", "Bel MIX1 already holds 'x'")]
+#[case::used_bel("MIX_I1", "x = MIX1 {}", "Bel MIX1 already holds `x`")]
 #[case::prohibited_bel("MIX_I1", "prohibit(MIX1)", "Bel MIX1 is prohibited on line 8")]
 #[case::other_bits(
     "FAR_END",
@@ -276,7 +276,7 @@ fn every_gap_without_a_path_is_listed(#[values(COLUMN, ROW)] fabric: Names) {
 #[rstest]
 fn other_faults_come_before_the_gaps(#[values(COLUMN, ROW)] fabric: Names) {
     let design = format!("{}prohibit(PAD2)\n", net("src.Z ~> LAST/GOAL"));
-    let fault = "line 4: cell 'o' uses Bel PAD2, which is prohibited on line 8. Choose another \
+    let fault = "line 4: cell `o` uses Bel PAD2, which is prohibited on line 8. Choose another \
                  Bel, or change the `prohibit`";
     fabric.assert_fault(&design, fault, &["prohibited-site"]);
 }
@@ -347,7 +347,7 @@ fn pattern_without_a_net(#[values(COLUMN, ROW)] fabric: Names) {
     assert_eq!(
         (error.to_string().as_str(), codes(&error)),
         (
-            "no net is called 'y*'. Correct the name, or put `*` for any text",
+            "no net is called `y*`. Correct the name, or put `*` for any text",
             vec!["unknown-net"]
         )
     );

@@ -1,7 +1,7 @@
 use super::fault::{Hardware, Meaning, ProgramFault, Role};
 use super::hardware::{Cell, Part, Parts};
 use super::values::{NetId, Value};
-use super::{Evaluated, Evaluator, Place, Reported};
+use super::{Evaluated, Evaluator, NamePlace, Place, Reported};
 use crate::device::PinId;
 use crate::route_reader::way_in;
 use crate::{
@@ -24,7 +24,7 @@ pub(super) struct NetText {
 
 struct NetName {
     text: Rc<str>,
-    in_loop: Option<String>,
+    place: NamePlace,
 }
 
 /// A path with one end.
@@ -133,7 +133,7 @@ pub(super) fn constant_names(constant: Constant) -> impl Iterator<Item = String>
 /// `1'b0` or `1'b1`.
 fn constant(value: &Value<'_>) -> Option<Constant> {
     match value {
-        Value::Number(number) if number.width() == Some(1) => {
+        Value::Bits(number) if number.width() == Some(1) => {
             Some(match number.value().bits.bit(0) {
                 false => Constant::Gnd,
                 true => Constant::Vcc,
@@ -169,7 +169,7 @@ impl<'a> Evaluator<'a> {
         let net = NetId(self.outer_nets + self.parts.nets.len());
         let name = place.map(|place| NetName {
             text: place.full.clone(),
-            in_loop: place.in_loop.clone(),
+            place: place.name.clone(),
         });
         let span = self.span(range);
         self.parts.nets.push(NetText {
@@ -662,12 +662,13 @@ impl<'a> Evaluator<'a> {
     /// The name of each net that has one, at the place of its first statement.
     fn net_names(&mut self, nets: &[NetText], groups: &mut Groups) -> Vec<Option<Rc<str>>> {
         let mut names: Vec<Option<(&NetText, &NetName)>> = vec![None; nets.len()];
-        let mut net_of: FxHashMap<&str, (usize, &NetText)> = FxHashMap::default();
+        let mut net_of: FxHashMap<&str, (usize, &NetText, usize)> = FxHashMap::default();
         for (index, net) in nets.iter().enumerate() {
             let Some(name) = &net.name else { continue };
             let first = groups.first(index);
             let (other_net, other) = *names[first].get_or_insert((net, name));
-            let (owner, owner_net) = *net_of.entry(&name.text).or_insert((first, net));
+            let known = (first, net, name.place.frame.number);
+            let (owner, owner_net, call) = *net_of.entry(&name.text).or_insert(known);
             let place_of = |net: &NetText| {
                 let span = net.span.as_ref();
                 span.map(|span| self.sources().locate(span))
@@ -677,7 +678,7 @@ impl<'a> Evaluator<'a> {
                     kind: Hardware::Net,
                     name: name.text.to_string(),
                     other: place_of(owner_net),
-                    in_loop: name.in_loop.clone(),
+                    in_loop: name.place.loop_name(call).map(str::to_owned),
                 }
             } else if other.text != name.text {
                 ProgramFault::TwoNetNames {

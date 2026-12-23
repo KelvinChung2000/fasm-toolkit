@@ -1,5 +1,5 @@
 use crate::device::FeatureId;
-use crate::fault::{Faults, Location, Sources, settled, settled_but_open};
+use crate::fault::{Code, Faults, Location, Sources, settled, settled_but_open};
 use crate::flat::{
     Annotations, Driver, FlatItem, FlatNet, HighInput, InstancePart, Placed, Placement, StartWire,
     flatten,
@@ -8,8 +8,8 @@ use crate::prepare::prepared;
 use crate::prohibit::{Prohibited, Prohibition};
 use crate::words::{Claim, Words};
 use crate::{
-    Constant, DesignError, Device, DeviceError, Diagnostic, Fault, NodeId, PipId, PipKind, Repr,
-    SiteId, WireDriver,
+    Constant, DesignError, Device, DeviceError, Diagnostic, Fault, NodeId, PipId, PipKind, SiteId,
+    WireDriver,
 };
 use fasm::{Annotation, Design, Instance, Item, Line, Pin, PipName, SetFeature, Span, Version};
 use num_bigint::BigUint;
@@ -254,7 +254,7 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
             self.faults.report(fault, span);
         }
         self.occupancy.sites.insert(site, instance.name.clone());
-        let user = || format!("cell {}", Repr(&instance.name));
+        let user = || format!("cell {}", Code(&instance.name));
         self.check_site(site, user, span);
     }
 

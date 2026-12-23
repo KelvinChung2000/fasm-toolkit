@@ -21,7 +21,8 @@ impl Position {
 /// A step of a route.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Hop {
-    /// To a wire. Only a PIP in the tile of the wire can drive it.
+    /// To a wire. A PIP in the tile of the wire drives it, or if no such PIP leads to it, a PIP
+    /// in any tile of its node.
     Wire(WireId),
     /// To the pin on a wire. A PIP in any tile of its node can drive it.
     Pin(WireId),
@@ -69,11 +70,11 @@ pub(crate) enum Blocked {
 /// step stands for, so a writer of routes asks it too.
 pub(crate) fn read_step(device: &Device, from: Position, hop: Hop) -> Result<Reached, Blocked> {
     let (mut pips, end) = match hop {
-        Hop::Wire(wire) => (arrive(device, from, wire, device.pips_into(wire))?, wire),
-        Hop::Pin(wire) => (arrive_at_pin(device, from, wire)?, wire),
+        Hop::Wire(wire) => (arrive_at_wire(device, from, wire)?, wire),
+        Hop::Pin(wire) => (arrive_at_node(device, from, wire)?, wire),
         Hop::Through(pip) => {
             let (entry, exit) = device.endpoints(pip);
-            (arrive_at_pin(device, from, entry)?, exit)
+            (arrive_at_node(device, from, entry)?, exit)
         }
     };
     if let Some(hidden) = hidden_through(device, &pips) {
@@ -114,7 +115,14 @@ pub(crate) fn way_in(
     Some(way)
 }
 
-fn arrive_at_pin(device: &Device, from: Position, wire: WireId) -> Result<Vec<PipId>, Blocked> {
+fn arrive_at_wire(device: &Device, from: Position, wire: WireId) -> Result<Vec<PipId>, Blocked> {
+    match arrive(device, from, wire, device.pips_into(wire)) {
+        Err(Blocked::NoPip { .. }) => arrive_at_node(device, from, wire),
+        reached => reached,
+    }
+}
+
+fn arrive_at_node(device: &Device, from: Position, wire: WireId) -> Result<Vec<PipId>, Blocked> {
     arrive(device, from, wire, device.uphill(device.node(wire)))
 }
 
