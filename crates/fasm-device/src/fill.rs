@@ -132,16 +132,15 @@ struct Filler<'a> {
 struct Text {
     /// The wire where the route leaves the rest of its net, if that is not where it starts.
     start: Option<WireName>,
-    /// The steps before the one that ends the gap. Each wire has its tile.
-    steps: Vec<Step>,
+    /// The steps before the one that ends the gap. No wire has its tile in its `step`.
+    steps: Vec<NewStep>,
 }
 
-/// A step of a new route. `tile` is the one of a wire.
+/// A step of a new route. `tile` is the one of a wire, also if `step` has none.
 struct NewStep {
     link: Link,
     step: Step,
     tile: Option<String>,
-    is_new: bool,
 }
 
 impl Filler<'_> {
@@ -164,10 +163,7 @@ impl Filler<'_> {
         let (first, ends) = self.router.way_points(route);
         let mut position = first;
         let mut start = route.start.clone();
-        let mut tile = match &route.start {
-            RouteStart::Wire(name) => Some(name.tile.as_str()),
-            RouteStart::Pin(_) | RouteStart::Constant(_) => None,
-        };
+        let mut tile = route.start.tile();
         let mut from = start_name(&start);
         let mut steps = Vec::with_capacity(route.hops.len());
         for (hop, (Hop { link, step }, sink)) in iter::zip(&route.hops, ends).enumerate() {
@@ -190,15 +186,7 @@ impl Filler<'_> {
                     Ok(found) => {
                         let text = self.text(gap, found, may_leave);
                         start = text.start.map_or(start, RouteStart::Wire);
-                        steps.extend(text.steps.into_iter().map(|step| NewStep {
-                            link: Link::Path,
-                            tile: match &step {
-                                Step::Wire { tile, .. } => tile.clone(),
-                                _ => None,
-                            },
-                            step,
-                            is_new: true,
-                        }));
+                        steps.extend(text.steps);
                         link = Link::Path;
                     }
                     Err(obstacle) => {
@@ -212,7 +200,6 @@ impl Filler<'_> {
                 link,
                 step: step.clone(),
                 tile: tile.map(str::to_owned),
-                is_new: false,
             });
             from = exit_name(step, tile);
             position = Position::Wire(sink.exit(self.device));
@@ -243,14 +230,18 @@ impl Filler<'_> {
         };
         let mut steps = hops(device, &track);
         steps.pop();
-        let steps = steps.into_iter().map(|hop| match hop {
-            route_reader::Hop::Through(pip) => through_step(device, pip),
-            hop => {
-                let WireName { tile, wire } = device.wire_name(hop.entry(device));
-                Step::Wire {
-                    tile: Some(tile),
-                    wire,
+        let steps = steps.into_iter().map(|hop| {
+            let (step, tile) = match hop {
+                route_reader::Hop::Through(pip) => (through_step(device, pip), None),
+                hop => {
+                    let WireName { tile, wire } = device.wire_name(hop.entry(device));
+                    (Step::Wire { tile: None, wire }, Some(tile))
                 }
+            };
+            NewStep {
+                link: Link::Path,
+                step,
+                tile,
             }
         });
         Text {
@@ -282,10 +273,7 @@ fn names_start(net: &Net, index: usize) -> bool {
 }
 
 fn has_step(route: &Route, start: &RouteStart) -> bool {
-    let mut current = match &route.start {
-        RouteStart::Wire(name) => Some(name.tile.as_str()),
-        _ => None,
-    };
+    let mut current = route.start.tile();
     route.hops.iter().any(|hop| match (&hop.step, start) {
         (Step::Wire { tile, wire }, start) => {
             current = tile.as_deref().or(current);
@@ -297,35 +285,20 @@ fn has_step(route: &Route, start: &RouteStart) -> bool {
     })
 }
 
-/// The hops of a route from `start`. A wire has its tile if the text of the design writes it,
-/// or if it is not the one of the last wire before it.
-fn written_hops(start: &RouteStart, steps: Vec<NewStep>) -> Vec<Hop> {
-    let mut last = match start {
-        RouteStart::Wire(name) => Some(name.tile.clone()),
-        _ => None,
-    };
-    let hops = steps.into_iter().map(
-        |NewStep {
-             link,
-             step,
-             tile,
-             is_new,
-         }| {
-            let step = match step {
-                Step::Wire {
-                    tile: written,
-                    wire,
-                } => {
-                    let is_implied = last == tile;
-                    last.clone_from(&tile);
-                    let is_written = !is_implied || (written.is_some() && !is_new);
-                    let tile = tile.filter(|_| is_written);
-                    Step::Wire { tile, wire }
-                }
-                step => step,
-            };
-            Hop { link, step }
-        },
-    );
+/// The hops of a route from `start`. A wire has its tile if its `step` has it, or if it is not
+/// the one of the last wire before it.
+fn written_hops(start: &RouteStart, mut steps: Vec<NewStep>) -> Vec<Hop> {
+    let mut last = start.tile();
+    for new in &mut steps {
+        if let Step::Wire { tile, .. } = &mut new.step {
+            if new.tile.as_deref() != last {
+                tile.clone_from(&new.tile);
+            }
+            last = new.tile.as_deref();
+        }
+    }
+    let hops = steps
+        .into_iter()
+        .map(|NewStep { link, step, .. }| Hop { link, step });
     hops.collect()
 }
