@@ -3,7 +3,7 @@ use crate::design::{
     NetStatement, NetStatementKind, Pin, PipName, Span, Version,
 };
 use crate::error::{ParseError, ValidationError};
-use crate::parser::{expected, identifier, is_word, parse_line, syntax_error};
+use crate::parser::{check_length, expected, identifier, is_word, parse_line, syntax_error};
 use crate::source::is_program;
 use std::ops::Range;
 use winnow::ascii::{digit1, line_ending, space0, space1};
@@ -406,12 +406,7 @@ pub fn parse_design(text: &str) -> Result<Design, ParseError> {
             error: ValidationError::NeedsDevice,
         });
     }
-    if u32::try_from(text.len()).is_err() {
-        return Err(ParseError::Invalid {
-            line: 1,
-            error: ValidationError::TextTooLong { bytes: text.len() },
-        });
-    }
+    check_length(text)?;
     let mut source = Source {
         length: text.len(),
         rest: text,

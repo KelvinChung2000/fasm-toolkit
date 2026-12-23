@@ -294,6 +294,17 @@ pub(crate) fn unexpected(start: &str, rest: &str, line: usize, expected: String)
     }
 }
 
+/// Fails if a place in `text` does not fit in a [`Span`](crate::Span).
+pub(crate) fn check_length(text: &str) -> Result<(), ParseError> {
+    if u32::try_from(text.len()).is_err() {
+        return Err(ParseError::Invalid {
+            line: 1,
+            error: ValidationError::TextTooLong { bytes: text.len() },
+        });
+    }
+    Ok(())
+}
+
 pub(crate) fn parse_line(rest: &mut &str, number: usize) -> Result<Line, ParseError> {
     let start = *rest;
     let parsed = line(rest).map_err(|error| syntax_error(start, rest, number, error))?;

@@ -9,7 +9,7 @@ use crate::design::{FileId, Link, Number};
 use crate::design_parser::string;
 use crate::error::{ParseError, ValidationError};
 use crate::model::{Address, Annotation};
-use crate::parser::{address, annotations, checked_address, number, value};
+use crate::parser::{address, annotations, check_length, checked_address, number, value};
 
 type Parse<'s, T> = fn(&mut Cursor<'s>) -> Parsed<T>;
 
@@ -23,12 +23,7 @@ const TYPE: &str = "a type, which is `Int`, `Bool`, `Str`, `Bits`, `Loc`, `Offse
 
 /// Parses a file of FASM++ version 2 whose spans refer to `file`. Returns the first fault.
 pub fn parse_program(text: &str, file: FileId) -> Result<Program, ParseError> {
-    if u32::try_from(text.len()).is_err() {
-        return Err(ParseError::Invalid {
-            line: 1,
-            error: ValidationError::TextTooLong { bytes: text.len() },
-        });
-    }
+    check_length(text)?;
     program(text, file).map_err(|error| *error)
 }
 
