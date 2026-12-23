@@ -1,19 +1,14 @@
 use fasm_device::{DesignError, Device, RouteSearch, Unroutable, occupy};
 use himbaechel_chipdb::chipdb::FormatVersion;
-use rstest::{fixture, rstest};
+use rstest::rstest;
 
 mod common;
-use common::{source_first, two_tile};
+use common::devices::{device, source_first_device};
 
 const INSTANCES: &str =
     "inst \"a\" SLICEL at SLICE_X2Y0 {\n}\ninst \"b\" SLICEL at SLICE_X3Y0 {\n}\n";
 const NET: &str = "net \"q\" {\n  outpin \"a\" AQ\n  pip INT_X0Y0 A -> B\n}\n";
 const BUFFER: &str = "inst \"buffer\" BUFHCE at BUFHCE_X1Y13 {\n}\n";
-
-#[fixture]
-fn device(#[default(FormatVersion::V6)] version: FormatVersion) -> Device {
-    Device::from_bytes(&two_tile::file(version)).unwrap()
-}
 
 fn routes(
     device: &Device,
@@ -87,7 +82,7 @@ fn unroutable_sink_is_rejected(
 fn pip_that_needs_other_tiles_is_not_searched(
     #[values(FormatVersion::V6, FormatVersion::V9)] version: FormatVersion,
 ) {
-    let device = Device::from_bytes(&source_first::file(version)).unwrap();
+    let device = source_first_device(version);
     let tile = device.tile("X0Y0").unwrap();
     let wire = |name| device.wire(tile, name).unwrap();
     let pip = device.pip(wire("SPINE"), wire("CLK")).unwrap();
@@ -100,7 +95,7 @@ fn pip_that_needs_other_tiles_is_not_searched(
 fn route_crosses_tiles_of_a_source_first_fabric(
     #[values(FormatVersion::V6, FormatVersion::V9)] version: FormatVersion,
 ) {
-    let device = Device::from_bytes(&source_first::file(version)).unwrap();
+    let device = source_first_device(version);
     assert_eq!(
         routes(&device, "", (("X0Y0", "Q"), ("X1Y0", "I0")), 10).unwrap(),
         [["X0Y0 Q -> OUT", "X1Y0 IN -> I0"]]

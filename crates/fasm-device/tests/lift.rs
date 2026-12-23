@@ -1,9 +1,10 @@
 use fasm::Version;
 use fasm_device::{Device, LiftError, LiftWarning, lift, upgrade, write_design};
 use himbaechel_chipdb::chipdb::FormatVersion;
-use rstest::{fixture, rstest};
+use rstest::rstest;
 
 mod common;
+use common::devices::{device, source_first_device};
 use common::{source_first, two_tile};
 
 const FASM: &str = "\
@@ -43,11 +44,6 @@ net "q" {
   pip INT_X0Y0 B -> C
 }
 "#;
-
-#[fixture]
-fn device(#[default(FormatVersion::V6)] version: FormatVersion) -> Device {
-    Device::from_bytes(&two_tile::file(version)).unwrap()
-}
 
 #[rstest]
 fn nextpnr_fasm_becomes_instances_and_nets(
@@ -219,7 +215,7 @@ fn header_names_a_part_of_the_device(
 fn nextpnr_fasm_of_a_source_first_fabric_becomes_a_design(
     #[values(FormatVersion::V6, FormatVersion::V9)] version: FormatVersion,
 ) {
-    let device = Device::from_bytes(&source_first::file(version)).unwrap();
+    let device = source_first_device(version);
     let lifted = lift(
         &fasm::parse(SOURCE_FIRST_FASM).unwrap(),
         &device,

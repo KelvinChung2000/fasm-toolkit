@@ -1,11 +1,11 @@
 use fasm::{Constant, Item, Net};
 use fasm_device::{DesignError, Device, compile, occupy};
 use himbaechel_chipdb::chipdb::FormatVersion;
-use rstest::{fixture, rstest};
+use rstest::rstest;
 
 mod common;
+use common::devices::{device, source_first_device};
 use common::names::{Names, SOURCE_FIRST, TWO_TILE};
-use common::{source_first, two_tile};
 
 const DESIGN: &str = r#"fasmpp 1
 design "demo" part "part-1"
@@ -41,11 +41,6 @@ INT_X0Y0.CLK_IN.LUT_OUT
 INT_X0Y0.BUFHCE.BUFHCE_X1Y1.IN_USE
 INT_X0Y0.BUFHCE.BUFHCE_X1Y1.ZINV_CE
 ";
-
-#[fixture]
-fn device(#[default(FormatVersion::V6)] version: FormatVersion) -> Device {
-    Device::from_bytes(&two_tile::file(version)).unwrap()
-}
 
 fn faults(device: &Device, text: &str) -> DesignError {
     compile(&fasm::parse_design(text).unwrap(), device).unwrap_err()
@@ -159,7 +154,7 @@ fn faulty_design_does_not_compile(
     Some("line 2: the design targets other, but the device serves part-a, part-b")
 )]
 fn header_of_a_device_with_two_parts(#[case] part: &str, #[case] fault: Option<&str>) {
-    let device = Device::from_bytes(&source_first::file(FormatVersion::V6)).unwrap();
+    let device = source_first_device(FormatVersion::V6);
     let text = format!("fasmpp 1\ndesign \"top\" part \"{part}\"\n");
     let compiled = compile(&fasm::parse_design(&text).unwrap(), &device);
     assert_eq!(
@@ -206,7 +201,7 @@ fn suggestions_would_compile(
 fn design_on_a_source_first_fabric_compiles_to_fasm(
     #[values(FormatVersion::V6, FormatVersion::V9)] version: FormatVersion,
 ) {
-    let device = Device::from_bytes(&source_first::file(version)).unwrap();
+    let device = source_first_device(version);
     let design = r#"fasmpp 1
 design "demo" part "part-a"
 inst "ff" FF at X0Y0.A.FF {
@@ -241,11 +236,6 @@ X1Y0.IN.I0
 # net d
 "
     );
-}
-
-#[fixture]
-fn source_first_device() -> Device {
-    Device::from_bytes(&source_first::file(FormatVersion::V6)).unwrap()
 }
 
 #[rstest]
@@ -284,7 +274,7 @@ fn version_2_statement_in_a_version_1_design_is_a_fault(
 fn net_without_exactly_one_driver_is_a_fault(
     #[values(
         (device(FormatVersion::V6), "SLICEL at SLICE_X2Y0", "AQ"),
-        (source_first_device(), "FF at X0Y0.A.FF", "Q")
+        (source_first_device(FormatVersion::V6), "FF at X0Y0.A.FF", "Q")
     )]
     fabric: (Device, &str, &str),
     #[case] edit: fn(&mut Net),
