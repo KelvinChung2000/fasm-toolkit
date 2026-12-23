@@ -3,14 +3,17 @@ use crate::design::{
     NetStatement, NetStatementKind, Pin, PipName, Span, Version,
 };
 use crate::error::{ParseError, ValidationError};
-use crate::parser::{check_length, expected, identifier, is_word, parse_line, syntax_error};
+use crate::model::unescaped;
+use crate::parser::{
+    check_length, expected, identifier, is_word, parse_line, quoted, syntax_error,
+};
 use crate::source::is_program;
 use std::ops::Range;
 use winnow::ascii::{digit1, line_ending, space0, space1};
 use winnow::combinator::{alt, cut_err, delimited, eof, not, opt, preceded, repeat, terminated};
 use winnow::error::ContextError;
 use winnow::prelude::*;
-use winnow::token::{one_of, take_till, take_while};
+use winnow::token::{one_of, take_till};
 
 struct SourceLine<'s> {
     text: &'s str,
@@ -169,28 +172,8 @@ fn end_of_statement<'s>(input: &mut &'s str) -> ModalResult<Option<&'s str>> {
     .parse_next(input)
 }
 
-fn unescape(escaped: &str) -> String {
-    let mut characters = escaped.chars();
-    std::iter::from_fn(|| match characters.next() {
-        Some('\\') => characters.next(),
-        character => character,
-    })
-    .collect()
-}
-
 pub(crate) fn string(input: &mut &str) -> ModalResult<String> {
-    let part = alt((
-        take_while(1.., |c| !matches!(c, '"' | '\\' | '\n')),
-        "\\\"",
-        "\\\\",
-    ));
-    delimited(
-        '"'.context(expected("a quoted name")),
-        repeat::<_, _, (), _, _>(0.., part).take(),
-        '"'.context(expected("`\"`, `\\\"` or `\\\\`")),
-    )
-    .map(unescape)
-    .parse_next(input)
+    quoted("a quoted name").map(unescaped).parse_next(input)
 }
 
 fn name(input: &mut &str) -> ModalResult<String> {

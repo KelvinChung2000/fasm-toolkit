@@ -128,18 +128,20 @@ fn set_feature<'s>(input: &mut &'s str) -> ModalResult<FeatureText<'s>> {
     })
 }
 
-fn annotation_value<'s>(input: &mut &'s str) -> ModalResult<&'s str> {
+/// The text between quotes, with its escapes.
+pub(crate) fn quoted<'s>(
+    description: &'static str,
+) -> impl ModalParser<&'s str, &'s str, ContextError> {
     let part = alt((
         take_while(1.., |c| !matches!(c, '"' | '\\' | '\n')),
         "\\\"",
         "\\\\",
     ));
     delimited(
-        '"'.context(expected("a quoted value")),
+        '"'.context(expected(description)),
         repeat::<_, _, (), _, _>(0.., part).take(),
         '"'.context(expected("`\"`, `\\\"` or `\\\\`")),
     )
-    .parse_next(input)
 }
 
 fn annotation_name<'s>(input: &mut &'s str) -> ModalResult<&'s str> {
@@ -155,7 +157,7 @@ fn annotation_name<'s>(input: &mut &'s str) -> ModalResult<&'s str> {
 fn annotation(input: &mut &str) -> ModalResult<Annotation> {
     let name = annotation_name.parse_next(input)?;
     cut_err((space0, '='.context(expected("`=`")), space0)).parse_next(input)?;
-    let value = cut_err(annotation_value).parse_next(input)?;
+    let value = cut_err(quoted("a quoted value")).parse_next(input)?;
     Ok(Annotation::from_escaped(name, value).expect("the grammar accepts escaped text only"))
 }
 

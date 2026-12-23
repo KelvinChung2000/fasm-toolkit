@@ -3,6 +3,7 @@ use crate::design::{
     NetStatementKind, Pin, PipName, SettingValue, Version, WireName,
 };
 use crate::design_parser::is_name;
+use crate::model::escaped;
 use std::fmt::{self, Display, Formatter};
 
 impl Display for Version {
@@ -55,14 +56,7 @@ pub(crate) struct Quoted<'a>(pub(crate) &'a str);
 
 impl Display for Quoted<'_> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        f.write_str("\"")?;
-        for character in self.0.chars() {
-            if matches!(character, '"' | '\\') {
-                f.write_str("\\")?;
-            }
-            write!(f, "{character}")?;
-        }
-        f.write_str("\"")
+        write!(f, "\"{}\"", escaped(self.0))
     }
 }
 

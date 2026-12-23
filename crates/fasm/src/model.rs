@@ -1,5 +1,7 @@
 use crate::error::ValidationError;
 use num_bigint::BigUint;
+use std::fmt::{self, Display, Write};
+use std::iter;
 
 /// How a value is written in the text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -156,6 +158,28 @@ impl SetFeature {
     }
 }
 
+/// `text` with the escapes that it needs between quotes.
+pub(crate) fn escaped(text: &str) -> impl Display {
+    fmt::from_fn(move |f| {
+        text.chars().try_for_each(|character| {
+            if matches!(character, '"' | '\\') {
+                f.write_char('\\')?;
+            }
+            f.write_char(character)
+        })
+    })
+}
+
+/// The text that `escaped` stands for.
+pub(crate) fn unescaped(escaped: &str) -> String {
+    let mut characters = escaped.chars();
+    iter::from_fn(|| match characters.next() {
+        Some('\\') => characters.next(),
+        character => character,
+    })
+    .collect()
+}
+
 /// A `name = "value"` annotation.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Annotation {
@@ -168,7 +192,7 @@ impl Annotation {
     pub fn from_text(name: impl Into<String>, text: &str) -> Self {
         Self {
             name: name.into(),
-            escaped: text.replace('\\', "\\\\").replace('"', "\\\""),
+            escaped: escaped(text).to_string(),
         }
     }
 
@@ -206,12 +230,7 @@ impl Annotation {
 
     /// The value with its escapes resolved.
     pub fn text(&self) -> String {
-        let mut characters = self.escaped.chars();
-        std::iter::from_fn(|| match characters.next() {
-            Some('\\') => characters.next(),
-            character => character,
-        })
-        .collect()
+        unescaped(&self.escaped)
     }
 }
 
