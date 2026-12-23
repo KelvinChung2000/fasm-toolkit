@@ -3,9 +3,10 @@ use super::offset::Offset;
 use super::scopes::{Group, Scope};
 use crate::device::PinId;
 use crate::{Device, PipId, SiteId, TileId, WireId};
+use derive_more::with_trait::Display;
 use fasm::language::{Function, Macro, Spelled, Type};
 use fasm::{Number, SettingValue};
-use std::fmt::{self, Display, Formatter};
+use std::fmt::{self, Formatter};
 use std::ops::{Range, RangeInclusive};
 use std::rc::Rc;
 
@@ -84,7 +85,7 @@ pub(super) struct Region {
 }
 
 /// The type of a value or of a parameter of the library.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Display)]
 pub enum Kind {
     Int,
     Bool,
@@ -100,6 +101,7 @@ pub enum Kind {
     Macro,
     Instance,
     /// A list of items of these types.
+    #[display("List{}", if _0.is_empty() { String::new() } else { format!("<{}>", AnyOf(_0)) })]
     List(&'static [Kind]),
 }
 
@@ -118,28 +120,6 @@ impl Display for AnyOf {
             kind.fmt(f)?;
         }
         Ok(())
-    }
-}
-
-impl Display for Kind {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::Int => "Int",
-            Self::Bool => "Bool",
-            Self::Str => "Str",
-            Self::Bits => "Bits",
-            Self::Loc => "Loc",
-            Self::Offset => "Offset",
-            Self::Bel => "Bel",
-            Self::Wire => "Wire",
-            Self::Pip => "Pip",
-            Self::Pin => "Pin",
-            Self::Net => "Net",
-            Self::Macro => "Macro",
-            Self::Instance => "Instance",
-            Self::List([]) => "List",
-            Self::List(items) => return write!(f, "List<{}>", AnyOf(items)),
-        })
     }
 }
 

@@ -1,8 +1,8 @@
 use super::offset::Offset;
 use crate::fault::{Code, Location, located};
+use derive_more::Display;
 use fasm::language::BinaryOperator;
 use fasm::{ValidationError, WireName};
-use std::fmt::{self, Display, Formatter};
 use strum::IntoStaticStr;
 use thiserror::Error;
 
@@ -21,118 +21,82 @@ pub(super) const MOST_WORK: u64 = 1 << 24;
 const MOST_NAMES: usize = 16;
 
 /// The part of a program that a value has the wrong type for.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Display)]
 pub enum Role {
+    #[display("parameter `{name}` of `{function}` needs")]
     Parameter { function: String, name: String },
+    #[display("`{function}` must return")]
     Result { function: String },
+    #[display("the condition of an `if` needs")]
     Condition,
+    #[display("a `for` needs")]
     Loop,
+    #[display("an index needs")]
     Index,
+    #[display("a number of an offset needs")]
     Offset,
+    #[display("the left side of `{_0}` needs")]
     Left(BinaryOperator),
+    #[display("the right side of `{_0}` needs")]
     Right(BinaryOperator),
+    #[display("`~` needs")]
     Not,
+    #[display("a sign needs")]
     Negate,
+    #[display("`[ ]` needs")]
     Indexed,
+    #[display("a call needs")]
     Called,
+    #[display("a placement at each Bel needs")]
     Placed,
+    #[display("`< >` needs")]
     Generics,
+    #[display("`{{ }}` configures")]
     Configured,
+    #[display("{} needs", Code(&format!(".{name}")))]
     Field { name: String },
+    #[display("{} needs", Code(&format!("/{name}")))]
     Wire { name: String },
+    #[display("a step of a path needs")]
     PathItem,
+    #[display("the function of a LUT needs")]
     LutFunction,
+    #[display("setting {name} needs")]
     Setting { name: String },
+    #[display("feature {name} needs")]
     Feature { name: String },
+    #[display("`prohibit` needs")]
     Prohibited,
 }
 
-impl Display for Role {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Parameter { function, name } => {
-                write!(f, "parameter `{name}` of `{function}` needs")
-            }
-            Self::Result { function } => write!(f, "`{function}` must return"),
-            Self::Condition => f.write_str("the condition of an `if` needs"),
-            Self::Loop => f.write_str("a `for` needs"),
-            Self::Index => f.write_str("an index needs"),
-            Self::Offset => f.write_str("a number of an offset needs"),
-            Self::Left(operator) => write!(f, "the left side of `{operator}` needs"),
-            Self::Right(operator) => write!(f, "the right side of `{operator}` needs"),
-            Self::Not => f.write_str("`~` needs"),
-            Self::Negate => f.write_str("a sign needs"),
-            Self::Indexed => f.write_str("`[ ]` needs"),
-            Self::Placed => f.write_str("a placement at each Bel needs"),
-            Self::Called => f.write_str("a call needs"),
-            Self::Generics => f.write_str("`< >` needs"),
-            Self::Configured => f.write_str("`{ }` configures"),
-            Self::Field { name } => write!(f, "{} needs", Code(&format!(".{name}"))),
-            Self::Wire { name } => write!(f, "{} needs", Code(&format!("/{name}"))),
-            Self::PathItem => f.write_str("a step of a path needs"),
-            Self::LutFunction => f.write_str("the function of a LUT needs"),
-            Self::Setting { name } => write!(f, "setting {name} needs"),
-            Self::Feature { name } => write!(f, "feature {name} needs"),
-            Self::Prohibited => f.write_str("`prohibit` needs"),
-        }
-    }
-}
-
 /// What a name of the program stands for in hardware.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Display)]
+#[display(rename_all = "lowercase")]
 pub enum Hardware {
     Cell,
     Net,
 }
 
-impl Display for Hardware {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::Cell => "cell",
-            Self::Net => "net",
-        })
-    }
-}
-
 /// What a name that a program cannot define already stands for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Display)]
 pub enum Owner {
+    #[display("a function of the library")]
     Library,
+    #[display("a tile of the device")]
     Tile,
+    #[display("a Bel of the device")]
     Bel,
 }
 
-impl Display for Owner {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::Library => "a function of the library",
-            Self::Tile => "a tile of the device",
-            Self::Bel => "a Bel of the device",
-        })
-    }
-}
-
 /// What else a name stands for at the place where it is used.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Display)]
 pub enum Meaning {
+    #[display("wire {_0}. Write `{_0}` for the wire")]
     Wire(WireName),
+    #[display("an option of {setting}. Write the option in double quotes")]
     Option { setting: String },
+    #[display("an input of {lut}. Rename the value")]
     LutInput { lut: String },
-}
-
-impl Display for Meaning {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Wire(wire) => write!(f, "wire {wire}. Write `{wire}` for the wire"),
-            Self::Option { setting } => {
-                write!(
-                    f,
-                    "an option of {setting}. Write the option in double quotes"
-                )
-            }
-            Self::LutInput { lut } => write!(f, "an input of {lut}. Rename the value"),
-        }
-    }
 }
 
 fn closest(similar: &Option<String>, otherwise: &str) -> String {

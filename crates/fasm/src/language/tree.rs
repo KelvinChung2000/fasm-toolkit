@@ -1,5 +1,6 @@
 use crate::design::{FileId, Link, Number, Span};
 use crate::model::{Address, Annotation, SetFeature};
+use derive_more::Display;
 use std::iter;
 
 /// A part of a text. `line` counts from one and is the line of `start`. The default is for a
@@ -31,9 +32,10 @@ impl TextRange {
 }
 
 /// A value and its place. Equality ignores the place.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, derive_more::PartialEq, Eq)]
 pub struct Located<T> {
     pub value: T,
+    #[partial_eq(skip)]
     pub range: TextRange,
 }
 
@@ -44,14 +46,6 @@ impl<T> Located<T> {
         Self { value, range }
     }
 }
-
-impl<T: PartialEq> PartialEq for Located<T> {
-    fn eq(&self, other: &Self) -> bool {
-        self.value == other.value
-    }
-}
-
-impl<T: Eq> Eq for Located<T> {}
 
 /// Adds `item` to a list that most often has no other one, and then needs no spare room.
 pub(super) fn add<T>(list: &mut Vec<T>, item: T) {
@@ -156,20 +150,13 @@ impl Notes {
 }
 
 /// A statement of a block or an item of a list. Equality ignores `range`.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, derive_more::PartialEq, Eq)]
 pub struct Item<T> {
     pub value: T,
+    #[partial_eq(skip)]
     pub range: TextRange,
     pub notes: Notes,
 }
-
-impl<T: PartialEq> PartialEq for Item<T> {
-    fn eq(&self, other: &Self) -> bool {
-        self.value == other.value && self.notes == other.notes
-    }
-}
-
-impl<T: Eq> Eq for Item<T> {}
 
 /// The statements between `{ }`, or the items between `( )` or `[ ]`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -248,7 +235,7 @@ pub struct Parameter {
     pub kind: Located<Type>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Display)]
 pub enum Type {
     Int,
     Bool,
@@ -258,6 +245,7 @@ pub enum Type {
     Loc,
     Offset,
     /// `Bel` or `Bel<KIND>`
+    #[display("Bel{}", _0.as_ref().map(|kind| format!("<{kind}>")).unwrap_or_default())]
     Bel(Option<Name>),
     Wire,
     Pip,
@@ -265,6 +253,7 @@ pub enum Type {
     Net,
     Macro,
     Instance,
+    #[display("List<{_0}>")]
     List(Box<Type>),
 }
 

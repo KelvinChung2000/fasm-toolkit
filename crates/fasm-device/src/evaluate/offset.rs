@@ -1,18 +1,13 @@
 use super::fault::ProgramFault;
 use crate::{Device, SiteId, TileId};
-use std::fmt::{self, Display, Formatter};
+use derive_more::Display;
 
 /// A move in the grid of tiles. Rows count down, so a negative `rows` goes up.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Display)]
+#[display("({columns}, {rows})")]
 pub struct Offset {
     pub columns: i64,
     pub rows: i64,
-}
-
-impl Display for Offset {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        write!(f, "({}, {})", self.columns, self.rows)
-    }
 }
 
 impl Offset {

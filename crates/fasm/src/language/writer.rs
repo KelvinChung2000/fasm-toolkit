@@ -3,7 +3,7 @@ use super::tree::{
     Argument, Assign, Assigned, Binary, BinaryOperator, Block, Branch, Call, Comment,
     ConfigStatement, Configure, Entry, EntryBits, Expression, ExpressionKind, Feature, For,
     Function, Header, Hop, If, Import, Item, Level, Macro, Margin, Name, Parameter, Path, Postfix,
-    Program, Statement, Step, Target, TargetStep, Type, UnaryOperator,
+    Program, Statement, Step, Target, TargetStep, UnaryOperator,
 };
 use crate::design::Link;
 use crate::model::Annotation;
@@ -66,28 +66,6 @@ impl Display for Spelled<'_> {
             true => f.write_str(self.0),
             false => write!(f, "`{}`", self.0),
         }
-    }
-}
-
-impl Display for Type {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::Int => "Int",
-            Self::Bool => "Bool",
-            Self::Str => "Str",
-            Self::Bits => "Bits",
-            Self::Offset => "Offset",
-            Self::Loc => "Loc",
-            Self::Bel(None) => "Bel",
-            Self::Bel(Some(kind)) => return write!(f, "Bel<{kind}>"),
-            Self::Wire => "Wire",
-            Self::Pip => "Pip",
-            Self::Pin => "Pin",
-            Self::Net => "Net",
-            Self::Macro => "Macro",
-            Self::Instance => "Instance",
-            Self::List(item) => return write!(f, "List<{item}>"),
-        })
     }
 }
 

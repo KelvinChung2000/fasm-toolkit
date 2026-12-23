@@ -1,5 +1,6 @@
 use crate::error::ValidationError;
 use crate::model::{Annotation, Line, Value, ValueFormat};
+use derive_more::Display;
 use std::num::NonZeroU32;
 use std::ops::Range;
 use std::path::PathBuf;
@@ -40,9 +41,11 @@ impl CallId {
 }
 
 /// A net that tie-off sites drive. It prints as `1'b0` or `1'b1`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Display)]
 pub enum Constant {
+    #[display("1'b0")]
     Gnd,
+    #[display("1'b1")]
     Vcc,
 }
 
@@ -57,29 +60,32 @@ impl Constant {
 }
 
 /// The `design` line, with the design's name and the part it targets. Equality ignores `span`.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, derive_more::PartialEq, Eq)]
 pub struct Header {
     pub name: String,
     pub part: String,
+    #[partial_eq(skip)]
     pub span: Option<Span>,
 }
 
 /// A line of plain FASM. Its span covers the whole line.
 ///
 /// `span`, here and below, is `None` for a statement built in code. Equality ignores it.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, derive_more::PartialEq, Eq)]
 pub struct LineStatement {
     pub line: Line,
+    #[partial_eq(skip)]
     pub span: Option<Span>,
 }
 
 /// A site in use. `kind` is the name of its type.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, derive_more::PartialEq, Eq)]
 pub struct Instance {
     pub name: String,
     pub kind: String,
     pub site: String,
     pub statements: Vec<InstanceStatement>,
+    #[partial_eq(skip)]
     pub span: Option<Span>,
 }
 
@@ -92,11 +98,12 @@ pub enum InstanceStatement {
 }
 
 /// `NAME = VALUE`, a setting of a site.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, derive_more::PartialEq, Eq)]
 pub struct Setting {
     pub name: String,
     pub value: SettingValue,
     pub annotations: Vec<Annotation>,
+    #[partial_eq(skip)]
     pub span: Option<Span>,
 }
 
@@ -148,12 +155,13 @@ impl Number {
 }
 
 /// `NAME.OUTPUT = FUNCTION`, the equation of one LUT output.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, derive_more::PartialEq, Eq)]
 pub struct Lut {
     pub name: String,
     pub output: String,
     pub function: Expression,
     pub annotations: Vec<Annotation>,
+    #[partial_eq(skip)]
     pub span: Option<Span>,
 }
 
@@ -197,14 +205,16 @@ pub struct Pin {
 }
 
 /// The names of a wire and its tile.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Display)]
+#[display("{tile}/{wire}")]
 pub struct WireName {
     pub tile: String,
     pub wire: String,
 }
 
 /// The names of a PIP from `source` to `destination` inside `tile`.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Display)]
+#[display("{tile}/{source} -> {destination}")]
 pub struct PipName {
     pub tile: String,
     pub source: String,
@@ -213,18 +223,20 @@ pub struct PipName {
 
 /// A routed net. `constant` is set when the net says that tie-off sites drive it. The start of
 /// a route can say it too.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, derive_more::PartialEq, Eq)]
 pub struct Net {
     pub name: String,
     pub constant: Option<Constant>,
     pub statements: Vec<NetStatement>,
+    #[partial_eq(skip)]
     pub span: Option<Span>,
 }
 
 /// A statement of a net.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, derive_more::PartialEq, Eq)]
 pub struct NetStatement {
     pub kind: NetStatementKind,
+    #[partial_eq(skip)]
     pub span: Option<Span>,
 }
 
@@ -291,9 +303,10 @@ pub enum Step {
 }
 
 /// `prohibit(PLACE)`, a part of the device that no net and no instance of the design may use.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, derive_more::PartialEq, Eq)]
 pub struct Prohibit {
     pub kind: ProhibitKind,
+    #[partial_eq(skip)]
     pub span: Option<Span>,
 }
 
@@ -322,11 +335,13 @@ pub enum Item {
 ///
 /// Spans refer to `files`, the main file first and empty for a text without a path, and to
 /// `calls`. Equality ignores both.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, derive_more::PartialEq, Eq)]
 pub struct Design {
     pub header: Option<Header>,
     pub items: Vec<Item>,
+    #[partial_eq(skip)]
     pub files: Vec<PathBuf>,
+    #[partial_eq(skip)]
     pub calls: Vec<Call>,
 }
 
@@ -342,29 +357,4 @@ impl From<Line> for LineStatement {
     fn from(line: Line) -> Self {
         Self { line, span: None }
     }
-}
-
-macro_rules! equality_without_place {
-    ($($type:ident { $($field:ident),+ } $($place:ident)+;)+) => {$(
-        impl PartialEq for $type {
-            fn eq(&self, other: &Self) -> bool {
-                let Self { $($field,)+ $($place: _,)+ } = self;
-                $(*$field == other.$field)&&+
-            }
-        }
-
-        impl Eq for $type {}
-    )+};
-}
-
-equality_without_place! {
-    Header { name, part } span;
-    LineStatement { line } span;
-    Instance { name, kind, site, statements } span;
-    Setting { name, value, annotations } span;
-    Lut { name, output, function, annotations } span;
-    Net { name, constant, statements } span;
-    NetStatement { kind } span;
-    Prohibit { kind } span;
-    Design { header, items } files calls;
 }

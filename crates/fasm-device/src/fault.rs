@@ -1,8 +1,9 @@
 use crate::DeviceError;
 use crate::evaluate::ProgramFault;
 use crate::repr::Repr;
+use derive_more::with_trait::Display;
 use fasm::{Call, Design, FileId, Pin, PipName, SettingValue, Span, WireName};
-use std::fmt::{self, Display, Formatter};
+use std::fmt::{self, Formatter};
 use std::ops::Range;
 use std::path::PathBuf;
 use strum::IntoStaticStr;
@@ -21,103 +22,53 @@ impl Display for Code<'_> {
 }
 
 /// What drives a wire in a design.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Display)]
 pub enum WireDriver {
     /// A plain FASM line that switches on a PIP.
     Feature(String),
+    #[display("pin {_0}")]
     Outpin(Pin),
-    Pip {
-        pip: PipName,
-        net: String,
-    },
-}
-
-impl Display for WireDriver {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Feature(feature) => f.write_str(feature),
-            Self::Outpin(pin) => write!(f, "pin {pin}"),
-            Self::Pip { pip, net } => write!(f, "PIP {pip} of net {}", Code(net)),
-        }
-    }
+    #[display("PIP {pip} of net {}", Code(net))]
+    Pip { pip: PipName, net: String },
 }
 
 /// What keeps a path from a part of the device.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Display)]
 pub enum Obstacle {
-    Driven {
-        wire: WireName,
-        driver: WireDriver,
-    },
+    #[display("{driver} already drives wire {wire}")]
+    Driven { wire: WireName, driver: WireDriver },
     /// The net has a route that starts or ends at the wire.
-    Needed {
-        wire: WireName,
-        net: String,
-    },
+    #[display("net {} needs wire {wire}", Code(net))]
+    Needed { wire: WireName, net: String },
+    #[display("wire {wire} is prohibited{}", located(place))]
     ProhibitedWire {
         wire: WireName,
         place: Option<Location>,
     },
+    #[display("PIP {pip} is prohibited{}", located(place))]
     ProhibitedPip {
         pip: PipName,
         place: Option<Location>,
     },
-    UsedSite {
-        site: String,
-        holder: String,
-    },
+    #[display("Bel {site} already holds {}", Code(holder))]
+    UsedSite { site: String, holder: String },
+    #[display("Bel {site} is prohibited{}", located(place))]
     ProhibitedSite {
         site: String,
         place: Option<Location>,
     },
     /// Another feature gives a bit of the PIP another value.
-    OtherBits {
-        pip: PipName,
-    },
+    #[display("PIP {pip} disagrees with a bit that is already set")]
+    OtherBits { pip: PipName },
     /// The PIP is undocumented, or needs features in other tiles.
-    Unsearched {
-        pip: PipName,
-    },
+    #[display("PIP {pip} is undocumented or needs features in other tiles")]
+    Unsearched { pip: PipName },
     /// Two PIPs of the path disagree on a bit.
+    #[display("two of its PIPs disagree on a bit")]
     Shared,
     /// Each path of a long search is `Shared`.
-    Unsettled {
-        paths: usize,
-    },
-}
-
-impl Display for Obstacle {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Driven { wire, driver } => write!(f, "{driver} already drives wire {wire}"),
-            Self::Needed { wire, net } => write!(f, "net {} needs wire {wire}", Code(net)),
-            Self::ProhibitedWire { wire, place } => {
-                write!(f, "wire {wire} is prohibited{}", located(place))
-            }
-            Self::ProhibitedPip { pip, place } => {
-                write!(f, "PIP {pip} is prohibited{}", located(place))
-            }
-            Self::UsedSite { site, holder } => {
-                write!(f, "Bel {site} already holds {}", Code(holder))
-            }
-            Self::ProhibitedSite { site, place } => {
-                write!(f, "Bel {site} is prohibited{}", located(place))
-            }
-            Self::OtherBits { pip } => {
-                write!(f, "PIP {pip} disagrees with a bit that is already set")
-            }
-            Self::Unsearched { pip } => write!(
-                f,
-                "PIP {} is undocumented or needs features in other tiles",
-                pip
-            ),
-            Self::Shared => f.write_str("two of its PIPs disagree on a bit"),
-            Self::Unsettled { paths } => write!(
-                f,
-                "two of its PIPs disagree on a bit (as on each of the first {paths} paths)"
-            ),
-        }
-    }
+    #[display("two of its PIPs disagree on a bit (as on each of the first {paths} paths)")]
+    Unsettled { paths: usize },
 }
 
 fn no_path(from: &str, to: &str, obstacle: &Option<Obstacle>) -> String {
@@ -269,18 +220,12 @@ fn table_entry(entry: &Option<TableEntry>) -> String {
 }
 
 /// A path through the inside of a site. It prints as the two steps of a path.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Display)]
+#[display("{site}.{entry} -> {site}.{exit}")]
 pub struct Through {
     pub site: String,
     pub entry: String,
     pub exit: String,
-}
-
-impl Display for Through {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        let Self { site, entry, exit } = self;
-        write!(f, "{site}.{entry} -> {site}.{exit}")
-    }
 }
 
 /// An entry of the table of a LUT output. Input `i` has the value of bit `i` of `index`.

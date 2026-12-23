@@ -17,6 +17,7 @@ repository = "https://github.com/KelvinChung2000/fasm-toolkit"
 
 [workspace.dependencies]
 crossbeam-channel = "0.5.17"
+derive_more = { version = "2.1.1", features = ["add", "debug", "display", "eq"] }
 dunce = "1.0.5"
 fasm = { package = "fasm-toolkit", path = "crates/fasm" }
 fasm-device = { path = "crates/fasm-device" }

@@ -1,28 +1,7 @@
-use crate::design::{Constant, Pin, PipName, SettingValue, WireName};
+use crate::design::{Pin, SettingValue};
 use crate::language::{Name, Spelled};
 use crate::writer::Quoted;
 use std::fmt::{self, Display, Formatter};
-
-impl Display for Constant {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::Gnd => "1'b0",
-            Self::Vcc => "1'b1",
-        })
-    }
-}
-
-impl Display for PipName {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        write!(f, "{}/{} -> {}", self.tile, self.source, self.destination)
-    }
-}
-
-impl Display for WireName {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        write!(f, "{}/{}", self.tile, self.wire)
-    }
-}
 
 impl Display for Pin {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
