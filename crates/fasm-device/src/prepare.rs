@@ -3,7 +3,6 @@ use crate::placement::Placement;
 use crate::{DesignError, Device, Fault};
 use fasm::{
     Design, Hop, Item, Link, Net, NetStatement, NetStatementKind, Pin, Route, RouteStart, Step,
-    Version,
 };
 use std::borrow::Cow;
 
@@ -19,7 +18,7 @@ pub(crate) fn prepared<'a>(
     check_part(design, device, &mut faults);
     settled(faults.found)?;
     let has_open_pins = |item: &Item| matches!(item, Item::Net(net) if pin_driver(net).is_some());
-    if design.version() == Version::V1 || !design.items.iter().any(has_open_pins) {
+    if !design.items.iter().any(has_open_pins) {
         return Ok(Cow::Borrowed(design));
     }
     let mut placement = Placement::default();
@@ -57,17 +56,16 @@ pub(crate) fn wrong_part(part: &str, device: &Device) -> Option<Fault> {
     })
 }
 
-/// The driver of a net that has pins to reach, but no `pip` and no path. `None` if the
+/// The driver of a net that has pins to reach, but no path. `None` if the
 /// statements do not give the net one driver.
 fn pin_driver(net: &Net) -> Option<RouteStart> {
     let mut driver = net.constant.map(RouteStart::Constant);
     let mut has_sink = false;
     for statement in &net.statements {
         match &statement.kind {
-            None => {}
-            Some(NetStatementKind::Pip(_) | NetStatementKind::Route(_)) => return None,
-            Some(NetStatementKind::Inpin(_)) => has_sink = true,
-            Some(NetStatementKind::Outpin(pin)) => {
+            NetStatementKind::Route(_) => return None,
+            NetStatementKind::Inpin(_) => has_sink = true,
+            NetStatementKind::Outpin(pin) => {
                 let named = RouteStart::Pin(pin.clone());
                 let other = driver.replace(named.clone());
                 if other.is_some_and(|other| other != named) {
@@ -96,7 +94,7 @@ fn with_gaps(net: &Net, placement: &Placement<'_>, device: &Device) -> Net {
         .statements
         .iter()
         .map(|statement| match &statement.kind {
-            Some(NetStatementKind::Inpin(sink)) if needs_path(sink) => {
+            NetStatementKind::Inpin(sink) if needs_path(sink) => {
                 let hop = Hop {
                     link: Link::Gap,
                     step: Step::Pin(sink.clone()),
@@ -106,7 +104,7 @@ fn with_gaps(net: &Net, placement: &Placement<'_>, device: &Device) -> Net {
                     hops: vec![hop],
                 };
                 NetStatement {
-                    kind: Some(NetStatementKind::Route(route)),
+                    kind: NetStatementKind::Route(route),
                     ..statement.clone()
                 }
             }

@@ -772,7 +772,7 @@ fn with_names(mut design: Design, names: &[(&str, &str)]) -> Design {
             Item::Net(net) => {
                 rename(&mut net.name);
                 for statement in &mut net.statements {
-                    let Some(NetStatementKind::Route(route)) = &mut statement.kind else {
+                    let NetStatementKind::Route(route) = &mut statement.kind else {
                         continue;
                     };
                     if let RouteStart::Pin(pin) = &mut route.start {

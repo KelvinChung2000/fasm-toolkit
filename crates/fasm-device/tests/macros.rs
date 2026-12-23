@@ -134,12 +134,12 @@ fn macro_that_fits_nowhere_is_a_fault(
 #[case::cells_and_pips(
     "b = at ~+ STRIDE {}\na = at {}\nc = PAD3 {}\nc.Z -> TILE3/TWIN0 -> MEET",
     "MIX2 MIX1 PAD3",
-    &["TILE3 PAD_OUT -> TWIN0", "TILE3 TWIN0 -> MEET"]
+    &["TILE3/PAD_OUT -> TWIN0", "TILE3/TWIN0 -> MEET"]
 )]
 #[case::path_through_a_bel(
     "PAD2.Z -> TILE2/TWIN0 -> TAP -> MIX2.I -> MIX2.O",
     "PAD2 MIX2",
-    &["TILE2 PAD_OUT -> TWIN0", "TILE2 TWIN0 -> TAP", "TILE2 TAP -> TAP_OUT"]
+    &["TILE2/PAD_OUT -> TWIN0", "TILE2/TWIN0 -> TAP", "TILE2/TAP -> TAP_OUT"]
 )]
 fn footprint_has_the_sites_and_pips_of_a_macro(
     #[values(COLUMN, ROW)] fabric: Names,

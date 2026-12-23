@@ -162,14 +162,11 @@ def parse(file: FileArg) -> None:
 
 
 def _fault_keys(items: list[tuple[str, object]]) -> dict[str, object]:
-    """Leave out ``file`` for the main file, and ``via`` for a fault in no call.
-
-    ``version`` is only for the text of a fault.
-    """
+    """Leave out ``file`` for the main file, and ``via`` for a fault in no call."""
     return {
         key: str(value) if isinstance(value, Path) else value
         for key, value in items
-        if key != "version" and (key not in {"file", "via"} or value)
+        if key not in {"file", "via"} or value
     }
 
 
@@ -224,10 +221,10 @@ def _write(design: Design, *, device: Device) -> None:
 
 @app.command()
 def elaborate(file: DesignArg, chipdb: ChipdbOpt) -> None:
-    """Write the flat design of a FASM++ version 2 file.
+    """Write the flat design of a FASM++ program.
 
-    It has no macros, functions, loops and imports. The gaps (~>) stay open. FASM and
-    version 1 are flat already.
+    It has no macros, functions, loops and imports. The gaps (~>) stay open. FASM is
+    flat already.
     """
     with _exit_on_faults(file, as_json=False):
         device = Device.open(chipdb)
@@ -325,7 +322,7 @@ def _print_pips(device: Device, pips: tuple[PipId, ...]) -> None:
     for pip in pips:
         kind = device.kind(pip)
         note = "" if kind is PipKind.PROGRAMMABLE else f"  # {kind.name.lower()}"
-        typer.echo(f"{device.pip_name(pip).path}{note}")
+        typer.echo(f"{device.pip_name(pip)}{note}")
 
 
 def _open_node(chipdb: Path, *, tile: str, wire: str) -> tuple[Device, NodeId]:

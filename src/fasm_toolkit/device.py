@@ -98,10 +98,5 @@ class PipName:
     destination: str
 
     def __str__(self) -> str:
-        """Return the PIP as FASM++ 1 writes it."""
-        return f"{self.tile} {self.source} -> {self.destination}"
-
-    @property
-    def path(self) -> str:
-        """The PIP as FASM++ 2 writes it, such as ``INT_X0Y0/A -> B``."""
+        """Return the PIP as a program writes it, such as ``INT_X0Y0/A -> B``."""
         return f"{self.tile}/{self.source} -> {self.destination}"

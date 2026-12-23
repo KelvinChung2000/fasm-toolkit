@@ -1,16 +1,7 @@
-use crate::design::{Constant, Pin, PipName, SettingValue, Version, WireName};
+use crate::design::{Constant, Pin, PipName, SettingValue, WireName};
 use crate::parser::is_name;
 use crate::writer::Quoted;
 use std::fmt::{self, Display, Formatter};
-
-impl Display for Version {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::V1 => "1",
-            Self::V2 => "2",
-        })
-    }
-}
 
 impl Display for Constant {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
@@ -21,25 +12,9 @@ impl Display for Constant {
     }
 }
 
-impl PipName {
-    /// The PIP as a design of `version` writes it.
-    pub fn text(&self, version: Version) -> String {
-        let Self {
-            tile,
-            source,
-            destination,
-        } = self;
-        match version {
-            Version::V1 => format!("{tile} {source} -> {destination}"),
-            Version::V2 => format!("{tile}/{source} -> {destination}"),
-        }
-    }
-}
-
-/// The text of version 1.
 impl Display for PipName {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.text(Version::V1))
+        write!(f, "{}/{} -> {}", self.tile, self.source, self.destination)
     }
 }
 

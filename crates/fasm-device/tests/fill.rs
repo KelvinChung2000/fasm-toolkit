@@ -369,11 +369,7 @@ fn net_of_pins_alone_has_a_gap_to_each_sink(#[values(COLUMN, ROW)] fabric: Names
         NetStatementKind::Outpin(pin("src", "Z")),
         NetStatementKind::Inpin(pin("mix", "I0")),
     ];
-    let statements = kinds.map(|kind| NetStatement {
-        kind: Some(kind),
-        comment: None,
-        span: None,
-    });
+    let statements = kinds.map(|kind| NetStatement { kind, span: None });
     net.statements = statements.into();
     let error = compile(&pins, &fabric.device()).unwrap_err();
     assert_eq!(codes(&error), ["open-gap"]);

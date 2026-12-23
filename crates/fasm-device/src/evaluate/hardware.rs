@@ -173,7 +173,6 @@ impl<'a> Evaluator<'a> {
                 output: output.output.name.clone(),
                 function: self.logic(value, output)?,
                 annotations: entry.annotations.clone(),
-                comment: None,
                 span: self.span(range),
             }));
         }
@@ -182,7 +181,6 @@ impl<'a> Evaluator<'a> {
                 name,
                 value: self.setting_value(value, setting, bel)?,
                 annotations: entry.annotations.clone(),
-                comment: None,
                 span: self.span(range),
             }));
         }

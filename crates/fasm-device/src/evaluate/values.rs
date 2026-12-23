@@ -249,7 +249,7 @@ impl<'a> Value<'a> {
             Self::Offset(offset) => offset.to_string(),
             Self::Bel(bel) => device.site_name(*bel).to_owned(),
             Self::Wire(wire) => device.wire_name(*wire).to_string(),
-            Self::Pip(pip) => device.pip_name(*pip).text(fasm::Version::V2),
+            Self::Pip(pip) => device.pip_name(*pip).to_string(),
             Self::Pin(pin) => device.pin_text(*pin),
             Self::Macro(value) => value.text(device),
             Self::Instance(instance) => instance.name.to_string(),

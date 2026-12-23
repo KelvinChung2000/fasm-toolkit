@@ -1,4 +1,4 @@
-//! The evaluation of a program of FASM++ version 2 on a device.
+//! The evaluation of a program of FASM++ on a device.
 //!
 //! [`evaluate`] gives a flat [`Design`], which has an instance for each cell and a net for each
 //! driver, and no macros. The other files have the values, the scopes, the expressions, their
@@ -33,7 +33,7 @@ use fasm::language::{
     Assign, Assigned, Block, Call, Configure, Expression, ExpressionKind, Feature, For, If, Import,
     Item, LoadedProgram, Name, Parameter, Statement, Step, Target, TargetStep, TextRange,
 };
-use fasm::{CallId, Design, FileId, Header, Span, ValidationError, Version};
+use fasm::{CallId, Design, FileId, Header, Span, ValidationError};
 use fault::{MOST_CALLS, MOST_STEPS, MOST_WORK};
 use hardware::Parts;
 use look::{Look, Moment};
@@ -847,11 +847,8 @@ impl<'a> Evaluator<'a> {
         let header = &self.program.main().header;
         Ok(Design {
             header: Some(Header {
-                version: Version::V2,
                 name: header.name.value.as_str().to_owned(),
                 part: header.part.value.to_string(),
-                version_comment: None,
-                design_comment: None,
                 span: Some(header.name.range.in_file(FileId::MAIN)),
             }),
             items,

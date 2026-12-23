@@ -9,7 +9,7 @@ use crate::words::{Claim, Words, table};
 use crate::{Constant, Device, DeviceError, Fault, PipId, SettingKind, SiteId, WireId};
 use fasm::{
     Annotation, Design, Hop, Instance, InstanceStatement, Item, Line, Link, Lut, Net, NetStatement,
-    NetStatementKind, Pin, Route, RouteStart, Setting, SettingValue, Span, Step, Version, WireName,
+    NetStatementKind, Pin, Route, RouteStart, Setting, SettingValue, Span, Step, WireName,
 };
 use num_bigint::BigUint;
 use rustc_hash::FxHashMap;
@@ -74,8 +74,7 @@ pub(crate) struct FlatNet<'a> {
     pub(crate) pips: Vec<Placed<'a, PipId>>,
     /// The start wires of routes that have neither a PIP nor a sink.
     pub(crate) loose_wires: Vec<StartWire<'a>>,
-    /// Whether a gap or a fault in version 2 left out a part, so that no check of the paths
-    /// helps.
+    /// Whether a gap or a fault left out a part, so that no check of the paths helps.
     pub(crate) incomplete: bool,
 }
 
@@ -91,13 +90,9 @@ pub(crate) fn flatten<'a>(
     faults: &mut Faults<'a>,
 ) -> FlatDesign<'a> {
     let sources = Sources::of(design);
-    if design.version() == Version::V1 {
-        faults.report_newer_parts(design);
-    }
     let mut flattener = Flattener {
         device,
         placement,
-        version: design.version(),
         faults,
         sources,
         words: Words::new(sources),
@@ -119,7 +114,6 @@ pub(crate) fn flatten<'a>(
 struct Flattener<'a, 'f> {
     device: &'a Device,
     placement: &'f Placement<'a>,
-    version: Version,
     faults: &'f mut Faults<'a>,
     sources: Sources<'a>,
     words: Words<'a>,
@@ -143,7 +137,7 @@ struct NetParts<'a> {
     known: HashSet<PipId>,
     starts: Vec<StartWire<'a>>,
     loose_wires: Vec<StartWire<'a>>,
-    /// Whether a gap or a fault in version 2 left out a part.
+    /// Whether a gap or a fault left out a part.
     incomplete: bool,
 }
 
@@ -387,28 +381,14 @@ impl<'a> Flattener<'a, '_> {
             known: HashSet::new(),
             starts: Vec::new(),
             loose_wires: Vec::new(),
-            incomplete: self.version == Version::V2 && start.is_none(),
+            incomplete: start.is_none(),
         };
         for statement in &net.statements {
             let span = statement.span.as_ref();
             match &statement.kind {
-                None | Some(NetStatementKind::Outpin(_)) => {}
-                Some(NetStatementKind::Inpin(pin)) => parts.sinks.push(Placed { part: pin, span }),
-                Some(NetStatementKind::Pip(name)) => {
-                    let pip = self.device.find_pip(name);
-                    let Some(pip) = self.faults.reporting(span, pip) else {
-                        continue;
-                    };
-                    match self.version {
-                        Version::V1 => parts.pips.push(Placed { part: pip, span }),
-                        Version::V2 => {
-                            self.reject_hidden_through(&[pip], span);
-                            parts.add(pip, span);
-                        }
-                    }
-                }
-                Some(NetStatementKind::Route(_)) if self.version == Version::V1 => {}
-                Some(NetStatementKind::Route(route)) => {
+                NetStatementKind::Outpin(_) => {}
+                NetStatementKind::Inpin(pin) => parts.sinks.push(Placed { part: pin, span }),
+                NetStatementKind::Route(route) => {
                     let read = self.route(route, start, span, &mut parts);
                     parts.incomplete |= self.faults.reporting(span, read).is_none();
                 }
@@ -425,35 +405,32 @@ impl<'a> Flattener<'a, '_> {
         })
     }
 
-    /// The one driver of `net`. In version 2 the start of a route names it too, but its place is
-    /// that of an `outpin` if there is one.
+    /// The one driver of `net`. The start of a route names it too, but its place is that
+    /// of an `outpin` if there is one.
     fn driver(&mut self, net: &'a Net) -> Option<Placed<'a, Driver<'a>>> {
         let span = net.span.as_ref();
         let constant = net
             .constant
             .map(|constant| (DriverName::Constant(constant), span));
         let is_outpin =
-            |statement: &&NetStatement| matches!(statement.kind, Some(NetStatementKind::Outpin(_)));
+            |statement: &&NetStatement| matches!(statement.kind, NetStatementKind::Outpin(_));
         let outpins = net.statements.iter().filter(is_outpin);
         let others = (net.statements.iter()).filter(|statement| !is_outpin(statement));
         let named = outpins.chain(others).filter_map(|statement| {
             let name = match &statement.kind {
-                Some(NetStatementKind::Outpin(pin)) => DriverName::Pin(pin),
-                Some(NetStatementKind::Route(route)) if self.version == Version::V2 => {
-                    match &route.start {
-                        RouteStart::Pin(pin) => DriverName::Pin(pin),
-                        RouteStart::Constant(constant) => DriverName::Constant(*constant),
-                        RouteStart::Wire(_) => return None,
-                    }
-                }
-                _ => return None,
+                NetStatementKind::Outpin(pin) => DriverName::Pin(pin),
+                NetStatementKind::Route(route) => match &route.start {
+                    RouteStart::Pin(pin) => DriverName::Pin(pin),
+                    RouteStart::Constant(constant) => DriverName::Constant(*constant),
+                    RouteStart::Wire(_) => return None,
+                },
+                NetStatementKind::Inpin(_) => return None,
             };
             Some((name, statement.span.as_ref()))
         });
         let mut drivers: Vec<(DriverName<'a>, _)> = Vec::new();
         for (name, span) in constant.into_iter().chain(named) {
-            let is_new = drivers.iter().all(|(other, _)| *other != name);
-            if self.version == Version::V1 || is_new {
+            if drivers.iter().all(|(other, _)| *other != name) {
                 drivers.push((name, span));
             }
         }

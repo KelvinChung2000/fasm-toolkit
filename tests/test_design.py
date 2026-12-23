@@ -23,7 +23,6 @@ from fasm_toolkit import (
     Pin,
     PipName,
     ValueFormat,
-    Version,
     Via,
     compile_design,
     load_design,
@@ -186,7 +185,7 @@ def _program_items() -> tuple[Item, ...]:
 
 
 def test_statements_become_typed_items(device: Device, tmp_path: Path) -> None:
-    built = Design(Header(Version.V2, "top", "part-1"), items=_program_items())
+    built = Design(Header("top", "part-1"), items=_program_items())
     design = load_text(_PROGRAM, folder=tmp_path, device=device)
     assert design == built
     for each in (design, built):
@@ -207,7 +206,7 @@ def test_statements_keep_their_lines(device: Device, tmp_path: Path) -> None:
 
 
 def test_design_without_items_is_its_header(device: Device) -> None:
-    design = Design(Header(Version.V2, "top", "part-1"), items=())
+    design = Design(Header("top", "part-1"), items=())
     assert write_design(design, device=device).text == 'design top for "part-1"\n'
 
 
@@ -222,7 +221,7 @@ def test_name_that_the_language_cannot_have_changes(
     device: Device, tmp_path: Path
 ) -> None:
     pads = (Instance("a/b.c", "PAD", "PAD_X0Y0"), Instance("a/b", "MIX", "MIX_X0Y0"))
-    design = Design(Header(Version.V2, "top", "part-1"), items=pads)
+    design = Design(Header("top", "part-1"), items=pads)
     written = write_design(design, device=device)
     assert written.renamed == ()
     loaded = load_text(written.text, folder=tmp_path, device=device)
@@ -255,7 +254,7 @@ def test_item_that_no_text_gives_is_not_written(
 ) -> None:
     if isinstance(item, Setting | Lut):
         item = Instance("i", "MIX", "MIX_X0Y0", statements=(item,))
-    design = Design(Header(Version.V2, "top", "part-1"), items=(item,))
+    design = Design(Header("top", "part-1"), items=(item,))
     with pytest.raises(TypeError, match=message):
         write_design(design, device=device)
 
@@ -531,7 +530,7 @@ def test_number_that_no_text_gives_is_not_written(
     device: Device, number: Number, message: str
 ) -> None:
     mix = Instance("i", "MIX", "MIX_X0Y0", statements=(Setting("TABLE", number),))
-    design = Design(Header(Version.V2, "d", "part-1"), items=(mix,))
+    design = Design(Header("d", "part-1"), items=(mix,))
     with pytest.raises(FasmValidationError, match=message):
         write_design(design, device=device)
 
@@ -544,7 +543,7 @@ def test_function_of_any_depth_is_read_and_written(
         function = Or(function, Input("A2"))
     lut = Lut("ALUT", "O6", function)
     instance = Instance("i", "SLICEL", "SLICE_X3Y0", statements=(lut,))
-    design = Design(Header(Version.V2, "d", "part-1"), items=(instance,))
+    design = Design(Header("d", "part-1"), items=(instance,))
     text = write_design(design, device=device).text
     assert text.count(" | A2") == 10_000
     loaded = load_text(text, folder=tmp_path, device=device)
@@ -721,7 +720,7 @@ def test_break_is_one_fault_that_suggests_the_pips_that_join_it(
     (fault,) = caught.value.diagnostics
     assert fault.line == 11
     assert f"does not reach {reached}" in fault.message
-    assert sorted(pip.path for pip in fault.suggestions) == suggestions
+    assert sorted(str(pip) for pip in fault.suggestions) == suggestions
 
 
 @pytest.mark.parametrize(
@@ -754,7 +753,7 @@ def test_suggestions_would_compile(
 ) -> None:
     with pytest.raises(DesignError) as caught:
         _compile(_HEADER + statements, folder=tmp_path, device=device)
-    found = [pip.path for f in caught.value.diagnostics for pip in f.suggestions]
+    found = [str(pip) for f in caught.value.diagnostics for pip in f.suggestions]
     assert found == suggestions
 
 

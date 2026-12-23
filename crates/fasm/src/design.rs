@@ -4,13 +4,6 @@ use std::num::NonZeroU32;
 use std::ops::Range;
 use std::path::PathBuf;
 
-/// A version of the FASM++ language.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum Version {
-    V1,
-    V2,
-}
-
 /// The place of a file in [`Design::files`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct FileId(pub u32);
@@ -54,7 +47,7 @@ pub enum Constant {
 }
 
 impl Constant {
-    /// `gnd` or `vcc`, the text of version 1.
+    /// `gnd` or `vcc`, for the name of a net.
     pub fn keyword(self) -> &'static str {
         match self {
             Self::Gnd => "gnd",
@@ -63,16 +56,11 @@ impl Constant {
     }
 }
 
-/// The language version of a file, the design's name and the part it targets.
-/// `version_comment` is the text after a `#` on the `fasmpp` line, and `design_comment` the
-/// one on the `design` line, which has the `span`. Equality ignores it.
+/// The `design` line, with the design's name and the part it targets. Equality ignores `span`.
 #[derive(Debug, Clone)]
 pub struct Header {
-    pub version: Version,
     pub name: String,
     pub part: String,
-    pub version_comment: Option<String>,
-    pub design_comment: Option<String>,
     pub span: Option<Span>,
 }
 
@@ -85,23 +73,17 @@ pub struct LineStatement {
     pub span: Option<Span>,
 }
 
-/// A site in use. `kind` is the name of its type, as the text of version 1 writes it.
-///
-/// `comment`, here and below, is the text after a `#` on the same line. `closing_comment` is
-/// the one after the `}`. Only version 1 has them.
+/// A site in use. `kind` is the name of its type.
 #[derive(Debug, Clone)]
 pub struct Instance {
     pub name: String,
     pub kind: String,
     pub site: String,
-    pub comment: Option<String>,
     pub statements: Vec<InstanceStatement>,
-    pub closing_comment: Option<String>,
     pub span: Option<Span>,
 }
 
 /// A statement of an instance. A line names its feature without the site's prefix.
-/// Version 1 has lines only.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InstanceStatement {
     Line(LineStatement),
@@ -115,7 +97,6 @@ pub struct Setting {
     pub name: String,
     pub value: SettingValue,
     pub annotations: Vec<Annotation>,
-    pub comment: Option<String>,
     pub span: Option<Span>,
 }
 
@@ -173,7 +154,6 @@ pub struct Lut {
     pub output: String,
     pub function: Expression,
     pub annotations: Vec<Annotation>,
-    pub comment: Option<String>,
     pub span: Option<Span>,
 }
 
@@ -237,26 +217,22 @@ pub struct PipName {
 pub struct Net {
     pub name: String,
     pub constant: Option<Constant>,
-    pub comment: Option<String>,
     pub statements: Vec<NetStatement>,
-    pub closing_comment: Option<String>,
     pub span: Option<Span>,
 }
 
-/// A statement of a net. A comment on its own line has no `kind`.
+/// A statement of a net.
 #[derive(Debug, Clone)]
 pub struct NetStatement {
-    pub kind: Option<NetStatementKind>,
-    pub comment: Option<String>,
+    pub kind: NetStatementKind,
     pub span: Option<Span>,
 }
 
-/// Version 1 has no `Route`.
+/// What a statement of a net says. `route` turns the pins of a net without a route into paths.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum NetStatementKind {
     Outpin(Pin),
     Inpin(Pin),
-    Pip(PipName),
     Route(Route),
 }
 
@@ -334,7 +310,6 @@ pub enum ProhibitKind {
     },
 }
 
-/// Version 1 has no `Prohibit`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Item {
     Line(LineStatement),
@@ -363,38 +338,6 @@ pub struct Call {
     pub span: Option<Span>,
 }
 
-impl Design {
-    /// The version in the header. A file without a header follows version 1.
-    pub fn version(&self) -> Version {
-        self.header
-            .as_ref()
-            .map_or(Version::V1, |header| header.version)
-    }
-
-    /// The form and the place of each part that only version 2 has.
-    pub fn newer_parts(&self) -> impl Iterator<Item = (&'static str, Option<&Span>)> {
-        self.items.iter().flat_map(|item| match item {
-            Item::Line(_) => Vec::new(),
-            Item::Instance(instance) => (instance.statements.iter())
-                .filter_map(|statement| match statement {
-                    InstanceStatement::Line(_) => None,
-                    InstanceStatement::Setting(setting) => {
-                        Some(("SETTING = VALUE", setting.span.as_ref()))
-                    }
-                    InstanceStatement::Lut(lut) => {
-                        Some(("LUT.OUTPUT = FUNCTION", lut.span.as_ref()))
-                    }
-                })
-                .collect(),
-            Item::Net(net) => (net.statements.iter())
-                .filter(|statement| matches!(statement.kind, Some(NetStatementKind::Route(_))))
-                .map(|statement| ("START -> STEP", statement.span.as_ref()))
-                .collect(),
-            Item::Prohibit(prohibit) => vec![("prohibit(...)", prohibit.span.as_ref())],
-        })
-    }
-}
-
 impl From<Line> for LineStatement {
     fn from(line: Line) -> Self {
         Self { line, span: None }
@@ -415,13 +358,13 @@ macro_rules! equality_without_place {
 }
 
 equality_without_place! {
-    Header { version, name, part, version_comment, design_comment } span;
+    Header { name, part } span;
     LineStatement { line } span;
-    Instance { name, kind, site, comment, statements, closing_comment } span;
-    Setting { name, value, annotations, comment } span;
-    Lut { name, output, function, annotations, comment } span;
-    Net { name, constant, comment, statements, closing_comment } span;
-    NetStatement { kind, comment } span;
+    Instance { name, kind, site, statements } span;
+    Setting { name, value, annotations } span;
+    Lut { name, output, function, annotations } span;
+    Net { name, constant, statements } span;
+    NetStatement { kind } span;
     Prohibit { kind } span;
     Design { header, items } files calls;
 }

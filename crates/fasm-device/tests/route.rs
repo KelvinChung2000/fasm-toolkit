@@ -37,16 +37,16 @@ fn in_int<'n>((source, sink): (&'n str, &'n str)) -> ((&'n str, &'n str), (&'n s
 }
 
 #[rstest]
-#[case::one_pip("", ("A", "C"), vec![vec!["INT_X0Y0 A -> C"]])]
+#[case::one_pip("", ("A", "C"), vec![vec!["INT_X0Y0/A -> C"]])]
 #[case::through_a_site(
     "",
     ("LUT_OUT", "SPINE"),
-    vec![vec!["INT_X0Y0 LUT_OUT -> CLK_IN", "INT_X0Y0 CLK_IN -> CLK_OUT", "INT_X0Y0 CLK_OUT -> SPINE"]],
+    vec![vec!["INT_X0Y0/LUT_OUT -> CLK_IN", "INT_X0Y0/CLK_IN -> CLK_OUT", "INT_X0Y0/CLK_OUT -> SPINE"]],
 )]
 #[case::from_anywhere_on_the_net(
     NET,
     ("A", "C"),
-    vec![vec!["INT_X0Y0 A -> C"], vec!["INT_X0Y0 B -> C"]],
+    vec![vec!["INT_X0Y0/A -> C"], vec!["INT_X0Y0/B -> C"]],
 )]
 fn routes_with_the_fewest_pips(
     #[values(device(FormatVersion::V6), device(FormatVersion::V9))] device: Device,
@@ -114,7 +114,7 @@ fn route_crosses_tiles_of_a_source_first_fabric(
             10
         )
         .unwrap(),
-        [["X0Y0 Q -> OUT", "X1Y0 IN -> I0"]]
+        [["X0Y0/Q -> OUT", "X1Y0/IN -> I0"]]
     );
 }
 
@@ -124,7 +124,7 @@ fn design_with_a_wrong_name_is_not_searched(device: Device) {
     let Item::Net(net) = &mut design.items[0] else {
         panic!("{design:?}")
     };
-    let Some(NetStatementKind::Route(route)) = &mut net.statements[0].kind else {
+    let NetStatementKind::Route(route) = &mut net.statements[0].kind else {
         panic!("{design:?}")
     };
     route.hops[0].step = Step::Wire {

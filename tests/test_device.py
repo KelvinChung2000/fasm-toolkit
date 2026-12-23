@@ -52,7 +52,7 @@ def test_undocumented_pip_has_no_configuration(device: Device) -> None:
         destination=device.wire(tile=tile, name="C"),
     )
     assert device.kind(pip) is PipKind.UNDOCUMENTED
-    with pytest.raises(UndocumentedPipError, match="INT_X0Y0 VCC -> C"):
+    with pytest.raises(UndocumentedPipError, match="INT_X0Y0/VCC -> C"):
         device.configuration(pip)
 
 
@@ -168,16 +168,16 @@ def test_wires_joined_across_tiles_share_a_node(
     [
         (
             "B",
-            ["INT_X0Y0 B -> C"],
-            ["INT_X0Y0 A -> B", "INT_X0Y0 VCC -> B", "INT_X0Y0 GND -> B"],
+            ["INT_X0Y0/B -> C"],
+            ["INT_X0Y0/A -> B", "INT_X0Y0/VCC -> B", "INT_X0Y0/GND -> B"],
         ),
         (
             "LONG1",
-            ["HALF_X0Y1 LONG0 -> LONG1", "INT_X0Y0 LONG1 -> LONG0"],
-            ["HALF_X0Y1 LONG1 -> LONG0", "INT_X0Y0 LONG0 -> LONG1"],
+            ["HALF_X0Y1/LONG0 -> LONG1", "INT_X0Y0/LONG1 -> LONG0"],
+            ["HALF_X0Y1/LONG1 -> LONG0", "INT_X0Y0/LONG0 -> LONG1"],
         ),
-        ("LUT_OUT", ["INT_X0Y0 LUT_OUT -> CLK_IN"], ["INT_X0Y0 LUT_IN -> LUT_OUT"]),
-        ("SPINE", [], ["INT_X0Y0 CLK_OUT -> SPINE"]),
+        ("LUT_OUT", ["INT_X0Y0/LUT_OUT -> CLK_IN"], ["INT_X0Y0/LUT_IN -> LUT_OUT"]),
+        ("SPINE", [], ["INT_X0Y0/CLK_OUT -> SPINE"]),
     ],
 )
 def test_node_lists_its_pips_in_every_tile(

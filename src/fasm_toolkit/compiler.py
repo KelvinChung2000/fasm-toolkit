@@ -11,7 +11,7 @@ from loguru import logger
 
 from fasm_toolkit import _native
 from fasm_toolkit._native import Device, Occupancy
-from fasm_toolkit.design import Design, Version
+from fasm_toolkit.design import Design
 from fasm_toolkit.device import PipName
 from fasm_toolkit.errors import FasmError
 from fasm_toolkit.file import FasmFile
@@ -44,8 +44,8 @@ class Diagnostic:
     """One fault in a design. ``line`` is None if only the feature is known.
 
     ``code`` is one word for its kind, such as ``second-driver``. Any one of
-    ``suggestions`` joins the net at this fault, in a file of ``version``. ``file`` is
-    None for the main file. ``via`` has the calls around the line, the inner one first.
+    ``suggestions`` joins the net at this fault. ``file`` is None for the main file.
+    ``via`` has the calls around the line, the inner one first.
     """
 
     message: str
@@ -54,7 +54,6 @@ class Diagnostic:
     suggestions: tuple[PipName, ...] = ()
     file: Path | None = None
     via: tuple[Via, ...] = ()
-    version: Version = Version.V2
 
     @property
     def via_text(self) -> str:
@@ -72,10 +71,7 @@ class Diagnostic:
         """Return the message, then the suggested PIPs."""
         if not self.suggestions:
             return self.message
-        pips = " or ".join(
-            f"pip {pip}" if self.version is Version.V1 else f"`{pip.path}`"
-            for pip in self.suggestions
-        )
+        pips = " or ".join(f"`{pip}`" for pip in self.suggestions)
         return f"{self.message}. To connect it, add {pips}"
 
 
@@ -112,7 +108,7 @@ def route_design(design: Design, *, device: Device, nets: Sequence[str] = ()) ->
 def compile_design(design: Design, *, device: Device) -> FasmFile:
     """Return the FASM of ``design``.
 
-    The FASM of version 2 starts with the annotation ``part``. Raises
+    The FASM of a program starts with the annotation ``part``. Raises
     :class:`DesignError` with every fault, such as an unknown name, a site used
     twice, a wire with two drivers or a pin that its net does not reach.
     """

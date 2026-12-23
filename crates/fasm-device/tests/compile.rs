@@ -1,6 +1,6 @@
 use fasm::{
     Constant, Design, Expression, Instance, InstanceStatement, Item, Net, NetStatement,
-    NetStatementKind, Pin, Step,
+    NetStatementKind, Pin, Step, parse,
 };
 use fasm_device::{Device, compile, occupy};
 use himbaechel_chipdb::chipdb::FormatVersion;
@@ -566,6 +566,23 @@ fn statements_that_disagree(
 }
 
 #[rstest]
+fn lines_of_fasm_that_disagree(#[values(TWO_TILE, SOURCE_FIRST)] fabric: Names) {
+    let lines = parse(&fabric.fill("TILE.CLOCK.FALLING\nTILE.CLOCK.RISING\n")).unwrap();
+    let design = Design {
+        items: lines
+            .into_iter()
+            .map(|line| Item::Line(line.into()))
+            .collect(),
+        ..Design::default()
+    };
+    let error = compile(&design, &fabric.device()).unwrap_err();
+    let fault = "feature TILE.CLOCK.RISING and TILE.CLOCK.FALLING disagree on bit 53 of tile TILE. \
+                 Remove one of them";
+    assert_eq!(error.to_string(), fabric.fill(fault));
+    assert_eq!(codes(&error), ["bit-conflict"]);
+}
+
+#[rstest]
 #[case::undocumented_pip(
     "n = 1'b1 -> TILE/C\n",
     "line 2: the database has no feature for PIP TILE/VCC -> C",
@@ -616,7 +633,7 @@ fn step_without_a_tile_is_a_fault(#[values(TWO_TILE, SOURCE_FIRST)] fabric: Name
     let Item::Net(net) = &mut design.items[1] else {
         panic!("{design:?}")
     };
-    let Some(NetStatementKind::Route(route)) = &mut net.statements[0].kind else {
+    let NetStatementKind::Route(route) = &mut net.statements[0].kind else {
         panic!("{design:?}")
     };
     route.hops[0].step = Step::Wire {
@@ -749,11 +766,10 @@ fn faulty_cell_of_a_design_made_in_code(
 
 fn outpin(name: &&str) -> NetStatement {
     NetStatement {
-        kind: Some(NetStatementKind::Outpin(Pin {
+        kind: NetStatementKind::Outpin(Pin {
             instance: "pad".to_owned(),
             name: (*name).to_owned(),
-        })),
-        comment: None,
+        }),
         span: None,
     }
 }
@@ -802,7 +818,7 @@ fn suggestions_would_compile(#[case] statements: &str, #[case] suggestions: &[&s
     let error = TWO_TILE.compiled(statements).unwrap_err();
     let found: Vec<_> = (error.diagnostics.iter())
         .flat_map(|diagnostic| diagnostic.fault.suggestions())
-        .map(|pip| pip.text(fasm::Version::V2))
+        .map(|pip| pip.to_string())
         .collect();
     assert_eq!(found, suggestions, "{error}");
 }

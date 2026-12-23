@@ -10,7 +10,7 @@ use crate::{
 };
 use fasm::{
     Annotation, Constant, Design, Header, Instance, InstanceStatement, Item, Line, Net,
-    NetStatement, NetStatementKind, Pin, SetFeature, Version,
+    NetStatement, NetStatementKind, Pin, SetFeature,
 };
 use indexmap::IndexMap;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -357,9 +357,7 @@ fn cell(device: &Device, site: SiteId, statements: Vec<InstanceStatement>) -> It
         kind: device.site_type(site).to_owned(),
         site: name.clone(),
         name,
-        comment: None,
         statements,
-        closing_comment: None,
         span: None,
     })
 }
@@ -375,21 +373,18 @@ fn routed_nets(
     device: &Device,
 ) -> Result<Vec<Net>, DesignError> {
     let nets = lifted.iter().map(LiftedNet::flat).collect();
-    let checked = check_nets(design, nets, device, Version::V2, drop)?;
+    let checked = check_nets(design, nets, device, drop)?;
     let net = |routed| {
         let routes = routes(device, routed, &checked.placement).into_iter();
         Net {
             name: routed.net.to_owned(),
             constant: None,
-            comment: None,
             statements: routes
                 .map(|route| NetStatement {
-                    kind: Some(NetStatementKind::Route(route)),
-                    comment: None,
+                    kind: NetStatementKind::Route(route),
                     span: None,
                 })
                 .collect(),
-            closing_comment: None,
             span: None,
         }
     };
@@ -486,11 +481,8 @@ pub fn lift(
     };
     let mut design = Design {
         header: Some(Header {
-            version: Version::V2,
             name: name.to_owned(),
             part,
-            version_comment: None,
-            design_comment: None,
             span: None,
         }),
         items: (cells.iter())

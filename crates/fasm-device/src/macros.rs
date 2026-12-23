@@ -3,7 +3,6 @@ use crate::evaluate::{NamedEnd, PlacedMacro, with_macro};
 use crate::{
     DesignError, Device, Fault, NodeId, PinDirection, PipId, ProgramFault, SiteId, WireId,
 };
-use fasm::Version;
 use fasm::language::{Expression, LoadedProgram};
 use indexmap::{IndexMap, IndexSet};
 use std::collections::HashSet;
@@ -59,7 +58,7 @@ pub(crate) fn ports<'p>(
 }
 
 fn checked<'a>(placed: &'a PlacedMacro, device: &'a Device) -> Result<Checked<'a>, DesignError> {
-    check(&placed.design, device, Version::V2, drop)
+    check(&placed.design, device, drop)
 }
 
 /// The Bels with the same first fault.

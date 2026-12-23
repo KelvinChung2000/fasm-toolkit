@@ -483,9 +483,7 @@ impl<'a> Evaluator<'a> {
                 name: name.to_string(),
                 kind: device.site_type(bel).to_owned(),
                 site: device.site_name(bel).to_owned(),
-                comment: None,
                 statements,
-                closing_comment: None,
                 span: span.clone(),
             })
         };
@@ -547,14 +545,11 @@ impl<'a> Evaluator<'a> {
                     None => self.default_name(driver, cells),
                 },
                 constant: None,
-                comment: None,
                 statements: Vec::with_capacity(paths.len()),
-                closing_comment: None,
                 span: span.clone(),
             });
             net.statements.extend(paths.iter().map(|path| NetStatement {
-                kind: Some(NetStatementKind::Route(self.route(path, driver, cells))),
-                comment: None,
+                kind: NetStatementKind::Route(self.route(path, driver, cells)),
                 span: path.span.clone(),
             }));
         }

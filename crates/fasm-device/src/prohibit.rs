@@ -1,6 +1,6 @@
 use crate::fault::Faults;
 use crate::{Device, DeviceError, NodeId, PipId, SiteId, TileId, WireId};
-use fasm::{Design, Item, Prohibit, ProhibitKind, Span, Version};
+use fasm::{Design, Item, Prohibit, ProhibitKind, Span};
 use rustc_hash::FxHashMap;
 use std::ops::RangeInclusive;
 
@@ -54,9 +54,6 @@ fn first<T>(one: Option<(usize, T)>, other: Option<(usize, T)>) -> Option<(usize
 impl Prohibited {
     pub(crate) fn read(design: &Design, device: &Device, faults: &mut Faults<'_>) -> Self {
         let mut read = Self::default();
-        if design.version() == Version::V1 {
-            return read;
-        }
         for item in &design.items {
             if let Item::Prohibit(Prohibit { kind, span }) = item {
                 let added = read.add(kind, span.as_ref(), device);

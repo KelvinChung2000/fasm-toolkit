@@ -20,8 +20,7 @@ mod writer;
 pub use design::{
     Call, CallId, Constant, Design, Expression, FileId, Header, Hop, Instance, InstanceStatement,
     Item, LineStatement, Link, Lut, Net, NetStatement, NetStatementKind, Number, Pin, PipName,
-    Prohibit, ProhibitKind, Route, RouteStart, Setting, SettingValue, Span, Step, Version,
-    WireName,
+    Prohibit, ProhibitKind, Route, RouteStart, Setting, SettingValue, Span, Step, WireName,
 };
 pub use error::{ParseError, ValidationError};
 pub use files::{Files, ImportPlace, LoadError, LoadFault, with_line_feeds};

@@ -45,7 +45,7 @@ def _routes(
         occupancy=occupancy,
         max_pips=max_pips,
     )
-    return sorted([device.pip_name(pip).path for pip in route] for route in routes)
+    return sorted([str(device.pip_name(pip)) for pip in route] for route in routes)
 
 
 @pytest.mark.parametrize(

@@ -53,8 +53,7 @@ fn design_error(py: Python<'_>, error: &DesignError) -> PyResult<PyErr> {
             via_type.call1((&via.call, via.line, &via.file))
         })?;
         let code = found.fault.code();
-        let version = types.versions.member(py, found.fault.version());
-        diagnostic.call1((message, found.line(), code, suggestions, file, via, version))
+        diagnostic.call1((message, found.line(), code, suggestions, file, via))
     })?;
     let error = compiler.getattr(intern!(py, "DesignError"))?;
     Ok(PyErr::from_value(error.call1((diagnostics,))?))
@@ -90,7 +89,7 @@ pub fn load_flat_design<'py>(
     DesignTypes::load(py)?.design(&design)
 }
 
-/// Write a design in the language of its version. Return the text, and the old and the new
+/// Write a design as a program, or as FASM. Return the text, and the old and the new
 /// name of each cell and net that has another name in it.
 #[pyfunction(name = "write_design")]
 #[pyo3(signature = (design, *, device))]

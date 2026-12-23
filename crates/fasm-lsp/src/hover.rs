@@ -15,7 +15,7 @@ fn code(language: &str, text: &str) -> String {
 }
 
 fn pip_text(device: &Device, pip: PipId) -> String {
-    let name = format!("PIP `{}`", device.pip_name(pip).text(fasm::Version::V2));
+    let name = format!("PIP `{}`", device.pip_name(pip));
     let features = match device.configuration(pip) {
         Ok(features) => features,
         Err(unsupported) => return format!("{name}: {unsupported}"),

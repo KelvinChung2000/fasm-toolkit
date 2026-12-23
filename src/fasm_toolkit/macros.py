@@ -1,4 +1,4 @@
-"""Try the macros of a FASM++ version 2 file on a device, and describe them to HDL.
+"""Try the macros of a FASM++ program on a device, and describe them to HDL.
 
 A macro is named by an expression of the language, such as ``column<stage, 4>``. It must
 have one parameter, a ``Bel``.

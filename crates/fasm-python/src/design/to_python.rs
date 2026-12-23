@@ -30,13 +30,7 @@ impl<'py> DesignTypes<'py> {
     }
 
     fn header(&self, header: &Header) -> PyResult<Bound<'py, PyAny>> {
-        self.header.call1((
-            self.versions.member(self.py, header.version),
-            &header.name,
-            &header.part,
-            &header.version_comment,
-            &header.design_comment,
-        ))
+        self.header.call1((&header.name, &header.part))
     }
 
     fn item(&self, item: &Item) -> PyResult<Bound<'py, PyAny>> {
@@ -77,7 +71,6 @@ impl<'py> DesignTypes<'py> {
                     &lut.output,
                     function,
                     self.lines.annotations(self.py, &lut.annotations)?,
-                    &lut.comment,
                     line,
                     file,
                     call,
@@ -90,8 +83,6 @@ impl<'py> DesignTypes<'py> {
             &instance.kind,
             &instance.site,
             statements,
-            &instance.comment,
-            &instance.closing_comment,
             line,
             file,
             call,
@@ -112,7 +103,6 @@ impl<'py> DesignTypes<'py> {
             &setting.name,
             value,
             self.lines.annotations(self.py, &setting.annotations)?,
-            &setting.comment,
             line,
             file,
             call,
@@ -144,19 +134,15 @@ impl<'py> DesignTypes<'py> {
 
     fn net(&self, net: &Net) -> PyResult<Bound<'py, PyAny>> {
         let statements = tuple(self.py, &net.statements, |statement| {
-            let kind = (statement.kind.as_ref())
-                .map(|kind| self.net_statement_kind(kind))
-                .transpose()?;
+            let kind = self.net_statement_kind(&statement.kind)?;
             let (line, file, call) = place_of(&statement.span);
-            (self.net_statement).call1((kind, &statement.comment, line, file, call))
+            (self.net_statement).call1((kind, line, file, call))
         })?;
         let (line, file, call) = place_of(&net.span);
         self.net.call1((
             &net.name,
             (net.constant).map(|constant| self.constants.member(self.py, constant)),
             statements,
-            &net.comment,
-            &net.closing_comment,
             line,
             file,
             call,
@@ -167,7 +153,6 @@ impl<'py> DesignTypes<'py> {
         match kind {
             NetStatementKind::Outpin(pin) => self.outpin.call1((self.pin(pin)?,)),
             NetStatementKind::Inpin(pin) => self.inpin.call1((self.pin(pin)?,)),
-            NetStatementKind::Pip(pip) => self.pip_name(pip),
             NetStatementKind::Route(route) => {
                 let start = match &route.start {
                     RouteStart::Pin(pin) => self.pin(pin)?,

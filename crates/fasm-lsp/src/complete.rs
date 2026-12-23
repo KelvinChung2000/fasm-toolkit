@@ -393,7 +393,7 @@ impl Context<'_> {
                 false => format!("{}/{wire}", written(&name.tile)?),
             };
             let step = Candidate::new(step, CompletionItemKind::FIELD, Rank::Special);
-            Some(step.with(name.text(fasm::Version::V2)))
+            Some(step.with(name.to_string()))
         });
         let ends = device.pins(node).into_iter();
         let ends = ends

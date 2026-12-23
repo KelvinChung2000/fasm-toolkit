@@ -6,7 +6,7 @@ use crate::placement::{Placed, Placement};
 use crate::route_reader::{FoundStep, Position, way_points};
 use crate::search::{Search, Space};
 use crate::{Constant, Device, NodeId, Obstacle, Occupancy, PipId, PipKind, WireDriver, WireId};
-use fasm::{Link, Route, Version};
+use fasm::{Link, Route};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, VecDeque};
@@ -148,7 +148,7 @@ impl<'a> Router<'a> {
             device,
             placement,
             occupancy,
-            bits: bits.expect("only version 2 has gaps"),
+            bits,
             nets,
             users,
         }
@@ -237,7 +237,6 @@ impl<'a> Router<'a> {
         let driver = WireDriver::Pip {
             pip: device.pip_name(pip),
             net: self.nets[net].net.to_owned(),
-            version: Version::V2,
         };
         self.occupancy.drivers.insert(routed.destination, driver);
         self.users.insert(routed.destination, net);

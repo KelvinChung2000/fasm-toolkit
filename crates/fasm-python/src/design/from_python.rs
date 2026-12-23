@@ -4,7 +4,7 @@ use crate::convert::{field, read_all, read_annotations, read_line, unexpected};
 use fasm::{
     Call, CallId, Design, Expression, FileId, Header, Hop, Instance, InstanceStatement, Item,
     LineStatement, Lut, Net, NetStatement, NetStatementKind, Number, Pin, PipName, Prohibit,
-    ProhibitKind, Route, RouteStart, Setting, SettingValue, Span, Step, Value, Version, WireName,
+    ProhibitKind, Route, RouteStart, Setting, SettingValue, Span, Step, Value, WireName,
 };
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -43,17 +43,10 @@ impl<'py> DesignTypes<'py> {
         })
     }
 
-    pub fn read_version(&self, source: &Bound<'py, PyAny>) -> PyResult<Version> {
-        self.versions.read(source, "a Version")
-    }
-
     fn read_header(&self, source: &Bound<'py, PyAny>) -> PyResult<Header> {
         Ok(Header {
-            version: self.read_version(&field!(source, "version")?)?,
             name: field!(source, "name")?,
             part: field!(source, "part")?,
-            version_comment: field!(source, "version_comment")?,
-            design_comment: field!(source, "design_comment")?,
             span: None,
         })
     }
@@ -130,11 +123,9 @@ impl<'py> Reader<'_, 'py> {
             name: field!(source, "name")?,
             kind: field!(source, "kind")?,
             site: field!(source, "place")?,
-            comment: field!(source, "comment")?,
             statements: read_all(&field!(source, "statements")?, |statement| {
                 self.read_instance_statement(statement)
             })?,
-            closing_comment: field!(source, "closing_comment")?,
             span: self.read_span(source)?,
         })
     }
@@ -145,7 +136,6 @@ impl<'py> Reader<'_, 'py> {
                 name: field!(source, "name")?,
                 value: self.read_setting_value(&field!(source, "value")?)?,
                 annotations: read_annotations(field!(source, "annotations")?)?,
-                comment: field!(source, "comment")?,
                 span: self.read_span(source)?,
             }));
         }
@@ -155,7 +145,6 @@ impl<'py> Reader<'_, 'py> {
                 output: field!(source, "output")?,
                 function: self.read_expression(&field!(source, "function")?)?,
                 annotations: read_annotations(field!(source, "annotations")?)?,
-                comment: field!(source, "comment")?,
                 span: self.read_span(source)?,
             }));
         }
@@ -243,30 +232,21 @@ impl<'py> Reader<'_, 'py> {
         Ok(Net {
             name: field!(source, "name")?,
             constant,
-            comment: field!(source, "comment")?,
             statements: read_all(&field!(source, "statements")?, |statement| {
                 self.read_net_statement(statement)
             })?,
-            closing_comment: field!(source, "closing_comment")?,
             span: self.read_span(source)?,
         })
     }
 
     fn read_net_statement(&self, source: &Bound<'py, PyAny>) -> PyResult<NetStatement> {
-        let kind: Option<Bound<'py, PyAny>> = field!(source, "kind")?;
         Ok(NetStatement {
-            kind: kind
-                .map(|kind| self.read_net_statement_kind(&kind))
-                .transpose()?,
-            comment: field!(source, "comment")?,
+            kind: self.read_net_statement_kind(&field!(source, "kind")?)?,
             span: self.read_span(source)?,
         })
     }
 
     fn read_net_statement_kind(&self, source: &Bound<'py, PyAny>) -> PyResult<NetStatementKind> {
-        if source.is_instance(&self.types.pip_name)? {
-            return Ok(NetStatementKind::Pip(read_pip_name(source)?));
-        }
         let pin = || read_pin(&field!(source, "pin")?);
         if source.is_instance(&self.types.outpin)? {
             return Ok(NetStatementKind::Outpin(pin()?));
@@ -280,7 +260,7 @@ impl<'py> Reader<'_, 'py> {
                 hops: read_all(&field!(source, "hops")?, |hop| self.read_hop(hop))?,
             }));
         }
-        Err(unexpected(source, "an Outpin, Inpin, PipName or Route"))
+        Err(unexpected(source, "an Outpin, Inpin or Route"))
     }
 
     fn read_route_start(&self, source: &Bound<'py, PyAny>) -> PyResult<RouteStart> {

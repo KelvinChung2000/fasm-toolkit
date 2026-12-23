@@ -401,7 +401,7 @@ impl<'a> Writer<'a> {
         let has_default = match &driver {
             Some(RouteStart::Constant(constant)) => {
                 let is_constant = |statement: &&fasm::NetStatement| {
-                    matches!(&statement.kind, Some(NetStatementKind::Route(route))
+                    matches!(&statement.kind, NetStatementKind::Route(route)
                         if matches!(route.start, RouteStart::Constant(_)))
                 };
                 let starts = net.statements.iter().filter(is_constant).count();
@@ -441,18 +441,12 @@ impl<'a> Writer<'a> {
         let mut paths = Vec::with_capacity(net.statements.len());
         let tie = self.tie(net);
         paths.extend(self.reporting(net.span.as_ref(), tie).flatten());
-        let has_paths = net.statements.iter().any(|statement| {
-            let kind = statement.kind.as_ref();
-            matches!(
-                kind,
-                Some(NetStatementKind::Pip(_) | NetStatementKind::Route(_))
-            )
-        });
+        let has_paths = net
+            .statements
+            .iter()
+            .any(|statement| matches!(statement.kind, NetStatementKind::Route(_)));
         for statement in &net.statements {
-            let Some(kind) = &statement.kind else {
-                continue;
-            };
-            let path = self.path(kind, net, has_paths);
+            let path = self.path(&statement.kind, net, has_paths);
             paths.extend(self.reporting(statement.span.as_ref(), path).flatten());
         }
         let Some(target) = target else {
@@ -472,13 +466,9 @@ impl<'a> Writer<'a> {
     fn path(&self, kind: &NetStatementKind, net: &Net, has_paths: bool) -> Written<Option<Path>> {
         let (start, link, to) = match kind {
             NetStatementKind::Route(route) => return self.route(route),
-            NetStatementKind::Pip(pip) => {
-                let [start, to] = self.pip_ends(pip)?;
-                (start, Link::Path, to)
-            }
             NetStatementKind::Outpin(pin) => {
                 let is_start = |statement: &fasm::NetStatement| {
-                    matches!(&statement.kind, Some(NetStatementKind::Route(route))
+                    matches!(&statement.kind, NetStatementKind::Route(route)
                         if route.start == RouteStart::Pin(pin.clone()))
                 };
                 if net.statements.iter().any(is_start) {
@@ -512,12 +502,11 @@ impl<'a> Writer<'a> {
         };
         for statement in &net.statements {
             let (tile, text) = match &statement.kind {
-                Some(NetStatementKind::Route(route)) => match &route.start {
+                NetStatementKind::Route(route) => match &route.start {
                     RouteStart::Constant(_) => return Ok(None),
                     RouteStart::Wire(WireName { tile, wire }) => (tile, wire),
                     RouteStart::Pin(_) => continue,
                 },
-                Some(NetStatementKind::Pip(PipName { tile, source, .. })) => (tile, source),
                 _ => continue,
             };
             let found = self.device.wire(self.device.tile(tile)?, text)?;
@@ -612,13 +601,13 @@ fn driver(net: &Net) -> Option<RouteStart> {
     let named = net
         .statements
         .iter()
-        .filter_map(|statement| match statement.kind.as_ref()? {
+        .filter_map(|statement| match &statement.kind {
             NetStatementKind::Outpin(pin) => Some(RouteStart::Pin(pin.clone())),
             NetStatementKind::Route(route) => match &route.start {
                 RouteStart::Wire(_) => None,
                 start => Some(start.clone()),
             },
-            NetStatementKind::Inpin(_) | NetStatementKind::Pip(_) => None,
+            NetStatementKind::Inpin(_) => None,
         });
     (net.constant
         .map(RouteStart::Constant)

@@ -2,7 +2,7 @@ use crate::DeviceError;
 use crate::evaluate::ProgramFault;
 use crate::repr::Repr;
 use fasm::language::Target;
-use fasm::{Call, Design, FileId, Pin, PipName, SettingValue, Span, Version, WireName};
+use fasm::{Call, Design, FileId, Pin, PipName, SettingValue, Span, WireName};
 use std::fmt::{self, Display, Formatter};
 use std::ops::Range;
 use std::path::PathBuf;
@@ -32,21 +32,10 @@ impl Display for Spelled<'_> {
     }
 }
 
-/// `pin` as a design of `version` writes it.
-pub(crate) fn pin_text(pin: &Pin, version: Version) -> String {
+/// `pin` as a program writes it.
+pub(crate) fn pin_text(pin: &Pin) -> String {
     let Pin { instance, name } = pin;
-    match version {
-        Version::V1 => format!("\"{instance}\" {name}"),
-        Version::V2 => format!("{}.{name}", Spelled(instance)),
-    }
-}
-
-/// The name of a cell or a net in a fault of a design of `version`.
-fn name_text(name: &str, version: Version) -> String {
-    match version {
-        Version::V1 => Repr(name).to_string(),
-        Version::V2 => Code(name).to_string(),
-    }
+    format!("{}.{name}", Spelled(instance))
 }
 
 /// What drives a wire in a design.
@@ -54,14 +43,10 @@ fn name_text(name: &str, version: Version) -> String {
 pub enum WireDriver {
     /// A plain FASM line that switches on a PIP.
     Feature(String),
-    Outpin {
-        pin: Pin,
-        version: Version,
-    },
+    Outpin(Pin),
     Pip {
         pip: PipName,
         net: String,
-        version: Version,
     },
 }
 
@@ -69,15 +54,8 @@ impl Display for WireDriver {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {
             Self::Feature(feature) => f.write_str(feature),
-            Self::Outpin { pin, version } => write!(f, "pin {}", pin_text(pin, *version)),
-            Self::Pip { pip, net, version } => {
-                write!(
-                    f,
-                    "PIP {} of net {}",
-                    pip.text(*version),
-                    name_text(net, *version)
-                )
-            }
+            Self::Outpin(pin) => write!(f, "pin {}", pin_text(pin)),
+            Self::Pip { pip, net } => write!(f, "PIP {pip} of net {}", Code(net)),
         }
     }
 }
@@ -135,7 +113,6 @@ impl Display for Obstacle {
                 write!(f, "wire {wire} is prohibited{}", located(place))
             }
             Self::ProhibitedPip { pip, place } => {
-                let pip = pip.text(Version::V2);
                 write!(f, "PIP {pip} is prohibited{}", located(place))
             }
             Self::UsedSite { site, holder } => {
@@ -145,13 +122,12 @@ impl Display for Obstacle {
                 write!(f, "Bel {site} is prohibited{}", located(place))
             }
             Self::OtherBits { pip } => {
-                let pip = pip.text(Version::V2);
                 write!(f, "PIP {pip} disagrees with a bit that is already set")
             }
             Self::Unsearched { pip } => write!(
                 f,
                 "PIP {} is undocumented or needs features in other tiles",
-                pip.text(Version::V2)
+                pip
             ),
             Self::Shared => f.write_str("two of its PIPs disagree on a bit"),
             Self::Unsettled { paths } => write!(
@@ -187,16 +163,11 @@ fn listed<T: Display>(parts: &[T]) -> String {
     parts.join(", ")
 }
 
-fn listed_pips(pips: &[PipName]) -> String {
-    let pips: Vec<_> = (pips.iter()).map(|pip| pip.text(Version::V2)).collect();
-    pips.join(", ")
-}
-
 fn no_way(to: &str, drivers: &[PipName]) -> String {
     if drivers.is_empty() {
         return format!("The device has no PIP that drives {to}. Choose another wire");
     }
-    let drivers = listed_pips(drivers);
+    let drivers = listed(drivers);
     format!("Write the steps to one of the PIPs that drive {to}: {drivers}")
 }
 
@@ -352,11 +323,6 @@ impl Display for TableEntry {
 /// One fault in a design.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum Fault {
-    #[error(
-        "`{statement}` needs FASM++ {}. Give the design a header with that version",
-        Version::V2
-    )]
-    NeedsVersion2 { statement: &'static str },
     #[error("the path from {from} to {to} is open. Run `route` to fill it, or write its steps")]
     OpenGap { from: String, to: String },
     #[error("the file {} is not read. Read the design with `load_design`", Repr(.path))]
@@ -454,7 +420,7 @@ pub enum Fault {
     #[error(
         "net {} uses PIP {}, which is prohibited{}. Choose another path, or change the `prohibit`",
         Code(.net),
-        .pip.text(Version::V2),
+        .pip,
         located(.place)
     )]
     ProhibitedPip {
@@ -478,24 +444,18 @@ pub enum Fault {
     },
     #[error("no cell is called {}", Repr(.name))]
     UnknownInstance { name: String },
-    #[error("PIP {} passes through the Bel of {}", .pip.text(*.version), name_text(.holder, *.version))]
-    ThroughUsedSite {
-        pip: PipName,
-        holder: String,
-        version: Version,
-    },
-    #[error("net {} does not reach PIP {}", name_text(.net, *.version), .pip.text(*.version))]
+    #[error("PIP {} passes through the Bel of {}", .pip, Code(.holder))]
+    ThroughUsedSite { pip: PipName, holder: String },
+    #[error("net {} does not reach PIP {}", Code(.net), .pip)]
     UnreachedPip {
         net: String,
         pip: PipName,
-        version: Version,
         suggestions: Vec<PipName>,
     },
-    #[error("net {} does not reach pin {}", name_text(.net, *.version), pin_text(.pin, *.version))]
+    #[error("net {} does not reach pin {}", Code(.net), pin_text(.pin))]
     UnreachedSink {
         net: String,
         pin: Pin,
-        version: Version,
         suggestions: Vec<PipName>,
     },
     #[error("net {} does not reach wire {wire}", Code(.net))]
@@ -517,7 +477,7 @@ pub enum Fault {
         "{} PIPs lead from {from} to {to}: {}. Write the source wire of one of them as a step \
          before it",
         .candidates.len(),
-        listed_pips(.candidates)
+        listed(.candidates)
     )]
     SeveralPipsForStep {
         from: String,
@@ -526,7 +486,7 @@ pub enum Fault {
     },
     #[error(
         "PIP {} passes through a Bel. Write it in a path as `{through}`",
-        .pip.text(Version::V2)
+        .pip
     )]
     HiddenThrough { pip: PipName, through: Through },
     #[error("Bel {} has no path from {} to {}. {}", .through.site, .through.entry, .through.exit, paths(.known))]
@@ -632,7 +592,6 @@ impl Fault {
     /// One word for the kind of fault. It stays the same when the text changes.
     pub fn code(&self) -> &'static str {
         match self {
-            Self::NeedsVersion2 { .. } => "needs-version-2",
             Self::OpenGap { .. } => "open-gap",
             Self::UnreadImport { .. } => "unread-import",
             Self::NoAnchor { .. } => "no-anchor",
@@ -687,21 +646,10 @@ impl Fault {
         }
     }
 
-    /// The version whose form [`suggestions`](Self::suggestions) have in the text.
-    pub fn version(&self) -> Version {
-        match self {
-            Self::UnreachedPip { version, .. } | Self::UnreachedSink { version, .. } => *version,
-            _ => Version::V2,
-        }
-    }
-
     /// The statements for [`suggestions`](Self::suggestions).
     fn missing_statements(&self) -> Vec<String> {
         (self.suggestions().iter())
-            .map(|pip| match self.version() {
-                Version::V1 => format!("pip {pip}"),
-                Version::V2 => format!("`{}`", pip.text(Version::V2)),
-            })
+            .map(|pip| format!("`{pip}`"))
             .collect()
     }
 }
@@ -794,13 +742,6 @@ impl<'a> Faults<'a> {
             fault: fault.into(),
             location: self.sources.place(span),
         });
-    }
-
-    /// Reports each part of `design` that version 1 does not have.
-    pub(crate) fn report_newer_parts(&mut self, design: &Design) {
-        for (statement, span) in design.newer_parts() {
-            self.report(Fault::NeedsVersion2 { statement }, span);
-        }
     }
 
     pub(crate) fn reporting<T>(

@@ -314,7 +314,7 @@ def test_footprint_is_what_a_call_occupies(
     bel = device.site(f"{tile}.A")
     found = footprint("cells", path, bel=bel, device=device)
     assert sorted(found.sites) == sorted(used.sites)
-    assert {f"PIP {device.pip_name(pip).path}" for pip in found.pips} == {
+    assert {f"PIP {device.pip_name(pip)}" for pip in found.pips} == {
         driver.split(" of net ")[0]
         for driver in used.drivers.values()
         if driver.startswith("PIP ")

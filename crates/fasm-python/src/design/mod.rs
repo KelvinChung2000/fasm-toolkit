@@ -2,11 +2,11 @@ mod from_python;
 mod to_python;
 
 use crate::convert::{LineTypes, Members};
-use fasm::{Constant, Link, Version};
+use fasm::{Constant, Link};
 use pyo3::intern;
 use pyo3::prelude::*;
 
-/// The Python FASM++ classes and the members of `Version`, `Constant` and `Link`.
+/// The Python FASM++ classes and the members of `Constant` and `Link`.
 pub struct DesignTypes<'py> {
     py: Python<'py>,
     pub lines: &'static LineTypes,
@@ -35,7 +35,6 @@ pub struct DesignTypes<'py> {
     hop: Bound<'py, PyAny>,
     call: Bound<'py, PyAny>,
     design: Bound<'py, PyAny>,
-    pub versions: Members<Version>,
     pub constants: Members<Constant>,
     links: Members<Link>,
 }
@@ -72,13 +71,6 @@ impl<'py> DesignTypes<'py> {
             hop: design.getattr(intern!(py, "Hop"))?,
             call: design.getattr(intern!(py, "Call"))?,
             design: design.getattr(intern!(py, "Design"))?,
-            versions: Members::load(
-                &design.getattr(intern!(py, "Version"))?,
-                [
-                    (Version::V1, intern!(py, "V1")),
-                    (Version::V2, intern!(py, "V2")),
-                ],
-            )?,
             constants: Members::load(
                 &device.getattr(intern!(py, "Constant"))?,
                 [

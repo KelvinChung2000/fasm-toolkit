@@ -1,11 +1,11 @@
 """FASM++, a superset of FASM that describes placed and routed designs.
 
-A :class:`Design` is flat. The macros, the functions and the loops of a version 2 file
+A :class:`Design` is flat. The macros, the functions and the loops of a program
 are not in it, because :func:`load_design` evaluates them on a device.
 """
 
 from dataclasses import dataclass, field
-from enum import Enum, IntEnum
+from enum import Enum
 from pathlib import Path
 from typing import TypeAlias
 
@@ -17,26 +17,12 @@ from fasm_toolkit.device import Constant, PipName
 from fasm_toolkit.model import Annotation, FasmLine, ValueFormat
 
 
-class Version(IntEnum):
-    """A version of the FASM++ language."""
-
-    V1 = 1
-    V2 = 2
-
-
 @dataclass(frozen=True, slots=True)
 class Header:
-    """The language version of a file, the design's name and the part it targets.
+    """The name of a design and the part it targets."""
 
-    ``version_comment`` is the text after a ``#`` on the ``fasmpp`` line, and
-    ``design_comment`` the one on the ``design`` line.
-    """
-
-    version: Version
     name: str
     part: str
-    version_comment: str | None = None
-    design_comment: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,15 +41,13 @@ class Number:
 class Setting:
     """A setting of a Bel and its value. An option is a ``str``.
 
-    ``comment``, here and below, is the text after a ``#`` on the same line, which only
-    version 1 has. ``line`` is the place in ``Design.files[file]``, and ``call`` the one
-    in ``Design.calls`` of the call that made it. Equality ignores all three.
+    ``line``, here and below, is the place in ``Design.files[file]``, and ``call`` the
+    one in ``Design.calls`` of the call that made it. Equality ignores all three.
     """
 
     name: str
     value: str | Number
     annotations: tuple[Annotation, ...] = ()
-    comment: str | None = None
     line: int | None = field(default=None, compare=False)
     file: int = field(default=0, compare=False)
     call: int | None = field(default=None, compare=False)
@@ -118,7 +102,6 @@ class Lut:
     output: str
     function: Expression
     annotations: tuple[Annotation, ...] = ()
-    comment: str | None = None
     line: int | None = field(default=None, compare=False)
     file: int = field(default=0, compare=False)
     call: int | None = field(default=None, compare=False)
@@ -126,18 +109,12 @@ class Lut:
 
 @dataclass(frozen=True, slots=True)
 class Instance:
-    """A Bel in use. ``place`` is its name and ``kind`` its type.
-
-    Version 1 has only lines, not settings and LUTs. ``closing_comment`` is the comment
-    after the ``}``.
-    """
+    """A Bel in use. ``place`` is its name and ``kind`` its type."""
 
     name: str
     kind: str
     place: str
     statements: tuple[FasmLine | Setting | Lut, ...] = ()
-    comment: str | None = None
-    closing_comment: str | None = None
     line: int | None = field(default=None, compare=False)
     file: int = field(default=0, compare=False)
     call: int | None = field(default=None, compare=False)
@@ -220,13 +197,9 @@ class Inpin:
 
 @dataclass(frozen=True, slots=True)
 class NetStatement:
-    """A statement of a net. ``kind`` is None for a comment on its own line.
+    """A statement of a net."""
 
-    Only version 1 has such comments. It has no ``Route``.
-    """
-
-    kind: Outpin | Inpin | PipName | Route | None
-    comment: str | None = None
+    kind: Outpin | Inpin | Route
     line: int | None = field(default=None, compare=False)
     file: int = field(default=0, compare=False)
     call: int | None = field(default=None, compare=False)
@@ -234,24 +207,21 @@ class NetStatement:
 
 @dataclass(frozen=True, slots=True)
 class Net:
-    """A routed net. ``constant`` is the one that its first line names.
+    """A net. ``constant`` is the one that drives it. A path can name it too.
 
-    A path can start at a constant too. ``closing_comment`` is the comment after the
-    ``}``.
+    :func:`~fasm_toolkit.route_design` finds the paths of a net that has only pins.
     """
 
     name: str
     constant: Constant | None
     statements: tuple[NetStatement, ...]
-    comment: str | None = None
-    closing_comment: str | None = None
     line: int | None = field(default=None, compare=False)
     file: int = field(default=0, compare=False)
     call: int | None = field(default=None, compare=False)
 
     @property
     def source(self) -> Pin | Constant | None:
-        """The constant or the first ``outpin``, or None without both."""
+        """The constant or the pin of the first ``Outpin``, or None without both."""
         if self.constant is not None:
             return self.constant
         for statement in self.statements:
@@ -264,13 +234,8 @@ class Net:
 
     @property
     def sinks(self) -> tuple[Pin, ...]:
-        """The pins of the ``inpin`` statements, without the ends of routes."""
+        """The pins of the ``Inpin`` statements, without the ends of routes."""
         return tuple(s.kind.pin for s in self.statements if isinstance(s.kind, Inpin))
-
-    @property
-    def pips(self) -> tuple[PipName, ...]:
-        """The PIPs of the ``pip`` statements, without those of routes."""
-        return tuple(s.kind for s in self.statements if isinstance(s.kind, PipName))
 
 
 @dataclass(frozen=True, slots=True)

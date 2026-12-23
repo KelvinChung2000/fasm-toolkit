@@ -110,7 +110,6 @@ impl<'d> Settings<'d> {
             name: setting.name.clone(),
             value,
             annotations: line.annotations.clone(),
-            comment: line.comment.clone(),
             span: None,
         })
     }
