@@ -1,7 +1,7 @@
 use crate::design::{FileId, Link, Number, Span};
 use crate::design_parser::is_name;
 use crate::error::ValidationError;
-use crate::model::{Address, Annotation, SetFeature, Value, ValueFormat};
+use crate::model::{Address, Annotation, SetFeature};
 use std::borrow::Cow;
 use std::iter;
 
@@ -688,13 +688,7 @@ impl ExpressionKind {
     /// The number that a literal stands for in FASM.
     pub fn literal(&self) -> Option<Cow<'_, Number>> {
         match self {
-            Self::Int(int) => {
-                let value = Value {
-                    bits: u64::try_from(*int).ok()?.into(),
-                    format: ValueFormat::Plain,
-                };
-                Number::new(value, None).ok().map(Cow::Owned)
-            }
+            Self::Int(int) => Number::from_int(*int).map(Cow::Owned),
             Self::Value(number) => Some(Cow::Borrowed(number)),
             _ => None,
         }

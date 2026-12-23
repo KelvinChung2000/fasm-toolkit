@@ -9,7 +9,7 @@ use fasm::language::{
 };
 use fasm::{
     Address, Expression as Logic, InstanceStatement, Line, LineStatement, Number, Prohibit,
-    ProhibitKind, Setting, SettingValue, Span, Value as Bits, ValueFormat,
+    ProhibitKind, Setting, SettingValue, Span,
 };
 use rustc_hash::FxHashMap;
 use std::borrow::Cow;
@@ -54,20 +54,11 @@ fn line_of(feature: Feature) -> Line {
     }
 }
 
-/// `number` as FASM writes it without a base.
-fn plain(number: i64) -> Option<Number> {
-    let value = Bits {
-        bits: u64::try_from(number).ok()?.into(),
-        format: ValueFormat::Plain,
-    };
-    Number::new(value, None).ok()
-}
-
 /// The number that `value` stands for in FASM, if it is a Bits or an Int that is not negative.
 fn number_of<'a>(value: &Value<'a>) -> Option<Cow<'a, Number>> {
     match value {
         Value::Bits(number) => Some(Cow::Borrowed(number)),
-        Value::Int(int) => plain(*int).map(Cow::Owned),
+        Value::Int(int) => Number::from_int(*int).map(Cow::Owned),
         _ => None,
     }
 }

@@ -148,6 +148,15 @@ impl Number {
         }
     }
 
+    /// `int` as FASM writes it without a base, or `None` if it is negative.
+    pub fn from_int(int: i64) -> Option<Self> {
+        let value = Value {
+            bits: u64::try_from(int).ok()?.into(),
+            format: ValueFormat::Plain,
+        };
+        Some(Self { value, width: None })
+    }
+
     pub fn value(&self) -> &Value {
         &self.value
     }
