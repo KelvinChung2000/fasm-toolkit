@@ -95,6 +95,26 @@ fn routing_group(
 }
 
 #[rstest]
+#[case::pip("INT_X0Y0.C.B", "INT_X0Y0.B.A")]
+#[case::other_feature("INT_X0Y0.LUT.INIT[0]", "INT_X0Y0.C.B\nINT_X0Y0.B.A")]
+fn net_comment_can_be_on_the_line_of_a_feature(
+    #[values(device(FormatVersion::V6), device(FormatVersion::V9))] device: Device,
+    #[case] first: &str,
+    #[case] others: &str,
+) {
+    let comment = "# routing for net q";
+    let [beside, above] = [
+        format!("{first}  {comment}\n{others}\n"),
+        format!("{comment}\n{first}\n{others}\n"),
+    ]
+    .map(|text| {
+        let lines = fasm::parse(&text).unwrap();
+        lift(&lines, &device, "top", None).unwrap()
+    });
+    assert_eq!(beside, above);
+}
+
+#[rstest]
 fn fasm_without_net_comments_is_rejected(device: Device) {
     let lines = fasm::parse("INT_X0Y0.B.A\n").unwrap();
     assert_eq!(

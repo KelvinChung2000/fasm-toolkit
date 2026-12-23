@@ -458,9 +458,12 @@ pub fn lift(
     if !lines.iter().any(|line| net_name(line).is_some()) {
         return Err(LiftError::NoNets);
     }
-    let is_feature = |line: &&Line| line.set_feature.is_some() && net_name(line).is_none();
+    let is_feature = |line: &&Line| line.set_feature.is_some();
     for group in lines.chunk_by(|_, next| net_name(next).is_none()) {
-        let features = group.iter().filter(is_feature).cloned();
+        let features = group.iter().filter(is_feature).map(|line| Line {
+            comment: line.comment.clone().filter(|_| net_name(line).is_none()),
+            ..line.clone()
+        });
         match net_name(&group[0]) {
             None => features.for_each(|line| lifter.place(line)),
             Some(net) => lifter.net(net, features.collect())?,
