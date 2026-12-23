@@ -2,13 +2,13 @@ use crate::device::FeatureId;
 use crate::fault::{Faults, Sources};
 use crate::placement::{Placed, Placement};
 use crate::route_reader::{
-    Blocked, Position, exit_name, hidden_through, read_hop, read_step, start_name, step_name,
-    way_in, wire,
+    Blocked, Position, exit_name, find_step, find_wire, hidden_through, read_step, start_name,
+    step_name, way_in,
 };
 use crate::words::{Claim, Words, table};
 use crate::{Constant, Device, DeviceError, Fault, PipId, SettingKind, SiteId, WireId};
 use fasm::{
-    Annotation, Design, Instance, InstanceStatement, Item, Line, Link, Lut, Net, NetStatement,
+    Annotation, Design, Hop, Instance, InstanceStatement, Item, Line, Link, Lut, Net, NetStatement,
     NetStatementKind, Pin, Route, RouteStart, Setting, SettingValue, Span, Step, Version, WireName,
 };
 use num_bigint::BigUint;
@@ -530,7 +530,7 @@ impl<'a> Flattener<'a, '_> {
         let start = match &route.start {
             RouteStart::Pin(_) | RouteStart::Constant(_) => None,
             RouteStart::Wire(name) => {
-                let part = (wire(self.device, &name.tile, &name.wire)?, name);
+                let part = (find_wire(self.device, &name.tile, &name.wire)?, name);
                 Some(Placed { part, span })
             }
         };
@@ -542,10 +542,10 @@ impl<'a> Flattener<'a, '_> {
         };
         let mut is_loose = true;
         let mut from = None;
-        for fasm::Hop { link, step } in &route.hops {
-            let hop = read_hop(self.device, self.placement, step, &mut tile)?;
+        for Hop { link, step } in &route.hops {
+            let found = find_step(self.device, self.placement, step, &mut tile)?;
             let before = from.replace((step, tile));
-            if *link == Link::Gap && !position.is_at(hop.entry(self.device), self.device) {
+            if *link == Link::Gap && !position.is_at(found.entry(self.device), self.device) {
                 let from = before.map_or_else(
                     || start_name(&route.start),
                     |(step, tile)| exit_name(step, tile),
@@ -553,9 +553,9 @@ impl<'a> Flattener<'a, '_> {
                 let to = step_name(step, tile);
                 self.faults.report(Fault::OpenGap { from, to }, span);
                 net.incomplete = true;
-                position = Position::Wire(hop.entry(self.device));
+                position = Position::Wire(found.entry(self.device));
             }
-            let reached = read_step(self.device, position, hop)
+            let reached = read_step(self.device, position, found)
                 .map_err(|blocked| self.blocked(blocked, position, step_name(step, tile)))?;
             is_loose &= reached.pips.is_empty();
             for pip in reached.pips {

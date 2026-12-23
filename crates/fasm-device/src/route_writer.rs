@@ -1,9 +1,9 @@
 use crate::compile::RoutedNet;
 use crate::flat::Driver;
 use crate::placement::{Placed, Placement};
-use crate::route_reader::{Hop, Position, read_step};
+use crate::route_reader::{FoundStep, Position, read_step};
 use crate::{Device, NodeId, PipId, PipKind, WireId};
-use fasm::{Link, Pin, Route, RouteStart, Step, is_name};
+use fasm::{Hop, Link, Pin, Route, RouteStart, Step, is_name};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// The PIPs of a net as a tree. The nodes that a route has are in `reached`.
@@ -129,13 +129,13 @@ impl<'a, 'n> Tree<'a, 'n> {
     fn text(&self, start: RouteStart, track: &Track, sink: Option<&Pin>) -> Route {
         let device = self.device;
         let mut tile = start.tile().map(str::to_owned);
-        let step = |hop| match hop {
-            Hop::Pin(_) => {
+        let step = |found| match found {
+            FoundStep::Pin(_) => {
                 let pin = sink.expect("only a sink ends a route at a pin");
                 Step::Pin(pin.clone())
             }
-            Hop::Through(pip) => through_step(device, pip),
-            Hop::Wire(wire) => {
+            FoundStep::Through(pip) => through_step(device, pip),
+            FoundStep::Wire(wire) => {
                 let name = device.wire_name(wire);
                 let is_new = tile.as_ref() != Some(&name.tile);
                 if is_new {
@@ -147,8 +147,8 @@ impl<'a, 'n> Tree<'a, 'n> {
                 }
             }
         };
-        let steps = hops(device, track).into_iter().map(step);
-        let hops = steps.map(|step| fasm::Hop {
+        let steps = fewest_steps(device, track).into_iter().map(step);
+        let hops = steps.map(|step| Hop {
             link: Link::Path,
             step,
         });
@@ -190,17 +190,17 @@ pub(crate) struct Track {
 
 impl Track {
     /// The step that ends after the first `count` PIPs.
-    fn hop_after(&self, count: usize, device: &Device) -> Hop {
+    fn step_after(&self, count: usize, device: &Device) -> FoundStep {
         let pip = self.pips[count - 1];
         match device.site_through(pip) {
-            Some(_) => Hop::Through(pip),
-            None => Hop::Wire(device.endpoints(pip).1),
+            Some(_) => FoundStep::Through(pip),
+            None => FoundStep::Wire(device.endpoints(pip).1),
         }
     }
 
-    fn pin(&self) -> Option<Hop> {
+    fn pin(&self) -> Option<FoundStep> {
         match self.end {
-            End::Pin(wire) => Some(Hop::Pin(wire)),
+            End::Pin(wire) => Some(FoundStep::Pin(wire)),
             End::Wire(_) | End::LastPip => None,
         }
     }
@@ -208,49 +208,49 @@ impl Track {
 
 /// The fewest steps, taken one after the other, that the reader turns into the PIPs of `track`.
 /// Each PIP with bits or through a site has its own step.
-pub(crate) fn hops(device: &Device, track: &Track) -> Vec<Hop> {
+pub(crate) fn fewest_steps(device: &Device, track: &Track) -> Vec<FoundStep> {
     let Track { pips, end, .. } = track;
     let pin = track.pin();
     let mut position = track.start;
     let (mut done, mut is_at_start) = (0, true);
-    let mut hops = Vec::new();
+    let mut steps = Vec::new();
     while done < pips.len() || pin.is_some() {
         let has_own_step = |&pip: &PipId| {
             device.kind(pip) == PipKind::Programmable || device.site_through(pip).is_some()
         };
         let own = pips[done..].iter().position(has_own_step);
         let farthest = own.map_or(pips.len(), |place| done + place + 1);
-        let read = |hop: Hop, count: usize| {
-            let reached = read_step(device, position, hop).ok()?;
-            (reached.pips == pips[done..count]).then_some((hop, count, reached.position))
+        let read = |step: FoundStep, count: usize| {
+            let reached = read_step(device, position, step).ok()?;
+            (reached.pips == pips[done..count]).then_some((step, count, reached.position))
         };
         let to_pin = pin.filter(|_| own.is_none());
         let found = to_pin.and_then(|pin| read(pin, pips.len())).or_else(|| {
             (done + 1..=farthest)
                 .rev()
-                .find_map(|count| read(track.hop_after(count, device), count))
+                .find_map(|count| read(track.step_after(count, device), count))
         });
-        let Some((hop, count, next)) = found else {
+        let Some((step, count, next)) = found else {
             let tie_off = track.tie_off.filter(|_| is_at_start);
             let source = || pips.get(done).map(|&pip| device.endpoints(pip).0);
             let wire = (tie_off.or_else(source))
                 .filter(|&wire| position != Position::Wire(wire))
                 .expect("the reader takes the PIP from the wire that the route named last");
             position = Position::Wire(wire);
-            hops.push(Hop::Wire(wire));
+            steps.push(FoundStep::Wire(wire));
             is_at_start = false;
             continue;
         };
-        hops.push(hop);
+        steps.push(step);
         (done, position, is_at_start) = (count, next, false);
-        if matches!(hop, Hop::Pin(_)) {
+        if matches!(step, FoundStep::Pin(_)) {
             break;
         }
     }
     if let End::Wire(wire) = *end
-        && hops.last() != Some(&Hop::Wire(wire))
+        && steps.last() != Some(&FoundStep::Wire(wire))
     {
-        hops.push(Hop::Wire(wire));
+        steps.push(FoundStep::Wire(wire));
     }
-    hops
+    steps
 }

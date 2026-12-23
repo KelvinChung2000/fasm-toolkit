@@ -3,7 +3,7 @@ use crate::compile::{Arc, Checked, RoutedNet};
 use crate::fault::Sources;
 use crate::flat::Driver;
 use crate::placement::{Placed, Placement};
-use crate::route_reader::{Hop, Position, way_points};
+use crate::route_reader::{FoundStep, Position, way_points};
 use crate::search::{Search, Space};
 use crate::{Constant, Device, NodeId, Obstacle, Occupancy, PipId, PipKind, WireDriver, WireId};
 use fasm::{Link, Route, Version};
@@ -31,7 +31,7 @@ pub(crate) struct Router<'a> {
 pub(crate) struct Gap {
     pub(crate) net: usize,
     pub(crate) start: Position,
-    pub(crate) sink: Hop,
+    pub(crate) sink: FoundStep,
 }
 
 /// A path for a gap.
@@ -104,15 +104,15 @@ fn users<'r>(
     }
     let mut ends = Vec::new();
     for (net, route) in gaps {
-        let (start, hops) = way_points(device, placement, route);
+        let (start, steps) = way_points(device, placement, route);
         if let Position::Wire(wire) = start {
             need(wire, net);
         }
-        for (hop, step) in hops.into_iter().zip(&route.hops) {
-            need(hop.entry(device), net);
-            need(hop.exit(device), net);
-            if step.link == Link::Gap {
-                ends.push((device.node(hop.entry(device)), net));
+        for (step, hop) in steps.into_iter().zip(&route.hops) {
+            need(step.entry(device), net);
+            need(step.exit(device), net);
+            if hop.link == Link::Gap {
+                ends.push((device.node(step.entry(device)), net));
             }
         }
     }
@@ -154,7 +154,7 @@ impl<'a> Router<'a> {
         }
     }
 
-    pub(crate) fn way_points(&self, route: &Route) -> (Position, Vec<Hop>) {
+    pub(crate) fn way_points(&self, route: &Route) -> (Position, Vec<FoundStep>) {
         way_points(self.device, &self.placement, route)
     }
 

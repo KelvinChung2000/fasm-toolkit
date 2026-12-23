@@ -21,9 +21,9 @@ impl Position {
     }
 }
 
-/// A step of a route.
+/// A step of a route, found in the device.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) enum Hop {
+pub(crate) enum FoundStep {
     /// To a wire. A PIP in the tile of the wire drives it, or if no such PIP leads to it, a PIP
     /// in any tile of its node.
     Wire(WireId),
@@ -33,7 +33,7 @@ pub(crate) enum Hop {
     Through(PipId),
 }
 
-impl Hop {
+impl FoundStep {
     /// The wire where the route is after the step.
     pub(crate) fn exit(self, device: &Device) -> WireId {
         match self {
@@ -53,25 +53,25 @@ impl Hop {
 
 const CHECKED: &str = "the names of a route without faults are known";
 
-pub(crate) fn wire(device: &Device, tile: &str, wire: &str) -> Result<WireId, DeviceError> {
+pub(crate) fn find_wire(device: &Device, tile: &str, wire: &str) -> Result<WireId, DeviceError> {
     device.wire(device.tile(tile)?, wire)
 }
 
-/// The step of a route with its names found in the device. A wire step moves `tile`.
-pub(crate) fn read_hop<'a>(
+/// Finds the names of `step` in the device. A wire step moves `tile`.
+pub(crate) fn find_step<'a>(
     device: &Device,
     placement: &Placement<'_>,
     step: &'a Step,
     tile: &mut Option<&'a str>,
-) -> Result<Hop, Box<Fault>> {
+) -> Result<FoundStep, Box<Fault>> {
     Ok(match step {
-        Step::Pin(pin) => Hop::Pin(placement.pin(pin, device)?),
+        Step::Pin(pin) => FoundStep::Pin(placement.pin(pin, device)?),
         Step::Wire { tile: named, wire } => {
             *tile = named.as_deref().or(*tile);
             let Some(tile) = *tile else {
                 return Err(Fault::StepWithoutTile { wire: wire.clone() }.into());
             };
-            Hop::Wire(self::wire(device, tile, wire)?)
+            FoundStep::Wire(find_wire(device, tile, wire)?)
         }
         Step::Through { site, entry, exit } => {
             let site = device.site(site)?;
@@ -79,7 +79,7 @@ pub(crate) fn read_hop<'a>(
             let to = device.pin(site, exit)?;
             let pip =
                 (device.pip(from, to).ok()).filter(|&pip| device.site_through(pip) == Some(site));
-            Hop::Through(pip.ok_or_else(|| Fault::NoPathThrough {
+            FoundStep::Through(pip.ok_or_else(|| Fault::NoPathThrough {
                 through: crate::Through {
                     site: device.site_name(site).to_owned(),
                     entry: entry.clone(),
@@ -97,18 +97,18 @@ pub(crate) fn way_points(
     device: &Device,
     placement: &Placement<'_>,
     route: &Route,
-) -> (Position, Vec<Hop>) {
+) -> (Position, Vec<FoundStep>) {
     let start = match &route.start {
         RouteStart::Pin(pin) => Position::Wire(placement.pin(pin, device).expect(CHECKED)),
         RouteStart::Constant(constant) => Position::Constant(*constant),
         RouteStart::Wire(name) => {
-            Position::Wire(wire(device, &name.tile, &name.wire).expect(CHECKED))
+            Position::Wire(find_wire(device, &name.tile, &name.wire).expect(CHECKED))
         }
     };
     let mut tile = route.start.tile();
-    let hops = (route.hops.iter())
-        .map(|hop| read_hop(device, placement, &hop.step, &mut tile).expect(CHECKED));
-    (start, hops.collect())
+    let steps = (route.hops.iter())
+        .map(|hop| find_step(device, placement, &hop.step, &mut tile).expect(CHECKED));
+    (start, steps.collect())
 }
 
 /// The names of the start of a route, for a fault.
@@ -157,11 +157,15 @@ pub(crate) enum Blocked {
 
 /// Reads one step of a route from `from`. This is the only place that decides which PIPs a
 /// step stands for, so a writer of routes asks it too.
-pub(crate) fn read_step(device: &Device, from: Position, hop: Hop) -> Result<Reached, Blocked> {
-    let (mut pips, end) = match hop {
-        Hop::Wire(wire) => (arrive_at_wire(device, from, wire)?, wire),
-        Hop::Pin(wire) => (arrive_at_node(device, from, wire)?, wire),
-        Hop::Through(pip) => {
+pub(crate) fn read_step(
+    device: &Device,
+    from: Position,
+    step: FoundStep,
+) -> Result<Reached, Blocked> {
+    let (mut pips, end) = match step {
+        FoundStep::Wire(wire) => (arrive_at_wire(device, from, wire)?, wire),
+        FoundStep::Pin(wire) => (arrive_at_node(device, from, wire)?, wire),
+        FoundStep::Through(pip) => {
             let (entry, exit) = device.endpoints(pip);
             (arrive_at_node(device, from, entry)?, exit)
         }
@@ -169,7 +173,7 @@ pub(crate) fn read_step(device: &Device, from: Position, hop: Hop) -> Result<Rea
     if let Some(hidden) = hidden_through(device, &pips) {
         return Err(Blocked::HiddenThrough(hidden));
     }
-    if let Hop::Through(pip) = hop {
+    if let FoundStep::Through(pip) = step {
         pips.push(pip);
     }
     Ok(Reached {
