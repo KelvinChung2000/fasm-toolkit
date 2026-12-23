@@ -9,48 +9,34 @@ from conftest import example
 from fasm_toolkit import FasmSyntaxError, FasmValidationError, parse_string
 
 
-def test_syntax_error_on_missing_feature_name() -> None:
-    with pytest.raises(FasmSyntaxError):
-        parse_string("[1:0] = 1")
-
-
-def test_syntax_error_on_invalid_character() -> None:
-    with pytest.raises(FasmSyntaxError):
-        parse_string("@nope")
-
-
-def test_syntax_error_on_unclosed_address() -> None:
-    with pytest.raises(FasmSyntaxError):
-        parse_string("feat[1 = 1")
-
-
-def test_value_does_not_fit_address_width() -> None:
-    with pytest.raises(FasmValidationError):
-        parse_string("a[0:0] = 2")
-
-
-def test_plain_value_too_wide_for_implicit_width() -> None:
-    with pytest.raises(FasmValidationError):
-        parse_string("feat = 2")
-
-
-def test_declared_width_exceeds_address_width() -> None:
-    with pytest.raises(FasmValidationError):
-        parse_string("a[3:0] = 8'hFF")
-
-
-def test_value_does_not_fit_declared_width() -> None:
-    with pytest.raises(FasmValidationError):
-        parse_string("a[3:0] = 1'd2")
-
-
-@pytest.mark.parametrize("text", ["a[0:3] = 1", "a[3:0] = " + "9" * 5000])
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param("a[0:0] = 2", id="value-over-address-width"),
+        pytest.param("feat = 2", id="value-over-implicit-width"),
+        pytest.param("a[3:0] = 8'hFF", id="declared-width-over-address-width"),
+        pytest.param("a[3:0] = 1'd2", id="value-over-declared-width"),
+        pytest.param("a[0:3] = 1", id="reversed-address"),
+        pytest.param("a[3:0] = " + "9" * 5000, id="huge-value"),
+    ],
+)
 def test_unrepresentable_number_is_a_validation_error(text: str) -> None:
     with pytest.raises(FasmValidationError):
         parse_string(text)
 
 
-@pytest.mark.parametrize("text", ["a..b", "a.b.", "a.0b", r'a { x = "C:\tmp" }'])
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param("[1:0] = 1", id="missing-feature-name"),
+        pytest.param("@nope", id="invalid-character"),
+        pytest.param("feat[1 = 1", id="unclosed-address"),
+        "a..b",
+        "a.b.",
+        "a.0b",
+        r'a { x = "C:\tmp" }',
+    ],
+)
 def test_malformed_token_is_a_syntax_error(text: str) -> None:
     with pytest.raises(FasmSyntaxError):
         parse_string(text)

@@ -39,32 +39,20 @@ def test_library_logs_when_enabled() -> None:
     assert any("Parsed" in record for record in records)
 
 
-def test_configure_logging_debug_writes_to_stderr(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(("verbosity", "is_logged"), [(2, True), (0, False)])
+def test_configure_logging_sets_what_stderr_gets(
+    monkeypatch: pytest.MonkeyPatch, verbosity: int, is_logged: bool
 ) -> None:
     buffer = io.StringIO()
     monkeypatch.setattr(sys, "stderr", buffer)
-    cli_module._configure_logging(2)  # noqa: SLF001
+    cli_module._configure_logging(verbosity)  # noqa: SLF001
     try:
         parse_string("a = 1")
     finally:
         logger.remove()
         logger.disable("fasm_toolkit")
-    assert "Parsed" in buffer.getvalue()
-
-
-def test_configure_logging_default_suppresses_debug(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    buffer = io.StringIO()
-    monkeypatch.setattr(sys, "stderr", buffer)
-    cli_module._configure_logging(0)  # noqa: SLF001
-    try:
-        parse_string("a = 1")
-    finally:
-        logger.remove()
-        logger.disable("fasm_toolkit")
-    assert buffer.getvalue() == ""
+    assert ("Parsed" in buffer.getvalue()) is is_logged
+    assert (buffer.getvalue() != "") is is_logged
 
 
 def test_verbose_flag_keeps_stdout_clean(tmp_path: Path) -> None:

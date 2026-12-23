@@ -11,24 +11,18 @@ from fasm_toolkit import (
 )
 
 
-def test_implicit_one_emits_without_equals() -> None:
-    assert parse_string("feat").to_string() == "feat\n"
-
-
-def test_explicit_one_emits_with_equals() -> None:
-    assert parse_string("feat = 1").to_string() == "feat = 1\n"
-
-
-def test_single_bit_address_emits_index_form() -> None:
-    assert parse_string("a.INIT[17]").to_string() == "a.INIT[17]\n"
-
-
-def test_range_emits_high_low() -> None:
-    assert parse_string("a[63:32] = 32'hFF").to_string() == "a[63:32] = 32'hFF\n"
-
-
-def test_width_is_derived_from_address_not_literal() -> None:
-    assert parse_string("a[63:32] = 5'h1F").to_string() == "a[63:32] = 32'h1F\n"
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        pytest.param("feat", "feat\n", id="implicit-one"),
+        pytest.param("feat = 1", "feat = 1\n", id="explicit-one"),
+        pytest.param("a.INIT[17]", "a.INIT[17]\n", id="single-bit-address"),
+        pytest.param("a[63:32] = 32'hFF", "a[63:32] = 32'hFF\n", id="range"),
+        pytest.param("a[63:32] = 5'h1F", "a[63:32] = 32'h1F\n", id="address-width"),
+    ],
+)
+def test_emitted_text(text: str, expected: str) -> None:
+    assert parse_string(text).to_string() == expected
 
 
 @pytest.mark.parametrize(
