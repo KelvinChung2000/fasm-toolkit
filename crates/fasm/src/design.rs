@@ -279,6 +279,16 @@ pub enum RouteStart {
     Constant(Constant),
 }
 
+impl RouteStart {
+    /// The tile that a wire at the start gives to the steps after it.
+    pub fn tile(&self) -> Option<&str> {
+        match self {
+            Self::Wire(name) => Some(&name.tile),
+            Self::Pin(_) | Self::Constant(_) => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Step {
     Pin(Pin),

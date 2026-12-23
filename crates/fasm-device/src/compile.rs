@@ -9,7 +9,7 @@ use crate::prohibit::Prohibited;
 use crate::words::{Claim, Words};
 use crate::{
     Constant, DesignError, Device, DeviceError, Diagnostic, Fault, NodeId, PipId, PipKind, SiteId,
-    WireDriver,
+    WireDriver, WireId,
 };
 use fasm::{Annotation, Design, Instance, Item, Line, Pin, PipName, SetFeature, Span, Version};
 use num_bigint::BigUint;
@@ -91,7 +91,8 @@ pub(crate) struct RoutedNet<'a> {
     pub(crate) driver: Driver<'a>,
     pub(crate) sinks: Vec<Placed<'a, &'a Pin>>,
     pub(crate) loose_wires: Vec<StartWire<'a>>,
-    roots: HashSet<NodeId>,
+    /// The wire of the driver, or the tie-offs of the constant, by their nodes.
+    pub(crate) roots: FxHashMap<NodeId, WireId>,
     pub(crate) arcs: Vec<Arc<'a>>,
     /// Whether a part is a fault or a gap, so that no check of the paths helps.
     incomplete: bool,
@@ -225,7 +226,7 @@ fn part_stamp(part: &str) -> Line {
     }
 }
 
-fn reachable(roots: &HashSet<NodeId>, arcs: &[Arc<'_>]) -> HashSet<NodeId> {
+fn reachable(roots: &FxHashMap<NodeId, WireId>, arcs: &[Arc<'_>]) -> HashSet<NodeId> {
     let mut downhill: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
     for arc in arcs {
         downhill
@@ -233,8 +234,8 @@ fn reachable(roots: &HashSet<NodeId>, arcs: &[Arc<'_>]) -> HashSet<NodeId> {
             .or_default()
             .push(arc.destination);
     }
-    let mut reached = roots.clone();
-    let mut pending: Vec<_> = roots.iter().copied().collect();
+    let mut reached: HashSet<_> = roots.keys().copied().collect();
+    let mut pending: Vec<_> = roots.keys().copied().collect();
     while let Some(node) = pending.pop() {
         for &next in downhill.get(&node).into_iter().flatten() {
             if reached.insert(next) {
@@ -451,7 +452,7 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
             comment: Some(format!(" net {}", net.name)),
             ..Line::default()
         }];
-        let mut roots = HashSet::new();
+        let mut roots = FxHashMap::default();
         let mut arcs = Vec::with_capacity(net.pips.len());
         let Placed { part: driver, span } = net.driver;
         if let Driver::Pin {
@@ -460,7 +461,7 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
         } = driver
         {
             let root = self.device.node(wire);
-            roots.insert(root);
+            roots.insert(root, wire);
             let driver = WireDriver::Outpin {
                 pin: pin.clone(),
                 version: self.version,
@@ -472,7 +473,7 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
             let arc = Arc::new(placed, self.device);
             let (source_wire, _) = self.device.endpoints(pip);
             if driver.ties(source_wire, self.device) {
-                roots.insert(arc.source);
+                roots.insert(arc.source, source_wire);
             }
             let driver = WireDriver::Pip {
                 pip: self.device.pip_name(pip),
@@ -650,7 +651,7 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
             let sinks = (net.sinks.iter())
                 .filter_map(|sink| self.placement.pin(sink.part, device).ok())
                 .map(|wire| device.node(wire));
-            let used = (net.roots.iter().copied())
+            let used = (net.roots.keys().copied())
                 .chain(net.arcs.iter().map(|arc| arc.destination))
                 .chain(sinks);
             for node in used.filter(|node| nodes.contains(node)) {

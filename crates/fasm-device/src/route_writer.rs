@@ -1,64 +1,49 @@
 use crate::compile::RoutedNet;
-use crate::flat::Driver;
+use crate::flat::{Driver, Placed, Placement};
 use crate::route_reader::{Hop, Position, read_step};
-use crate::{Constant, Device, NodeId, PipId, PipKind, WireId};
+use crate::{Device, NodeId, PipId, PipKind, WireId};
 use fasm::{Link, Pin, Route, RouteStart, Step, is_name};
 use rustc_hash::{FxHashMap, FxHashSet};
-
-enum Start<'a> {
-    Driver {
-        pin: &'a Pin,
-        wire: WireId,
-    },
-    /// `wire` is the tie-off of the constant that the route uses.
-    Constant {
-        constant: Constant,
-        wire: WireId,
-    },
-    Wire(WireId),
-}
 
 /// The PIPs of a net as a tree. The nodes that a route has are in `reached`.
 struct Tree<'a, 'n> {
     device: &'a Device,
     net: &'n RoutedNet<'a>,
-    /// The wire of the driver, or the tie-offs of the constant, by their nodes.
-    roots: FxHashMap<NodeId, WireId>,
     drivers: FxHashMap<NodeId, PipId>,
     reached: FxHashSet<NodeId>,
 }
 
 /// The routes of `net`, which has no faults. There is one for each sink, in their order, and
-/// one for each branch without a sink. `sinks` has the wire of each sink.
+/// one for each branch without a sink.
 pub(crate) fn routes<'a>(
     device: &'a Device,
     net: &RoutedNet<'a>,
-    sinks: impl IntoIterator<Item = (&'a Pin, WireId)>,
+    placement: &Placement<'_>,
 ) -> Vec<Route> {
     let mut tree = Tree::new(device, net);
-    let mut written: Vec<_> = (sinks.into_iter())
-        .map(|(pin, wire)| tree.route(wire, Some(pin)))
+    let mut written: Vec<_> = (net.sinks.iter())
+        .map(|&Placed { part: pin, .. }| {
+            let wire = placement.pin(pin, device);
+            let wire = wire.expect("the pins of a net without faults are known");
+            tree.route(wire, Some(pin))
+        })
         .collect();
     if tree.is_complete() {
         return written;
     }
     let mut downhill: FxHashMap<NodeId, Vec<PipId>> = FxHashMap::default();
     for arc in &net.arcs {
-        if !tree.roots.contains_key(&arc.source) {
+        if !net.roots.contains_key(&arc.source) {
             downhill.entry(arc.source).or_default().push(arc.pip.part);
         }
     }
+    let after = |pip| (downhill.get(&device.destination_node(pip)).into_iter()).flatten();
     for arc in &net.arcs {
         if tree.has(arc.pip.part) {
             continue;
         }
         let mut last = arc.pip.part;
-        while let Some(&next) = (downhill
-            .get(&device.destination_node(last))
-            .into_iter()
-            .flatten())
-        .find(|&&pip| !tree.has(pip))
-        {
+        while let Some(&next) = after(last).find(|&&pip| !tree.has(pip)) {
             last = next;
         }
         written.push(tree.route(device.endpoints(last).1, None));
@@ -68,19 +53,9 @@ pub(crate) fn routes<'a>(
 
 impl<'a, 'n> Tree<'a, 'n> {
     fn new(device: &'a Device, net: &'n RoutedNet<'a>) -> Self {
-        let roots = match net.driver {
-            Driver::Pin { wire, .. } => (wire.into_iter())
-                .map(|wire| (device.node(wire), wire))
-                .collect(),
-            Driver::Constant(constant) => (net.arcs.iter())
-                .map(|arc| (arc.source, device.endpoints(arc.pip.part).0))
-                .filter(|&(_, wire)| device.tie_off(wire) == Some(constant))
-                .collect(),
-        };
         Self {
             device,
             net,
-            roots,
             drivers: (net.arcs.iter())
                 .map(|arc| (arc.destination, arc.pip.part))
                 .collect(),
@@ -105,63 +80,57 @@ impl<'a, 'n> Tree<'a, 'n> {
     fn route(&mut self, end: WireId, sink: Option<&Pin>) -> Route {
         let mut pips = Vec::new();
         let mut wire = end;
-        let start = loop {
-            let node = self.device.node(wire);
+        let device = self.device;
+        let at_wire = |wire| {
+            let name = RouteStart::Wire(device.wire_name(wire));
+            (name, Position::Wire(wire), None)
+        };
+        let (start, position, tie_off) = loop {
+            let node = device.node(wire);
             let is_new = self.reached.insert(node);
-            if let Some(&root) = self.roots.get(&node) {
+            if let Some(&root) = self.net.roots.get(&node) {
                 break match self.net.driver {
-                    Driver::Constant(constant) => Start::Constant {
-                        constant,
-                        wire: root,
-                    },
+                    Driver::Constant(constant) => (
+                        RouteStart::Constant(constant),
+                        Position::Constant(constant),
+                        Some(root),
+                    ),
                     Driver::Pin { pin, .. } if is_new || !self.is_writable(wire) => {
-                        Start::Driver { pin, wire: root }
+                        (RouteStart::Pin(pin.clone()), Position::Wire(root), None)
                     }
-                    Driver::Pin { .. } => Start::Wire(wire),
+                    Driver::Pin { .. } => at_wire(wire),
                 };
             }
             let pip = self.drivers[&node];
             if !is_new {
-                break Start::Wire(match self.is_writable(wire) {
+                break at_wire(match self.is_writable(wire) {
                     true => wire,
-                    false => self.device.endpoints(pip).1,
+                    false => device.endpoints(pip).1,
                 });
             }
             pips.push(pip);
-            (wire, _) = self.device.endpoints(pip);
+            (wire, _) = device.endpoints(pip);
         };
         pips.reverse();
-        self.text(&start, &pips, sink.map(|pin| (pin, end)))
-    }
-
-    /// The names of the route that stands for `pips` and ends at `sink`.
-    fn text(&self, start: &Start<'_>, pips: &[PipId], sink: Option<(&Pin, WireId)>) -> Route {
-        let device = self.device;
-        let mut tile = None;
-        let (start, position, tie_off) = match *start {
-            Start::Driver { pin, wire } => {
-                (RouteStart::Pin(pin.clone()), Position::Wire(wire), None)
-            }
-            Start::Constant { constant, wire } => (
-                RouteStart::Constant(constant),
-                Position::Constant(constant),
-                Some(wire),
-            ),
-            Start::Wire(wire) => {
-                let name = device.wire_name(wire);
-                tile = Some(name.tile.clone());
-                (RouteStart::Wire(name), Position::Wire(wire), None)
-            }
-        };
         let track = Track {
             start: position,
             tie_off,
-            pips: pips.to_vec(),
-            end: sink.map_or(End::LastPip, |(_, wire)| End::Pin(wire)),
+            pips,
+            end: match sink {
+                Some(_) => End::Pin(end),
+                None => End::LastPip,
+            },
         };
+        self.text(start, &track, sink)
+    }
+
+    /// The names of the route that stands for `track` and ends at `sink`.
+    fn text(&self, start: RouteStart, track: &Track, sink: Option<&Pin>) -> Route {
+        let device = self.device;
+        let mut tile = start.tile().map(str::to_owned);
         let step = |hop| match hop {
             Hop::Pin(_) => {
-                let (pin, _) = sink.expect("only a sink ends a route at a pin");
+                let pin = sink.expect("only a sink ends a route at a pin");
                 Step::Pin(pin.clone())
             }
             Hop::Through(pip) => through_step(device, pip),
@@ -177,7 +146,7 @@ impl<'a, 'n> Tree<'a, 'n> {
                 }
             }
         };
-        let steps = hops(device, &track).into_iter().map(step);
+        let steps = hops(device, track).into_iter().map(step);
         let hops = steps.map(|step| fasm::Hop {
             link: Link::Path,
             step,

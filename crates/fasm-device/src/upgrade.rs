@@ -3,11 +3,11 @@ use crate::device::FeatureId;
 use crate::flat::{Driver, Placement, same_value};
 use crate::prepare::prepared;
 use crate::route_writer::routes;
-use crate::{DesignError, Device, Fault, SettingKind, SiteId, WireId};
+use crate::{DesignError, Device, Fault, SettingKind, SiteId};
 use fasm::{
     Address, Design, Header, Instance, InstanceStatement, Item, Line, LineStatement, Net,
-    NetStatement, NetStatementKind, Number, Pin, RouteStart, SetFeature, Setting, SettingValue,
-    Value, ValueFormat, Version,
+    NetStatement, NetStatementKind, Number, RouteStart, SetFeature, Setting, SettingValue, Value,
+    ValueFormat, Version,
 };
 use num_bigint::BigUint;
 use rustc_hash::FxHashMap;
@@ -194,13 +194,8 @@ impl Upgrader<'_> {
         })
     }
 
-    fn pin(&self, pin: &Pin) -> WireId {
-        self.placement.pin(pin, self.device).expect(CHECKED)
-    }
-
     fn net(&self, net: &Net, routed: &RoutedNet<'_>) -> Net {
-        let sinks = (routed.sinks.iter()).map(|sink| (sink.part, self.pin(sink.part)));
-        let written = routes(self.device, routed, sinks);
+        let written = routes(self.device, routed, &self.placement);
         let starts_at_constant =
             (written.iter()).any(|route| matches!(route.start, RouteStart::Constant(_)));
         let outpin = match routed.driver {
