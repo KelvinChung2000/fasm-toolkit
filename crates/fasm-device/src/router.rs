@@ -74,6 +74,58 @@ fn only_node_before(device: &Device, node: NodeId) -> Option<NodeId> {
     sources.all(|source| source == first).then_some(first)
 }
 
+/// The net that drives each node, or else the first that needs it.
+fn users<'r>(
+    nets: &[RoutedNet<'_>],
+    placement: &Placement<'_>,
+    gaps: impl IntoIterator<Item = (usize, &'r Route)>,
+    device: &Device,
+) -> FxHashMap<NodeId, usize> {
+    let mut users = FxHashMap::default();
+    for (index, net) in nets.iter().enumerate() {
+        users.extend(net.arcs.iter().map(|arc| (arc.destination, index)));
+    }
+    let mut need = |wire, net| {
+        users.entry(device.node(wire)).or_insert(net);
+    };
+    for (index, net) in nets.iter().enumerate() {
+        if let Driver::Pin {
+            wire: Some(wire), ..
+        } = net.driver
+        {
+            need(wire, index);
+        }
+        let sinks = net.sinks.iter();
+        sinks
+            .filter_map(|sink| placement.pin(sink.part, device).ok())
+            .chain(net.loose_wires.iter().map(|start| start.part.0))
+            .for_each(|wire| need(wire, index));
+    }
+    let mut ends = Vec::new();
+    for (net, route) in gaps {
+        let (start, hops) = way_points(device, placement, route);
+        if let Position::Wire(wire) = start {
+            need(wire, net);
+        }
+        for (hop, step) in hops.into_iter().zip(&route.hops) {
+            need(hop.entry(device), net);
+            need(hop.exit(device), net);
+            if step.link == Link::Gap {
+                ends.push((device.node(hop.entry(device)), net));
+            }
+        }
+    }
+    for (mut node, net) in ends {
+        while let Some(before) = only_node_before(device, node)
+            && !users.contains_key(&before)
+        {
+            users.insert(before, net);
+            node = before;
+        }
+    }
+    users
+}
+
 impl<'a> Router<'a> {
     /// `gaps` has each route with a gap, and the place of its net.
     pub(crate) fn new<'r>(
@@ -89,48 +141,7 @@ impl<'a> Router<'a> {
             bits,
             ..
         } = checked;
-        let mut users = FxHashMap::default();
-        for (index, net) in nets.iter().enumerate() {
-            users.extend(net.arcs.iter().map(|arc| (arc.destination, index)));
-        }
-        let mut need = |wire, net| {
-            users.entry(device.node(wire)).or_insert(net);
-        };
-        for (index, net) in nets.iter().enumerate() {
-            if let Driver::Pin {
-                wire: Some(wire), ..
-            } = net.driver
-            {
-                need(wire, index);
-            }
-            let sinks = net.sinks.iter();
-            sinks
-                .filter_map(|sink| placement.pin(sink.part, device).ok())
-                .chain(net.loose_wires.iter().map(|start| start.part.0))
-                .for_each(|wire| need(wire, index));
-        }
-        let mut ends = Vec::new();
-        for (net, route) in gaps {
-            let (start, hops) = way_points(device, &placement, route);
-            if let Position::Wire(wire) = start {
-                need(wire, net);
-            }
-            for (hop, step) in hops.into_iter().zip(&route.hops) {
-                need(hop.entry(device), net);
-                need(hop.exit(device), net);
-                if step.link == Link::Gap {
-                    ends.push((device.node(hop.entry(device)), net));
-                }
-            }
-        }
-        for (mut node, net) in ends {
-            while let Some(before) = only_node_before(device, node)
-                && !users.contains_key(&before)
-            {
-                users.insert(before, net);
-                node = before;
-            }
-        }
+        let users = users(&nets, &placement, gaps, device);
         Self {
             sources,
             device,
