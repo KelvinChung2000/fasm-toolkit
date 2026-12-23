@@ -410,9 +410,13 @@ impl<'a> Writer<'a> {
         let driver = driver(net);
         let has_default = match &driver {
             Some(RouteStart::Constant(constant)) => {
-                let is_constant = |statement: &&fasm::NetStatement| {
-                    matches!(&statement.kind, NetStatementKind::Route(route)
-                        if matches!(route.start, RouteStart::Constant(_)))
+                let has_paths = has_paths(net);
+                let is_constant = |statement: &&fasm::NetStatement| match &statement.kind {
+                    NetStatementKind::Route(route) => {
+                        matches!(route.start, RouteStart::Constant(_))
+                    }
+                    NetStatementKind::Inpin(_) => !has_paths,
+                    NetStatementKind::Outpin(_) => false,
                 };
                 let starts = net.statements.iter().filter(is_constant).count();
                 starts <= 1 && net.name == constant.to_string()
@@ -448,10 +452,7 @@ impl<'a> Writer<'a> {
         let mut paths = Vec::with_capacity(net.statements.len());
         let tie = self.tie(net);
         paths.extend(self.reporting(net.span.as_ref(), tie).flatten());
-        let has_paths = net
-            .statements
-            .iter()
-            .any(|statement| matches!(statement.kind, NetStatementKind::Route(_)));
+        let has_paths = has_paths(net);
         for statement in &net.statements {
             let path = self.path(&statement.kind, net, has_paths);
             paths.extend(self.reporting(statement.span.as_ref(), path).flatten());
@@ -621,6 +622,11 @@ fn driver(net: &Net) -> Option<RouteStart> {
         .into_iter()
         .chain(named))
     .next()
+}
+
+fn has_paths(net: &Net) -> bool {
+    let mut statements = net.statements.iter();
+    statements.any(|statement| matches!(statement.kind, NetStatementKind::Route(_)))
 }
 
 fn constant_text(constant: Constant) -> Expression {

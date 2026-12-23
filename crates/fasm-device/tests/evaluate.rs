@@ -1,5 +1,7 @@
 use fasm::language::{LoadedProgram, parse_expression, parse_program};
-use fasm::{Design, FileId, Item, NetStatementKind, Pin, RouteStart, Step};
+use fasm::{
+    Constant, Design, FileId, Item, Net, NetStatement, NetStatementKind, Pin, RouteStart, Step,
+};
 use fasm_device::{
     DesignError, FlatProgram, Hardware, LIBRARY, NameMeaning, NamedValue, Reachable, RouteOptions,
     Subject, compile, evaluate, flat_program, load_design, name_at, names_at, route,
@@ -860,6 +862,36 @@ fn renamed_parts_have_the_names_of_the_text(
     };
     assert_eq!(instance.name, new_name(Hardware::Cell, cell));
     assert_eq!(flat_net.name, new_name(Hardware::Net, net));
+}
+
+#[rstest]
+#[case::one(&["I0"])]
+#[case::two(&["I0", "I1"])]
+fn constant_net_of_pins_alone_stays_one_net(
+    #[values(COLUMN, ROW)] fabric: Names,
+    #[case] sinks: &[&str],
+) {
+    let mut design = evaluated(&fabric, "c = MIX1 {}\n").unwrap();
+    let statements = sinks.iter().map(|sink| NetStatement {
+        kind: NetStatementKind::Inpin(Pin {
+            instance: "c".to_owned(),
+            name: (*sink).to_owned(),
+        }),
+        span: None,
+    });
+    design.items.push(Item::Net(Net {
+        name: "1'b0".to_owned(),
+        constant: Some(Constant::Gnd),
+        statements: statements.collect(),
+        span: None,
+    }));
+    let device = fabric.device();
+    let program = flat_program(&design, &device).unwrap().program;
+    let again = evaluate(&program.into(), &device).unwrap();
+    let [Item::Instance(_), Item::Net(net)] = &again.items[..] else {
+        panic!("{again:?}")
+    };
+    assert_eq!((&*net.name, net.statements.len()), ("1'b0", sinks.len()));
 }
 
 #[test]
