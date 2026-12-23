@@ -63,6 +63,15 @@ fn plain(number: i64) -> Option<Number> {
     Number::new(value, None).ok()
 }
 
+/// The number that `value` stands for in FASM, if it is a Bits or an Int that is not negative.
+fn number_of<'a>(value: &Value<'a>) -> Option<Cow<'a, Number>> {
+    match value {
+        Value::Bits(number) => Some(Cow::Borrowed(number)),
+        Value::Int(int) => plain(*int).map(Cow::Owned),
+        _ => None,
+    }
+}
+
 /// The output of a LUT, with what a fault says about it.
 #[derive(Clone, Copy)]
 struct Output<'a> {
@@ -186,34 +195,44 @@ impl<'a> Evaluator<'a> {
                 span: self.span(range),
             }));
         }
+        let checked = self.check_feature(&name, value, lut, bel);
+        self.reporting(range, checked)?;
+        self.feature_entry(entry, name, range)
+    }
+
+    /// Fails if `name`, which is no setting and no output of a LUT, cannot be a feature of the
+    /// Bel. `lut` is the one that `name` starts with, and what comes after it.
+    fn check_feature(
+        &self,
+        name: &str,
+        value: &Expression,
+        lut: Option<(&Lut, &str)>,
+        bel: SiteId,
+    ) -> Result<(), Box<Fault>> {
+        let device = self.device;
         if let (Some((lut, output)), None) = (lut, value.value.literal()) {
+            let known = lut.outputs.iter().map(|output| output.name.clone());
             let fault = Fault::UnknownLutOutput {
                 site: device.site_name(bel).to_owned(),
                 lut: lut.name.clone(),
                 output: output.to_owned(),
-                known: lut
-                    .outputs
-                    .iter()
-                    .map(|output| output.name.clone())
-                    .collect(),
+                known: known.collect(),
             };
-            return Err(self.report(range, fault));
+            return Err(fault.into());
         }
         if let ExpressionKind::Name(option) = &value.value
             && self.lookup(option.as_str()).is_none()
         {
-            let unknown = device.setting(bel, &name);
-            let unknown = unknown.expect_err("the Bel does not have the setting");
-            return Err(self.report(range, unknown));
+            let unknown = device.setting(bel, name);
+            return Err((unknown.expect_err("the Bel does not have the setting")).into());
         }
-        if device.has_site_feature(bel, &name) == Ok(false) {
-            let fault = self.unknown_entry(bel, name);
-            return Err(self.report(range, fault));
+        match device.has_site_feature(bel, name) {
+            Ok(false) => Err(self.unknown_entry(bel, name).into()),
+            Ok(true) | Err(_) => Ok(()),
         }
-        self.feature_entry(entry, name, range)
     }
 
-    fn unknown_entry(&self, bel: SiteId, name: String) -> ProgramFault {
+    fn unknown_entry(&self, bel: SiteId, name: &str) -> ProgramFault {
         let device = self.device;
         let settings = device.settings(bel).iter().map(|setting| &setting.name);
         let outputs = (device.luts(bel).iter()).flat_map(|lut| {
@@ -228,8 +247,8 @@ impl<'a> Evaluator<'a> {
         }
         ProgramFault::UnknownEntry {
             bel: device.site_name(bel).to_owned(),
-            similar: closest_name(&name, known.iter().map(String::as_str)),
-            name,
+            similar: closest_name(name, known.iter().map(String::as_str)),
+            name: name.to_owned(),
             known,
         }
     }
@@ -276,12 +295,7 @@ impl<'a> Evaluator<'a> {
             return Ok(literal);
         }
         let value = self.expression(expression)?;
-        let number = match value {
-            Value::Bits(number) => Some(Cow::Borrowed(number)),
-            Value::Int(int) => plain(int).map(Cow::Owned),
-            _ => None,
-        };
-        number.ok_or_else(|| {
+        number_of(&value).ok_or_else(|| {
             let expected = "a Bits or an Int that is not negative";
             self.wrong_type(expression.range, role(), expected, &value)
         })
@@ -306,12 +320,10 @@ impl<'a> Evaluator<'a> {
             return Ok(SettingValue::Number(literal.into_owned()));
         }
         let found = self.expression(value)?;
-        let number = match &found {
-            Value::Str(text) => return Ok(SettingValue::Option(text.to_string())),
-            Value::Bits(number) => Some((*number).clone()),
-            Value::Int(int) => plain(*int),
-            _ => None,
-        };
+        if let Value::Str(text) = &found {
+            return Ok(SettingValue::Option(text.to_string()));
+        }
+        let number = number_of(&found).map(Cow::into_owned);
         number.map(SettingValue::Number).ok_or_else(|| {
             let role = Role::Setting {
                 name: setting.name.clone(),
