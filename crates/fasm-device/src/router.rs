@@ -1,4 +1,5 @@
-use crate::compile::{Arc, Bits, Checked, RoutedNet, pip_bits};
+use crate::bits::{Bits, pip_bits};
+use crate::compile::{Arc, Checked, RoutedNet};
 use crate::fault::Sources;
 use crate::flat::{Driver, Placed, Placement, way_points};
 use crate::route::{Search, Space};
