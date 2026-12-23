@@ -28,14 +28,24 @@ fasm-toolkit merge FILE          # merge bit ranges and sort
 fasm-toolkit parse FILE          # print the parsed lines for inspection
 ```
 
+[FASM++](#fasm-designs) has more commands, such as `compile` and `route`.
+
 Add `-v` (info) or `-vv` (debug) to route logs to stderr; data always goes to
 stdout so commands stay pipeable.
 
+(fasm-designs)=
+## FASM++
+
+FASM++ describes a placed and routed design: its Bels, their configuration and
+the paths between their pins. It is a small typed language with macros, functions
+and loops. `route` fills open paths, and `compile` writes plain FASM. The
+[README](https://github.com/KelvinChung2000/fasm-toolkit#fasm) describes the
+language, and the [grammar](grammar.md) has its syntax.
+
 ## FASM builder
 
-Beyond parsing, the toolkit ships an embedded Python DSL for *writing* and
-*editing* FASM. Macros are functions, repetition is a `for` loop, and an
-optional layer maps features to a real bitstream. See the [cookbook](cookbook.md).
+The toolkit also has an embedded Python DSL to write and edit plain FASM. Macros
+are functions, and repetition is a `for` loop. See the [cookbook](cookbook.md).
 
 ```python
 from fasm_toolkit import FasmBuilder
@@ -51,5 +61,6 @@ print(b.build().to_string())  # TILE_X0Y0.LUT.INIT[15:0] = 16'hABCD
 :caption: Contents
 
 cookbook
+grammar
 api
 ```

@@ -78,294 +78,551 @@ To write or edit FASM from Python, see the [cookbook](docs/cookbook.md).
 
 ## FASM++
 
-FASM++ is a superset of FASM that also describes placed instances and routed
-nets. It compiles to plain FASM.
+FASM++ describes a placed and routed design: its Bels, their configuration and the paths between
+their pins. It compiles to plain FASM for one device. Version 2 is a small typed language with
+macros, functions and loops. [Version 1](#version-1) has only flat statements.
+
+These words have one meaning in this text:
+
+- A **Bel** is the smallest unit that the chip database gives a configuration and pins to. On
+  FABulous, that is a BEL, such as a LUT with its flip-flop. On 7-series, it is a whole site, such
+  as a slice, and not one LUT in it. The Python API calls it a site.
+- A **wire** belongs to one tile. A **PIP** connects one wire of a tile to another wire of it.
+  Wires that are one piece of metal, also across tiles, are a **node**.
+- A **pin** is an input or an output of a Bel. A **cell** is a Bel that the design uses, and a
+  **net** is a driver with the paths from it.
+- A **gap** (`~>`) is a part of a path that is not routed yet.
+
+The [grammar](docs/grammar.md) has every rule of the syntax.
+
+### A complete example
+
+This file, `shift.fasmpp`, is a shift register with four stages on the demo fabric of FABulous:
+
+```
+fasmpp 2
+design shift for "eFPGA"
+
+macro stage(at: Bel<FABULOUS_LC>) {
+  ff = at {
+    LUT.O = I0
+    FF = ON { cell = "u_shift/q_reg" }
+  }
+  d = ff.I0
+  q = ff.O
+}
+
+macro column<M: Macro, N: Int>(base: Bel) {
+  for i in 0..N {
+    s[i] = M(up(base, i))
+    if i > 0 {
+      s[i - 1].q ~> s[i].d
+    }
+  }
+  d = s[0].d
+  q = s[N - 1].q
+}
+
+din = X0Y14.B {}
+dout = X0Y14.A {}
+sr = column<stage, 4>(X1Y13.A)
+
+din.O ~> sr.d
+sr.q ~> dout.I
+1'b0 ~> dout.T
+1'b1 ~> din.T
+prohibit(region(X2Y1, X3Y14))
+```
+
+- The first line gives the version of the language. The second line gives the name of the design and
+  the part.
+- A statement ends with its line. A `#` starts a comment.
+- `stage` configures one Bel. `column` makes `N` stages, each one step above the last, and joins
+  them.
+- `sr` is an instance of `column`. `sr.d` and `sr.q` are pins that its macro names.
+- `prohibit` keeps the design out of the tiles between two corners.
+
+The [chip database](#chip-databases) of this fabric is in the repository. Unpack it, then route and
+compile the design:
+
+```
+xz -dc tests/data/fabulous/demo.bin.xz > chipdb.bin
+fasm-toolkit route shift.fasmpp --chipdb chipdb.bin > routed.fasmpp
+fasm-toolkit compile routed.fasmpp --chipdb chipdb.bin > shift.fasm
+```
+
+`route` writes a flat design with a path for each gap. These are some of its lines:
+
+```
+sr.s[0].ff = X1Y13.A {
+  LUT.O = I0
+  FF = ON { cell = "u_shift/q_reg" }
+}
+sr.s[0].ff.O -> X1Y13/JN2BEG6 -> X1Y12/J2MID_ABa_BEG0 -> LA_I0 -> sr.s[1].ff.I0
+1'b0 -> X0Y14/A_T -> dout.T
+```
+
+`compile` writes the FASM, which starts with these lines:
+
+```
+{ part = "eFPGA" }
+X1Y13.A.INIT[15:0] = 16'hAAAA
+X1Y13.A.FF { cell = "u_shift/q_reg" }
+```
+
+### Types
+
+| Type | Values | Examples |
+|---|---|---|
+| `Int` | Whole number of 64 bits, with a sign | `4`, `1_000` |
+| `Bool` | Truth value | `true`, `i > 0` |
+| `Str` | Text on one line | `"I0"` |
+| `Loc` | Tile, as a place on the grid | `X1Y13`, `INT_L_X8Y20` |
+| `Bel`, `Bel<KIND>` | Bel of any type, or of the type `KIND` | `X1Y13.A`, `SLICE_X0Y99` |
+| `Wire` | Wire of a tile | `X1Y13/LA_O` |
+| `Pip` | PIP of a tile | `X1Y13/LA_O -> JN2BEG6` as an argument |
+| `Pin` | Pin of a Bel | `X1Y13.A.O` |
+| `Net` | Net of a statement with paths | `n` after `n = a.O ~> b.I0` |
+| `Macro` | Macro, with or without its `< >` arguments | `stage`, `column<stage, 4>` |
+| `Instance` | Result of a macro call | `sr` |
+| `List<T>` | List of items of the type `T` | `[1, 2]`, `0..4`, `region(X1Y1, X2Y2)` |
+
+Each parameter has a type, and a call with another type is a fault. A variable has the type of its
+value. A FASM value, such as `16'hF0F0`, has no type name, so it cannot be an argument. It is the
+number of a setting or a feature. `1'b0` and `1'b1` are also the constants of a path.
+
+These operators are in order, and the first one binds tightest:
+
+| Operators | Operands |
+|---|---|
+| `~`, `-` before a value | `Bool` or a LUT input for `~`, `Int` for `-` |
+| `*` | `Int` |
+| `+`, `-` | `Int`. `+` also joins two `Str` |
+| `..` | `Int`. `0..4` has the numbers 0 to 3 |
+| `==`, `!=`, `<`, `<=`, `>`, `>=` | `Int`. `==` and `!=` also take other types, but no `List`, `Net`, `Macro` or `Instance` |
+| `&`, then `^`, then `\|` | `Bool` or LUT inputs |
+
+Put a space before the `<` of a comparison, because `stage<4>` without one starts `< >` arguments.
+Division has no operator. Use the functions `div` and `mod`.
+
+### Names and scopes
+
+```
+base = X1Y13.A
+for i in 0..2 {
+  here = up(base, i)
+  lc[i] = here {
+    FF = ON
+  }
+}
+`u_core/q[3]` = lc[0].O ~> lc[1].I0
+```
+
+- `NAME = VALUE` gives a name its value. A name gets a value once. A second value is a fault.
+- A name has letters, digits and `_`, and does not start with a digit. Put any other name in
+  backticks, and a reserved word such as `in` too. Double quotes are only for a `Str`.
+- `s[0]` and `a.b` are names too. If the indices of `s` are 0, 1, 2 and so on, then `s` is also a
+  list, with `len(s)` and `for x in s`.
+- Each turn of a `for` has its own plain names, such as `here`. Names with an index or a dot, such as
+  `lc[i]`, belong to the file or the macro around the loop. An `if` has no names of its own.
+- A macro and a function see the names of their file. Their own names can hide those.
+
+A name stands for the first of these that exists: a name in the blocks around it, a name of the
+file, a function of the library, a tile, a Bel. You cannot define a name that the library, a tile or
+a Bel already has.
+
+- `X1Y13.A` is a Bel of a tile. A Bel with a name of its own needs no tile, as in `SLICE_X0Y99`.
+- `X1Y13/LA_O` is a wire of a tile.
+- `lc[0].O` is a pin of a Bel.
+- `sr.d` is a name in the body of the macro that made the instance `sr`.
+
+### Configure a Bel
+
+`BEL { ENTRIES }` configures a Bel. With `NAME =` before it, `NAME` is the name of the cell and also
+stands for the Bel. `X0Y14.B {}` uses a Bel and sets nothing.
+
+```
+lc = X1Y13.A {
+  LUT.O = I0 & ~I1 | I2 ^ I3
+  FF = ON { cell = "u/q_reg" }
+  SET_NORESET
+}
+table = X1Y13.B {
+  INIT = 16'hF0F0
+}
+masks = X1Y13.C {
+  for i in 0..4 {
+    INIT[i * 4] = 1
+  }
+}
+```
+
+The chip database decides what an entry means:
+
+- `LUT.OUTPUT = FUNCTION` is the equation of a LUT output. It has the inputs of the LUT, `Bool`
+  values, `1'b0`, `1'b1` and the operators `~`, `&`, `^` and `|`.
+- `NAME = VALUE` is a setting, if the Bel has one with that name. The value is an option, such as
+  `ON`, or a number. Put an option that is not a name in double quotes, as in `"1.0"`.
+- Any other entry is a FASM feature. Its name leaves out the tile and the Bel. A name with a
+  `[bit]` or `[high:low]` is always a feature.
+- An entry can end with annotations. `compile` writes them on each FASM line of the entry.
+
+A `for` or an `if` in the braces holds entries. An entry can use the values of the program. A `Bool`
+with the name of a LUT input is a fault in an equation of that LUT. A number or a `Str` with the name
+of an option is a fault in that setting. A second configuration of one Bel is a fault too.
+
+An equation and a number of the same LUT can stand side by side if they agree. A LUT of a 7-series
+slice can have two equations, such as `ALUT.O5 = A1 & A2` beside `ALUT.O6 = A3`. `compile` then
+rejects a net at `A6`, unless its constant is `1'b1`.
+
+### Paths
+
+This design is for 7-series, whose chip database is not in the repository:
 
 ```
 fasmpp 2
 design demo for "xc7a35tcsg324-1"
 
-inst l0 = SLICEM(SLICE_X64Y56) {
-  AFFMUX: O6
-  ALUT.INIT: 64'hF0F0
+l0 = SLICE_X64Y56 {
+  AFFMUX = O6
+  ALUT.INIT = 64'hF0F0
   BLUT.O6 = B1 & ~B2 | B3 ^ (B4 | 1'b0)
   AFF.ZINI
 }
-inst io = IOB33S(IOB_X1Y51)
+io = IOB_X1Y51 {}
 
-net n {
-  l0.AQ -> INT_R_X41Y56/IMUX1 -> l0.A3
-  INT_R_X41Y56/LOGIC_OUTS4 -> SE6BEG0 -> INT_R_X43Y52/EL1BEG_N3
-  INT_R_X43Y52/EL1BEG_N3 -> INT_R_X43Y51/SR1BEG_S0 -> IMUX34 -> OLOGIC_X1Y51(D1 -> OQ) -> io.O
+n = [
+  l0.AQ -> INT_R_X41Y56/IMUX1 -> l0.A3,
+  INT_R_X41Y56/LOGIC_OUTS4 -> SE6BEG0 -> INT_R_X43Y52/EL1BEG_N3,
+  INT_R_X43Y52/EL1BEG_N3 -> INT_R_X43Y51/SR1BEG_S0 -> IMUX34 -> OLOGIC_X1Y51.D1 -> OLOGIC_X1Y51.OQ -> io.O,
+]
+```
+
+A path has `->` or `~>` between its steps. It starts at an output pin, a wire, a PIP, a net, `1'b0`
+or `1'b1`. Each step after that is a pin, a wire or a PIP. The last step can be a list, as in
+`-> [LA_I0, LB_I0]`, which stands for one path to each item.
+
+- `->` states the way to the next step. `compile` finds the one PIP there. If several PIPs fit,
+  `compile` lists them, and you write the source wire of one of them as a step before it.
+- `~>` is a gap. `compile` reports it, and `route` fills it.
+- After a wire, a single name is a wire of the same tile. `SE6BEG0` above is in `INT_R_X41Y56`. If a
+  value of the program has that name too, that is a fault. Write the wire with its tile then.
+
+Write a wire step as the destination of a PIP, in the tile of that PIP. A step to another wire of the
+same node adds no PIP. You can leave out a PIP that is always on, if it is the only way to the next
+step, and the default PIP of a wire. `compile` then adds it.
+
+A path can go through a Bel, from an input pin to an output pin of it. `OLOGIC_X1Y51.D1 ->
+OLOGIC_X1Y51.OQ` does that, and `compile` adds the features for it. It fails if the chip database
+has none.
+
+### Nets
+
+```
+src = X1Y13.A {}
+a = X1Y12.A {}
+b = X1Y11.A {}
+
+clk = src.O ~> a.I0
+clk ~> [b.I0, b.I1]
+ties = [1'b0 ~> a.I1, 1'b0 ~> b.I2]
+```
+
+- Statements with one driver pin make one net. `clk` above has three paths.
+- `NAME = PATH` names the net, and `NAME = [PATH, PATH]` names a net of several paths. A net has at
+  most one name, and one driver.
+- A path that starts at a net starts at its driver. A path that starts at a wire joins the net that
+  reaches this wire, in any order of the text.
+- Each statement that starts at a constant is a net of its own.
+- A net without a name is called after its driver, such as `sr.s[0].ff.O`. If a net has several paths
+  from a constant and no name, the flat design calls it `gnd` or `vcc`.
+- A Bel that has no configuration, but has a pin in a path, is a cell with the name of the Bel.
+
+### Macros
+
+A macro makes hardware. `NAME = MACRO(ARGUMENTS)` runs its body and gives an instance, and the
+instance needs the name. `( )` takes the arguments of one instance. `< >` takes the arguments of the
+macro itself, so `column<stage, 4>` is a macro that you can give to another macro.
+
+- The names in the body are the parts of the instance. In the example, `sr.s[0].ff` is a cell, and
+  `sr.d` is one of its pins. The flat design has the same names.
+- The body computes each place from the arguments. `up(base, i)` is one step above `up(base, i - 1)`.
+- In a loop, give each instance an index, as in `s[i] = M(up(base, i))`.
+- A macro can call other macros and itself. An `if` must end the recursion.
+
+### Functions, loops and conditions
+
+```
+fn inputs(of: Bel, count: Int) -> List<Pin> {
+  for i in 0..count {
+    found[i] = pin(of, "I" + str(i))
+  }
+  return found
+}
+
+src = X1Y13.A {}
+if kind(src) == "FABULOUS_LC" {
+  src.O ~> inputs(X1Y12.A, 4)
+} else {
+  src.O ~> X1Y12.A.I0
 }
 ```
 
+- `fn` computes a value and needs a `return`. It makes no hardware, so a configuration, a path, a
+  FASM feature and `prohibit` are faults in it.
+- `for NAME in LIST` runs its block once for each item. A range such as `5..2` is empty.
+- `if` needs a `Bool`. More branches are `else if` and `else`, on the line of the `}` before them.
+- A macro and a function are at file level. You can use them above the line that defines them. You
+  can use a variable only below its line.
+
+### Library
+
+| Function | Result |
+|---|---|
+| `up(from, by)`, `down(from, by)`, `left(from, by)`, `right(from, by)` | `Loc` or `Bel` that is `by` steps from the `Loc` or `Bel` `from` |
+| `loc(of)` | `Loc` of a `Bel`, `Wire`, `Pip` or `Pin` |
+| `tile(at)` | List of every Bel, wire and PIP of the tile `at` |
+| `region(from, to)` | List of every Bel, wire and PIP in the tiles between two corners |
+| `bels(places)`, `wires(places)`, `pips(places)` | List of the Bels, wires or PIPs of a `Loc` or a list |
+| `bel(at, name)` | `Bel` of the tile `at` that has the name `name`, a `Str` |
+| `wire(at, name)` | `Wire` of the tile `at` that has the name `name` |
+| `pin(of, name)` | `Pin` of the Bel `of` that has the name `name` |
+| `name(of)` | `Str` with the name of a `Loc`, `Bel`, `Wire`, `Pip` or `Pin`. A wire, a PIP and a pin leave out their tile or Bel |
+| `kind(of)` | `Str` with the type of a `Bel` or a `Loc` |
+| `str(of)` | `Str` with the decimal digits of an `Int` |
+| `len(of)` | `Int` with the number of items of a list |
+| `div(number, by)`, `mod(number, by)` | Quotient and remainder, where the remainder is never negative |
+| `prohibit(what)` | No result. The design stays out of a `Bel`, `Wire`, `Pip` or list of them |
+
+From a Bel, one step is the next tile that has a Bel of the same type at the same place. Tiles
+without one do not count. From a `Loc`, one step is the next tile of the grid. A negative `by` goes
+the other way.
+
+`up` goes to the smaller rows of the grid. The names of the tiles can count the other way. From
+`X1Y13.A` of the FABulous demo, one step up is `X1Y12.A`. From `SLICE_X0Y100` on 7-series, it is
+`SLICE_X0Y101`.
+
+### Prohibit parts of the device
+
 ```
-fasm-toolkit compile design.fasmpp --chipdb chipdb.bin > design.fasm
+prohibit(region(X2Y1, X3Y14))
+prohibit(wires(X1Y5))
+prohibit([X1Y13.B, X1Y13/LB_O])
+prohibit(X1Y13/LA_O -> JN2BEG6)
 ```
 
-`--chipdb` takes a [chip database](#chip-databases) that lists the FASM names of the
-device.
+`prohibit` binds the whole design: the lines above it, the macros and the imported files too. `route`
+finds no path in a prohibited part. A cell or a written path there is a fault.
 
-`compile` lists every fault with its line and writes nothing if it finds one. It
-rejects an unknown name, a site used twice, a wire with two drivers, a pin or
-PIP that its net does not reach, and two features that give one bit of a tile different
-values. Where a net breaks, it suggests each PIP that would
-join it. To repair a misspelt PIP, delete its line and add the suggestion once. `--json`
-writes the faults and suggestions to stderr as JSON. The `code` of a fault, such as
-`unreached-pip`, is one word for its kind.
+- A prohibited wire keeps nets out of its whole node.
+- A prohibited PIP leaves its two wires free.
+- For a tile, write `prohibit(tile(X1Y13))`, because a `Loc` alone is not a list.
+- `prohibit` does not bind [lines of FASM](#lines-of-fasm).
 
-`lift` makes a FASM++ design from the FASM that nextpnr writes:
+### Import other files
 
-```
-fasm-toolkit lift top.fasm --chipdb chipdb.bin > top.fasmpp
-```
-
-If the chip database serves more than one part, name the part with `--part`, unless the
-FASM names it. What `compile` writes for version 2 does, in its first line
-`{ part = "xc7a35tcsg324-1" }`. Compiling the design gives the same bits. A net that passes through a LUT becomes one net per
-driver, called `net@site.pin`. `lift` adds the PIPs without bits that nextpnr leaves
-out between a net and its driver. Instances take the names of their sites.
-
-`query` lists the PIPs that a wire can drive, or that can drive it, in every tile its
-node crosses. Each result is a statement that a net of version 2 can hold:
+This file is `lib.fasmpp`:
 
 ```
-fasm-toolkit query downhill INT_R_X41Y50 LOGIC_OUTS4 --chipdb chipdb.bin
-fasm-toolkit query uphill INT_R_X41Y50 IMUX1 --chipdb chipdb.bin
+fasmpp 2
+design lib for "eFPGA"
+
+width = 4
+pad = X0Y14.A {}
+
+macro buffer(at: Bel<FABULOUS_LC>) {
+  c = at {
+    LUT.O = I0
+  }
+  d = c.I0
+  q = c.O
+}
+```
+
+A file in the same folder can use its names:
+
+```
+fasmpp 2
+design top for "eFPGA"
+
+import "lib.fasmpp" as lib
+
+b = lib.buffer(down(X1Y5.A, lib.width))
+b.q ~> lib.pad.I
+```
+
+- `import` lines are above all other statements. A path is relative to the file with the line.
+- With `as lib`, the names of the file are parts of `lib`. Without `as`, they are visible as they
+  are, and a name that both files define is a fault.
+- An import also brings the hardware that the file makes, such as the cell `lib.pad`. A second
+  import of a file under the same name adds nothing.
+- An imported file has a header of version 2, for the same device.
+
+### Lines of FASM
+
+A FASM feature can stand on a line of its own in a file or a macro. Its first name must be a tile:
+
+```
+X1Y13.A.INIT[15:0] = 16'hAAAA
+X1Y13.A.FF
+```
+
+### The flat form
+
+A flat design has no macros, functions, loops and imports. It has only cells, FASM lines, `prohibit`
+and nets. `elaborate` writes it with the gaps still open, and `route` writes it with paths in their
+place:
+
+```
+fasm-toolkit elaborate shift.fasmpp --chipdb chipdb.bin
+```
+
+The flat text is in the same language, so every command reads it, and it gives the same design. It
+has no comments. All nets come after all cells. `elaborate` and `route` do not change the source file.
+
+### Compile a design
+
+A fault is an error in the design. `compile` lists every fault with its line, and writes no FASM if
+it finds one. A fault in a macro or a function also names the calls around it:
+
+```
+shift.fasmpp:17 (via sr = column(...) on line 26): the path from sr.s[0].ff.O to sr.s[1].ff.I0 is open. Run `route` to fill it, or write its steps
+```
+
+It rejects unknown names, two drivers on one wire, a step that no PIP makes, open gaps, and two
+features that give one bit different values. `--json` writes the faults to stderr as JSON. The
+`code` of a fault, such as `open-gap`, is one word for its kind. `via` has the calls. `file` is there
+if the line is in an imported file.
+
+### Route the gaps
+
+`route` fills the gaps of every net, or of the nets that `--net` picks by name. `*` is any text. The
+other gaps stay open:
+
+```
+fasm-toolkit route shift.fasmpp --chipdb chipdb.bin --net din.O --net "sr.*"
+```
+
+- Each path has the fewest free PIPs, in the order of the flat text. It avoids the wires of other
+  nets, prohibited parts and features that give one bit two values. Fewest PIPs does not mean
+  lowest delay.
+- `route` moves no net to make room. If a gap has no free path, change the order of the nets, or
+  write some of the steps.
+- `route` does not search PIPs that need features in other tiles, such as those of a clock network.
+- A gap without a path is a fault that names both ends and what is in the way. `route` then writes
+  nothing.
+
+### Search the device
+
+`query downhill` lists the PIPs that a wire can drive, and `query uphill` those that can drive it.
+They look in every tile that its node crosses. Each result is a path that you can put in a design:
+
+```
+fasm-toolkit query downhill X1Y13 LA_O --chipdb chipdb.bin
+fasm-toolkit query uphill X1Y12 LA_I0 --chipdb chipdb.bin
 ```
 
 `query route` lists routes with the fewest PIPs from an output pin to an input pin:
 
 ```
-fasm-toolkit query route SLICE_X64Y54 AQ SLICE_X65Y51 B2 \
-  --design top.fasmpp --chipdb chipdb.bin
+fasm-toolkit query route X1Y13.A O X0Y14.A I --design shift.fasmpp --chipdb chipdb.bin
 ```
 
-It avoids the wires and sites that the design uses and starts anywhere that the net
-already reaches. To move a route, delete it first. Leave out `--design` to search
-an empty device. Fewest PIPs does not mean lowest delay. Routes through LUTs are not
-searched, nor are PIPs that need features in other tiles, such as those of a clock
-network.
+It avoids the wires and the Bels that the design uses, and starts anywhere that the net already
+reaches. To move a route, delete it first. Without `--design`, the device is empty. `--count` gives
+more routes. `query route` does not search routes through LUTs, nor the PIPs that `route` leaves out.
 
-### Names
+### Lift FASM of nextpnr
 
-- `l0.AQ` is a pin of the instance `l0`, or a port of a copy of a macro. The last dot divides the
-  two names. A dot after a slash, as in `seg[0]/l0.AQ`, is of a pin too.
-- `INT_R_X41Y56/IMUX1` is a wire with its tile. A single word in a path is a wire in the tile of
-  the last wire before it.
-- `OLOGIC_X1Y51(D1 -> OQ)` is a path through a site.
-- The name of an instance, net, macro, port, design or prefix needs quotes only if it has other
-  characters than letters, digits, `_ $ . /` and pairs of `[ ]`, or if it would read as something
-  else. Quote each name by itself: `"it's".A1`, `ff."odd port"`.
-- `1'b0` and `1'b1` are the constants, in a path and in a LUT equation.
-
-### Instances
-
-- `inst NAME = TYPE(SITE)` puts a site type or a [macro](#macros-and-other-files) at a site. A site
-  name may have dots, such as `X1Y2.A`.
-- `NAME: VALUE` is a setting of the site. The value is an option or a number. Put quotes around
-  an option that is not a name, such as `"1.0"`.
-- `LUT.OUTPUT = FUNCTION` is the equation of one LUT output. `~` binds tightest, then
-  `&`, `^` and `|`. A function has at most 256 levels of `~` and parentheses.
-- LUT equations and the number of the same LUT may stand side by side. `compile` rejects
-  them if they disagree on an entry of the table, and otherwise writes one line.
-- A LUT may give two functions, such as `ALUT.O5 = A1 & A2` beside `ALUT.O6 = A3`. The
-  output with fewer inputs has the entries where the other inputs are low, if the other equation
-  does not depend on those inputs. That equation holds while they are high, so `compile` rejects
-  a net at such an input unless its constant is `1'b1`.
-- A setting or an equation may have annotations before its comment, such as
-  `AFFMUX: O6 { cell = "u/ff" }`. `compile` writes them on each FASM line that the statement
-  gives. A line that several statements give has the annotations of all of them, each once.
-  An option without features gives no line, so its annotations are not written.
-- Any other line is FASM. Its feature name leaves out the tile and site prefix. A FASM line with a
-  value needs a bit range, such as `INIT[63:0] = 64'hF0`, because `=` after a name without one is an
-  equation.
-- Plain FASM lines are allowed anywhere outside a net.
-
-### Nets
-
-- A path starts at a pin, a wire or a constant. Each step after a `->` is a pin, a wire or a path
-  through a site.
-- `net NAME = PATH` is a net with one path. A net with more has a block, with one path on each line.
-- The end of a path may be a list, such as `-> [io.O, l0.A3]`, which is a path to each end. A list
-  may use several lines, with a comma after the last end.
-- A pin or a constant at the start of a path is the driver of the net. A net without such a
-  path names its driver with `outpin l0.AQ`.
-- `inpin l0.A3` is a pin that the net must reach, and `pip TILE/SOURCE -> DESTINATION` is one
-  PIP. The end of a path and its steps say the same.
-- A net with a driver and `inpin` lines, but no path and no `pip`, is not routed yet. A pin on
-  the node of the driver needs no path. `compile` reports the others as open, and `route` finds
-  their paths.
-- `net ties = 1'b1 {` gives the constant of a net whose paths all start at a wire. A net has
-  one constant.
-- `compile` adds the features that the chip database lists for a path through a site, and
-  rejects a path without them.
-
-A wire step stands for the one PIP in its tile that drives the wire from where the path
-is. A step to another wire of the same node adds no PIP. You may leave out a PIP that is
-always on if it is the only way in, and the default PIP of a wire. `compile` adds it. If
-several PIPs fit a step, `compile` lists them, and you write the source wire of one of them as
-a step before it. A `pip` may not pass through a site. Write a step `SITE(ENTRY -> EXIT)` instead.
-
-### Macros and other files
-
-A macro is a part of a design that you copy as often as you need. `compile` and
-`query route --design` write out its copies first.
+`lift` makes a flat design from the FASM that nextpnr writes. The design compiles to the same bits:
 
 ```
-fasmpp 2
-design bus for "xc7a35tcsg324-1"
-
-import "adder.fasmpp"
-import "cpu.fasmpp" as cpu
-
-macro segment<l0> {
-  inst l0 = SLICEL(SLICE_X10Y20)
-  inst add = adder(SLICE_X12Y20)
-  port en = INT_L_X8Y20/BYP_ALT0 {
-    INT_L_X8Y20/BYP_ALT0 -> l0.A1
-  }
-  port q[0] = l0.AQ as q
-}
-
-inst seg = segment([SLICE_X33Y82, SLICE_X29Y82])
-
-reserve INT_L_X2Y80..INT_R_X17Y90 except [LH0, LV0]
-
-net clk = src.AQ -> INT_L_X8Y20/SE2BEG0 ~> seg[*].en
+fasm-toolkit lift top.fasm --chipdb chipdb.bin > top.fasmpp
 ```
 
-- `import` adds the items of another version 2 file. The path is relative to the file with
-  the statement. `as cpu` puts `cpu/` before the names of the instances, nets and macros of that
-  file, but not before those inside a macro. A file that is imported again with the same prefix
-  adds nothing.
-- `macro` holds instances and nets as they are at one place of the device, and may copy
-  other macros. A copy moves by the distance in tiles from the site of the instance in `<l0>`.
-  Leave the name out if the macro has only one `inst`. The new tiles must have the same sites
-  and wires.
-- `port NAME = PLACE`, where the place is a wire or a pin, lets a net outside join a net of the
-  macro. The two become one net. `as q` gives the net of the macro a name of its own. A net outside
-  must reach every input port. A port at an output pin drives its net.
-- `inst` makes the copies, and a copy has no block. A list of sites is an array, with the copies
-  `seg[0]`, `seg[1]` and so on. The instance `l0` of the first one is `seg[0]/l0`. A path names a
-  port of a copy with `seg[0].en`, and ends at the port of every copy with `seg[*].en`.
-- `net c0 = u[0].co -> u[1].ci` joins the ports of two copies that are on one node or that PIPs
-  without bits join. Write `~>` if `route` must find the path.
-- `~>` in a path is a gap, a part that is not known yet. `route` fills it, and `compile` reports
-  it. A gap between two wires or pins of one node needs no path.
-- `reserve` keeps nets and instances out of a site, a wire, or the tiles between two corners.
-  A wire that is on one node with a reserved wire is reserved too. The wires after `except` stay
-  free. `compile` holds the nets and instances of the same file to it, but not plain FASM lines.
-  The parts of a copy may be in a reserved place, and a net may go to its ports there.
-
-Steps place a copy from another one, so that you do not have to look up its site:
-
-```
-inst sr = stage<4, up: 1>(SLICE_X0Y124)
-inst extra = stage<right: 1>(sr[3])
-```
-
-`stage<4, up: 1>(START)` makes 4 copies. The first is at the start, and each next one is one step
-further. `stage<right: 1>(START)` makes one copy, one step from the start. A step is `up`, `down`,
-`left` or `right` with a number. The start is a site, or an instance or copy above this line in the
-same file or macro. A step counts the sites with the same type and the same place in their tile,
-so it skips the tiles without one.
-
-`elaborate` writes one file without these statements. It has the parts of every copy and the
-items of every imported file in their place:
-
-```
-fasm-toolkit elaborate counter.fasmpp --chipdb chipdb.bin
-```
-
-In one file, a `reserve` would also bind the copies and the items of other files. If the design
-has a copy or an `import` outside a macro, `elaborate` therefore leaves out every `reserve`.
-If it leaves one out, it first checks the design as `compile` does, so that nothing is lost.
-
-A fault in a copy names the line in the macro and the line of the copy, such as
-`lib.fasmpp:7 (via inst u2 on line 16)`. With `--json`, it has the key `via`, and the key
-`file` if the line is in an imported file. A macro without copies is checked where it is
-written. `upgrade` does not take macros in the main file, so run `elaborate` first.
-
-### Gaps
-
-`route` writes the design with a path in the place of each gap (`~>`):
-
-```
-fasm-toolkit route bus.fasmpp --chipdb chipdb.bin --net clk --net "seg*" > routed.fasmpp
-```
-
-`--net` picks the nets by name, where `*` is any text. Without it, `route` fills every net.
-The rest of the text stays as it is, comments and `import` lines too. Keep the output in the
-same folder, because the paths after `import` are relative. A second `route` changes nothing.
-
-`route` changes the main file only. It avoids what the imported files use, but an open gap in
-one of them is a fault. Run `route` on that file first. It fills each gap where the file puts
-it, and `compile` finds a copy where that path does not hold.
-
-- Each path has the fewest PIPs that are free, in the order of the text. It avoids the wires
-  of other nets, what a `reserve` keeps, and features that give one bit two values.
-- `route` moves no net to make room. If a gap has no free path, change the order of the nets,
-  or write some of the steps.
-- A gap in a macro is filled where the macro is written, with a path that is free in every
-  copy. A `reserve` holds for that path too.
-- A gap to a list or to `seg[*].en` becomes one path for each end, and a net on one line gets a block
-  for them.
-- In a net that has `inpin` lines but no path and no `pip`, each `inpin` that is not on the
-  node of the driver is a gap too. `route` writes a path in its place.
-- PIPs that need features in other tiles, such as those of a clock network, are not searched.
-
-A gap without a path is a fault that names both ends and what is in the way. `route` then
-writes nothing. From Python, call `route_design(design, device=device, nets=["clk"])`.
+If the chip database serves more than one part, name the part with `--part`, unless the FASM has it
+as the annotation `part`. Each cell has the name of its Bel. A net that passes through a LUT becomes
+one net for each driver, called `net@site.pin`. `lift` adds the PIPs without bits that nextpnr leaves
+out between a net and its driver.
 
 ### Macros in synthesis and in place and route
 
-`stub` writes a black box for each macro, so that a synthesis tool leaves it alone. Choose
-`--verilog` or `--vhdl`:
+`stub` writes a black box for a macro, so that you can use it in HDL. The macro must have one
+parameter in `( )`, a `Bel`. Give its `< >` arguments in the name, and choose `--verilog` or `--vhdl`:
 
 ```
-fasm-toolkit stub bus.fasmpp --chipdb chipdb.bin --verilog > bus_stub.v
+fasm-toolkit stub shift.fasmpp --macro "column<stage, 4>" --verilog --chipdb chipdb.bin
 ```
 
 ```verilog
 (* blackbox *)
-module segment (
-  input en,
-  output [0:0] q
+module column_stage_4 (
+  input d,
+  output q
 );
 endmodule
 ```
 
-The ports `a[0]` to `a[3]` become the bus `a`, and every bit from 0 must be there. A port is an
-output if the driver of its net is in the macro. A name that the language does not allow is
-escaped, such as `\cpu/alu ` in Verilog and `\cpu/alu\` in VHDL. The Yosys plugin of GHDL keeps
-the backslashes as part of an escaped name.
+- The ports are the names in the body that stand for a pin or a wire. An input that a net of the
+  macro drives is not a port. A wire is an output if its driver is in the macro.
+- `a[0]` to `a[3]` are the bus `a`. Its numbers start at 0 without a gap.
+- A name that the HDL does not allow is escaped, such as `\y.q ` in Verilog and `\y.q\` in VHDL. The
+  Yosys plugin of GHDL keeps the backslashes as part of an escaped name.
 
-`query anchors` lists the sites where a macro can be placed:
+`query anchors` lists the Bels where a macro has no fault. A gap does not leave a Bel out:
 
 ```
-fasm-toolkit query anchors segment bus.fasmpp --chipdb chipdb.bin
+fasm-toolkit query anchors "column<stage, 4>" shift.fasmpp --chipdb chipdb.bin
 ```
 
-Python has both, and the sites, PIPs and ports of a macro at one of these sites:
+Both commands evaluate the macro alone, without the hardware of its file.
+
+### FASM++ in Python
+
+`load_design` evaluates a file to a flat `Design`. The other functions take it and give a new one:
 
 ```python
 from pathlib import Path
 
-from fasm_toolkit import Device, Hdl, anchors, footprint, load_design, stub
+from fasm_toolkit import (
+    Device,
+    Hdl,
+    anchors,
+    compile_design,
+    footprint,
+    load_design,
+    route_design,
+    stub,
+    write_design,
+)
 
+path = Path("shift.fasmpp")
 device = Device.open(Path("chipdb.bin"))
-design = load_design(Path("bus.fasmpp"))
-verilog = stub(design, device=device, hdl=Hdl.VERILOG)
-site = anchors("segment", design, device=device)[0]
-used = footprint("segment", design, anchor=site, device=device)
+design = load_design(path, device=device)
+routed = route_design(design, device=device, nets=["din.O", "sr.*"])
+print(write_design(routed, device=device).text)
+print(compile_design(route_design(routed, device=device), device=device).to_string())
+
+verilog = stub(path, ["column<stage, 4>"], device=device, hdl=Hdl.VERILOG)
+bel = anchors("stage", path, device=device)[0]
+used = footprint("stage", path, bel=bel, device=device)
 for port in used.ports:
     print(port.name, port.direction.name)
 ```
 
-Everything that the macro states holds at such a site, its routes included. A gap (`~>`) has
-no path yet, so it does not leave a site out.
+`footprint` returns the Bels, the PIPs and the ports of a macro at one Bel. An open gap in the macro
+is a fault there. The [API reference](docs/api.md) has the types.
+
+### Limits
+
+Each limit is a fault that says what to change:
+
+- Brackets, braces and `< >` nest at most 256 levels deep.
+- Calls of macros and functions nest at most 256 levels deep.
+- A range has at most 16777216 numbers.
+- The loops and calls of a program take at most 16777216 steps. Each turn, each call and each
+  statement in them is a step.
+- An `Int` has 64 bits. Write a larger number as a FASM value.
 
 ### Version 1
 
@@ -389,18 +646,20 @@ net "r_count[0]" {
 }
 ```
 
-[tests/data/blinky.fasmpp](tests/data/blinky.fasmpp) is a complete design. `upgrade` rewrites
-such a file as version 2, with the same bits and PIPs:
+`compile`, `query route --design` and `format` read it too. Where a net breaks, `compile` suggests
+each PIP that would join it. [tests/data/blinky.fasmpp](tests/data/blinky.fasmpp) is a complete
+design. `upgrade` rewrites such a file as a flat design of version 2, with the same bits and PIPs:
 
 ```
 fasm-toolkit upgrade blinky.fasmpp --chipdb chipdb.bin > blinky2.fasmpp
 ```
 
-It writes one path for each sink. A line of an instance becomes a setting if exactly one
-setting says the same. LUT numbers do not become equations. Comments and annotations stay. `upgrade`
-fails if the design has a fault, also one that version 1 does not look for, such as two features that
-disagree on a bit. A file of version 2 gets the same form. An `import` line stays, and the
-file that it names does not change.
+- It writes one path for each sink. Annotations stay, and comments go.
+- A line of an instance becomes a setting if exactly one setting says the same. LUT numbers do not
+  become equations.
+- A name that version 2 does not allow changes, and stderr says to what.
+- `upgrade` fails if the design has a fault, also one that version 1 does not look for, such as two
+  features that disagree on a bit.
 
 `lift --fasmpp 1` writes version 1.
 
@@ -431,8 +690,8 @@ for pip in device.uphill(node):
 error if they are not known.
 `device.luts(site)` and `device.settings(site)` return the LUTs and the settings of a site,
 and `device.lut` and `device.setting` find one by its name.
-`compile_design`, `elaborate_design`, `lift_design`, `upgrade_design`, `occupy`,
-`find_routes`, `anchors`, `footprint` and `stub` take the same `Device`.
+`load_design`, `route_design`, `compile_design`, `write_design`, `lift_design`, `upgrade_design`,
+`occupy`, `anchors`, `footprint` and `stub` take the same `Device`.
 
 ### Adding FASM names
 
@@ -647,5 +906,5 @@ General*. The release workflow can also be run manually via
 
 ## Status and roadmap
 
-FASM++ has instances, routed nets, macros and gaps that `route` fills. Low-level bitstream
-hooks are planned.
+FASM++ version 2 has cells, nets, macros, functions and gaps that `route` fills. Low-level
+bitstream hooks are planned.
