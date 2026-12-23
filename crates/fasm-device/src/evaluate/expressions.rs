@@ -46,8 +46,19 @@ pub(super) fn before_step(postfix: &Postfix, count: usize) -> String {
     start.to_string()
 }
 
-fn can_move(value: &Value<'_>) -> bool {
-    matches!(value, Value::Loc(_) | Value::Bel(_) | Value::Offset(_))
+/// Calculates with two numbers. `None` if the result does not fit.
+type Calculate = fn(i64, i64) -> Option<i64>;
+
+fn offset_of(value: &Value<'_>) -> Option<Offset> {
+    match value {
+        Value::Offset(offset) => Some(*offset),
+        _ => None,
+    }
+}
+
+/// The place of both sides with the operator between them.
+fn whole([left, right]: &[Given<'_>; 2]) -> TextRange {
+    left.1.through(right.1)
 }
 
 impl<'a> Evaluator<'a> {
@@ -383,139 +394,116 @@ impl<'a> Evaluator<'a> {
         let first = binary.first();
         let mut left = (self.expression(first)?, first.range);
         for (operator, right) in binary.rest().iter() {
-            let right = (self.expression(right)?, right.range);
-            let range = left.1.through(right.1);
-            left = (self.apply(*operator, left, right)?, range);
+            let sides = [left, (self.expression(right)?, right.range)];
+            let range = whole(&sides);
+            left = (self.apply(*operator, sides)?, range);
         }
         Ok(left.0)
     }
 
-    fn apply(
-        &mut self,
-        operator: BinaryOperator,
-        left: Given<'a>,
-        right: Given<'a>,
-    ) -> Evaluated<Value<'a>> {
-        let range = left.1.through(right.1);
-        let calculate = match operator {
-            BinaryOperator::Or | BinaryOperator::Xor | BinaryOperator::And => {
-                let [left, right] = self.operands(
-                    operator,
-                    [left, right],
-                    |value| match value {
-                        Value::Bool(value) => Some(*value),
-                        _ => None,
-                    },
-                    Kind::Bool,
-                )?;
-                return Ok(Value::Bool(match operator {
-                    BinaryOperator::Or => left | right,
-                    BinaryOperator::Xor => left ^ right,
-                    _ => left & right,
-                }));
+    fn apply(&mut self, operator: BinaryOperator, sides: [Given<'a>; 2]) -> Evaluated<Value<'a>> {
+        match operator {
+            BinaryOperator::Or => self.truth(operator, sides, |left, right| left | right),
+            BinaryOperator::Xor => self.truth(operator, sides, |left, right| left ^ right),
+            BinaryOperator::And => self.truth(operator, sides, |left, right| left & right),
+            BinaryOperator::Equal => self.is_equal(operator, sides).map(Value::Bool),
+            BinaryOperator::NotEqual => {
+                (self.is_equal(operator, sides)).map(|is_equal| Value::Bool(!is_equal))
             }
-            BinaryOperator::Equal | BinaryOperator::NotEqual => {
-                let is_equal = left.0.same(&right.0).ok_or_else(|| {
-                    let fault = match left.0.is_comparable() && right.0.is_comparable() {
-                        true => ProgramFault::DifferentTypes {
-                            operator,
-                            left: left.0.described(self.device),
-                            right: right.0.described(self.device),
-                        },
-                        false => ProgramFault::NotComparable { operator },
-                    };
-                    self.report(range, fault)
-                })?;
-                return Ok(Value::Bool(is_equal == (operator == BinaryOperator::Equal)));
+            BinaryOperator::Less => self.compared(operator, sides, |left, right| left < right),
+            BinaryOperator::LessOrEqual => {
+                self.compared(operator, sides, |left, right| left <= right)
             }
-            BinaryOperator::Add => {
-                if let (Value::Str(left), Value::Str(right)) = (&left.0, &right.0) {
-                    self.work((left.len() + right.len()) / BYTES_OF_A_STEP, range)?;
-                    return Ok(Value::Str([&**left, &**right].concat().into()));
-                }
-                if let (Value::Str(_), other) = (&left.0, &right.0) {
-                    let role = Role::Right(operator);
-                    return Err(self.wrong_type(right.1, role, one(&[Kind::Str]), other));
-                }
-                if can_move(&left.0) {
-                    return self.moved(operator, left, right);
-                }
-                i64::checked_add
+            BinaryOperator::Greater => self.compared(operator, sides, |left, right| left > right),
+            BinaryOperator::GreaterOrEqual => {
+                self.compared(operator, sides, |left, right| left >= right)
             }
-            BinaryOperator::Subtract => {
-                if can_move(&left.0) {
-                    return self.moved(operator, left, right);
-                }
-                i64::checked_sub
-            }
-            BinaryOperator::Next => {
-                let (Value::Bel(bel), Value::Offset(offset)) = (&left.0, &right.0) else {
-                    let is_bel = matches!(left.0, Value::Bel(_));
-                    let (role, kind, (value, range)) = match is_bel {
-                        true => (Role::Right(operator), &[Kind::Offset], right),
-                        false => (Role::Left(operator), &[Kind::Bel], left),
-                    };
-                    return Err(self.wrong_type(range, role, one(kind), &value));
-                };
-                let next = offset.next_bel(self.device, *bel).map(Value::Bel);
-                return next.map_err(|fault| self.report(range, fault));
-            }
-            BinaryOperator::Multiply => {
-                let product = match (&left.0, &right.0) {
-                    (Value::Offset(offset), Value::Int(count))
-                    | (Value::Int(count), Value::Offset(offset)) => Some(offset.times(*count)),
-                    (Value::Offset(_), other) => {
-                        let role = Role::Right(operator);
-                        return Err(self.wrong_type(right.1, role, one(&[Kind::Int]), other));
-                    }
-                    _ => None,
-                };
-                if let Some(product) = product {
-                    let product = product.map(Value::Offset);
-                    return product.ok_or_else(|| self.overflow(operator, range));
-                }
-                i64::checked_mul
-            }
-            BinaryOperator::Range
-            | BinaryOperator::Less
-            | BinaryOperator::LessOrEqual
-            | BinaryOperator::Greater
-            | BinaryOperator::GreaterOrEqual => {
-                let [left, right] = self.ints(operator, [left, right])?;
-                return Ok(Value::Bool(match operator {
-                    BinaryOperator::Less => left < right,
-                    BinaryOperator::LessOrEqual => left <= right,
-                    BinaryOperator::Greater => left > right,
-                    BinaryOperator::GreaterOrEqual => left >= right,
-                    _ => return self.range_of(left, right, range),
-                }));
-            }
-        };
-        let [left, right] = self.ints(operator, [left, right])?;
-        let result = calculate(left, right).map(Value::Int);
-        result.ok_or_else(|| self.overflow(operator, range))
+            BinaryOperator::Range => self.range_of(sides),
+            BinaryOperator::Add if matches!(sides[0].0, Value::Str(_)) => self.joined_text(sides),
+            BinaryOperator::Add => self.sum(operator, sides, i64::checked_add),
+            BinaryOperator::Subtract => self.sum(operator, sides, i64::checked_sub),
+            BinaryOperator::Multiply => self.product(sides),
+            BinaryOperator::Next => self.next_bel(sides),
+        }
     }
 
-    /// A place or an offset, plus or minus an offset.
-    fn moved(
+    fn truth(
         &mut self,
         operator: BinaryOperator,
-        (left, left_range): Given<'a>,
-        (right, right_range): Given<'a>,
+        sides: [Given<'a>; 2],
+        combine: fn(bool, bool) -> bool,
     ) -> Evaluated<Value<'a>> {
-        let range = left_range.through(right_range);
-        let Value::Offset(by) = right else {
-            let role = Role::Right(operator);
-            return Err(self.wrong_type(right_range, role, one(&[Kind::Offset]), &right));
+        let bool = |value: &Value<'a>| match value {
+            Value::Bool(value) => Some(*value),
+            _ => None,
         };
-        let calculate = match operator {
-            BinaryOperator::Subtract => i64::checked_sub,
-            _ => i64::checked_add,
+        let [left, right] = self.operands(operator, sides, Kind::Bool, bool)?;
+        Ok(Value::Bool(combine(left, right)))
+    }
+
+    fn is_equal(&mut self, operator: BinaryOperator, sides: [Given<'a>; 2]) -> Evaluated<bool> {
+        let range = whole(&sides);
+        let [(left, _), (right, _)] = sides;
+        left.same(&right).ok_or_else(|| {
+            let fault = match left.is_comparable() && right.is_comparable() {
+                true => ProgramFault::DifferentTypes {
+                    operator,
+                    left: left.described(self.device),
+                    right: right.described(self.device),
+                },
+                false => ProgramFault::NotComparable { operator },
+            };
+            self.report(range, fault)
+        })
+    }
+
+    fn compared(
+        &mut self,
+        operator: BinaryOperator,
+        sides: [Given<'a>; 2],
+        compare: fn(i64, i64) -> bool,
+    ) -> Evaluated<Value<'a>> {
+        let [left, right] = self.ints(operator, sides)?;
+        Ok(Value::Bool(compare(left, right)))
+    }
+
+    fn range_of(&mut self, sides: [Given<'a>; 2]) -> Evaluated<Value<'a>> {
+        let range = whole(&sides);
+        let [start, end] = self.ints(BinaryOperator::Range, sides)?;
+        let list = List::Range(start..end);
+        let count = list.len(self.device);
+        if count > MOST_NUMBERS {
+            return Err(self.report(range, ProgramFault::LongRange { count }));
+        }
+        Ok(Value::List(Rc::new(list)))
+    }
+
+    fn joined_text(&mut self, sides: [Given<'a>; 2]) -> Evaluated<Value<'a>> {
+        let range = whole(&sides);
+        let text = |value: &Value<'a>| match value {
+            Value::Str(text) => Some(text.clone()),
+            _ => None,
         };
-        let start = match left {
+        let [left, right] = self.operands(BinaryOperator::Add, sides, Kind::Str, text)?;
+        self.work((left.len() + right.len()) / BYTES_OF_A_STEP, range)?;
+        Ok(Value::Str([&*left, &*right].concat().into()))
+    }
+
+    /// Two numbers, or a place or an offset that an offset moves.
+    fn sum(
+        &mut self,
+        operator: BinaryOperator,
+        sides: [Given<'a>; 2],
+        calculate: Calculate,
+    ) -> Evaluated<Value<'a>> {
+        let start = match sides[0].0 {
             Value::Offset(offset) => offset,
-            _ => Offset::default(),
+            Value::Loc(_) | Value::Bel(_) => Offset::default(),
+            _ => return self.arithmetic(operator, sides, calculate),
         };
+        let range = whole(&sides);
+        let [(left, _), right] = sides;
+        let by = self.operand(right, Role::Right(operator), Kind::Offset, offset_of)?;
         let offset = start.join(by, calculate);
         let offset = offset.ok_or_else(|| self.overflow(operator, range))?;
         let device = self.device;
@@ -526,7 +514,48 @@ impl<'a> Evaluator<'a> {
             Value::Bel(bel) => offset.bel_from(device, bel).map(Value::Bel),
             _ => Ok(Value::Offset(offset)),
         };
-        moved.map_err(|fault| self.report(range, fault))
+        self.reporting(range, moved)
+    }
+
+    fn product(&mut self, sides: [Given<'a>; 2]) -> Evaluated<Value<'a>> {
+        let operator = BinaryOperator::Multiply;
+        let range = whole(&sides);
+        let product = match &sides {
+            [(Value::Offset(offset), _), (Value::Int(count), _)]
+            | [(Value::Int(count), _), (Value::Offset(offset), _)] => offset.times(*count),
+            [(Value::Offset(_), _), (other, range)] => {
+                let role = Role::Right(operator);
+                return Err(self.wrong_type(*range, role, one(&[Kind::Int]), other));
+            }
+            _ => return self.arithmetic(operator, sides, i64::checked_mul),
+        };
+        (product.map(Value::Offset)).ok_or_else(|| self.overflow(operator, range))
+    }
+
+    fn next_bel(&mut self, sides: [Given<'a>; 2]) -> Evaluated<Value<'a>> {
+        let operator = BinaryOperator::Next;
+        let range = whole(&sides);
+        let [left, right] = sides;
+        let bel = |value: &Value<'a>| match value {
+            Value::Bel(bel) => Some(*bel),
+            _ => None,
+        };
+        let bel = self.operand(left, Role::Left(operator), Kind::Bel, bel)?;
+        let by = self.operand(right, Role::Right(operator), Kind::Offset, offset_of)?;
+        let next = by.next_bel(self.device, bel);
+        self.reporting(range, next).map(Value::Bel)
+    }
+
+    fn arithmetic(
+        &mut self,
+        operator: BinaryOperator,
+        sides: [Given<'a>; 2],
+        calculate: Calculate,
+    ) -> Evaluated<Value<'a>> {
+        let range = whole(&sides);
+        let [left, right] = self.ints(operator, sides)?;
+        let result = calculate(left, right).map(Value::Int);
+        result.ok_or_else(|| self.overflow(operator, range))
     }
 
     fn ints(&mut self, operator: BinaryOperator, sides: [Given<'a>; 2]) -> Evaluated<[i64; 2]> {
@@ -534,34 +563,33 @@ impl<'a> Evaluator<'a> {
             Value::Int(int) => Some(*int),
             _ => None,
         };
-        self.operands(operator, sides, int, Kind::Int)
+        self.operands(operator, sides, Kind::Int, int)
     }
 
     fn operands<T>(
         &mut self,
         operator: BinaryOperator,
         [left, right]: [Given<'a>; 2],
-        read: impl Fn(&Value<'a>) -> Option<T>,
         kind: Kind,
+        read: impl Fn(&Value<'a>) -> Option<T>,
     ) -> Evaluated<[T; 2]> {
-        let mut read = |(value, range): Given<'a>, role| {
-            let found = read(&value);
-            let expected = || with_article(&kind.to_string());
-            found.ok_or_else(|| self.wrong_type(range, role, expected(), &value))
-        };
         Ok([
-            read(left, Role::Left(operator))?,
-            read(right, Role::Right(operator))?,
+            self.operand(left, Role::Left(operator), kind, &read)?,
+            self.operand(right, Role::Right(operator), kind, &read)?,
         ])
     }
 
-    fn range_of(&mut self, start: i64, end: i64, range: TextRange) -> Evaluated<Value<'a>> {
-        let list = List::Range(start..end);
-        let count = list.len(self.device);
-        if count > MOST_NUMBERS {
-            return Err(self.report(range, ProgramFault::LongRange { count }));
-        }
-        Ok(Value::List(Rc::new(list)))
+    fn operand<T>(
+        &mut self,
+        (value, range): Given<'a>,
+        role: Role,
+        kind: Kind,
+        read: impl Fn(&Value<'a>) -> Option<T>,
+    ) -> Evaluated<T> {
+        read(&value).ok_or_else(|| {
+            let expected = with_article(&kind.to_string());
+            self.wrong_type(range, role, expected, &value)
+        })
     }
 
     /// The values between the brackets of a call.
