@@ -149,7 +149,7 @@ fn arrive(
     let ways: Vec<_> = (drivers.iter())
         .filter_map(|&pip| {
             let mut way = way_in(device, source(pip), |wire| from.is_at(wire, device))?;
-            let loops = |&pip: &PipId| device.node(device.endpoints(pip).1) == end_node;
+            let loops = |&pip: &PipId| device.destination_node(pip) == end_node;
             if way.iter().any(loops) {
                 return None;
             }

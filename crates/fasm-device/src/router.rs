@@ -69,7 +69,7 @@ fn only_node_before(device: &Device, node: NodeId) -> Option<NodeId> {
     let pips = device.uphill(node);
     let mut sources = (pips.into_iter())
         .filter(|&pip| is_searched(pip, device))
-        .map(|pip| device.node(device.endpoints(pip).0));
+        .map(|pip| device.source_node(pip));
     let first = sources.next()?;
     sources.all(|source| source == first).then_some(first)
 }
@@ -148,7 +148,7 @@ impl<'a> Router<'a> {
 
     fn is_free(&self, pip: PipId, net: usize) -> bool {
         let device = self.device;
-        let node = device.node(device.endpoints(pip).1);
+        let node = device.destination_node(pip);
         self.occupancy.is_free(pip)
             && self.users.get(&node).is_none_or(|&user| user == net)
             && self.bits.agrees(pip, device)
@@ -217,8 +217,7 @@ impl<'a> Router<'a> {
 
     fn add(&mut self, pip: PipId, net: usize) {
         let device = self.device;
-        let (source, destination) = device.endpoints(pip);
-        let (source, destination) = (device.node(source), device.node(destination));
+        let (source, destination) = (device.source_node(pip), device.destination_node(pip));
         let driver = WireDriver::Pip {
             pip: device.pip_name(pip),
             net: self.nets[net].net.to_owned(),
@@ -247,7 +246,6 @@ impl<'a> Router<'a> {
         for arc in arcs {
             downhill.entry(arc.source).or_default().push(arc.pip.part);
         }
-        let destination = |pip| device.node(device.endpoints(pip).1);
         let mut known: Vec<_> = match gap.start {
             Position::Wire(wire) => vec![Known {
                 node: device.node(wire),
@@ -258,7 +256,7 @@ impl<'a> Router<'a> {
                 .map(|arc| arc.pip.part)
                 .filter(|&pip| device.tie_off(device.endpoints(pip).0) == Some(constant))
                 .map(|pip| Known {
-                    node: destination(pip),
+                    node: device.destination_node(pip),
                     pip: Some(pip),
                     before: None,
                 })
@@ -268,7 +266,7 @@ impl<'a> Router<'a> {
         let mut waiting: VecDeque<_> = (0..known.len()).collect();
         while let Some(before) = waiting.pop_front() {
             for &pip in downhill.get(&known[before].node).into_iter().flatten() {
-                let node = destination(pip);
+                let node = device.destination_node(pip);
                 if seen.insert(node) {
                     waiting.push_back(known.len());
                     known.push(Known {
@@ -311,7 +309,7 @@ impl<'a> Router<'a> {
         for &pip in &new {
             self.add(pip, gap.net);
         }
-        let leaves = device.node(device.endpoints(new[0]).0);
+        let leaves = device.source_node(new[0]);
         Ok(Found {
             known: way_to(&known, leaves),
             new,
@@ -395,7 +393,7 @@ impl FreeParts<'_, '_> {
         let tie_off = path
             .first()
             .filter(|_| self.constant().is_some())
-            .map(|&pip| device.node(device.endpoints(pip).0));
+            .map(|&pip| device.source_node(pip));
         let of_start = tie_off.and_then(|node| router.prohibition(node));
         let mut of_pips = path.iter().map(|&pip| router.obstacle(pip, gap.net));
         Some(

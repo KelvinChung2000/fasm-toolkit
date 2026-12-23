@@ -86,11 +86,6 @@ impl Lifter<'_> {
         }
     }
 
-    fn ends(&self, pip: PipId) -> (NodeId, NodeId) {
-        let (source, destination) = self.device.endpoints(pip);
-        (self.device.node(source), self.device.node(destination))
-    }
-
     /// The PIPs through sites that `lines` switch on. Removes those lines.
     fn through_pips(
         &self,
@@ -106,7 +101,12 @@ impl Lifter<'_> {
             .collect();
         let nodes: HashSet<_> = pips
             .iter()
-            .flat_map(|&pip| <[_; 2]>::from(self.ends(pip)))
+            .flat_map(|&pip| {
+                [
+                    self.device.source_node(pip),
+                    self.device.destination_node(pip),
+                ]
+            })
             .collect();
         let near: BTreeSet<_> = nodes
             .into_iter()
@@ -152,11 +152,13 @@ impl Lifter<'_> {
     /// `pips`, and the PIPs without bits between them and their drivers. nextpnr
     /// leaves such PIPs out where a net starts.
     fn completed(&self, pips: Vec<PipId>) -> Result<Vec<PipId>, DeviceError> {
-        let mut driven: HashSet<_> = pips.iter().map(|&pip| self.ends(pip).1).collect();
+        let mut driven: HashSet<_> = (pips.iter())
+            .map(|&pip| self.device.destination_node(pip))
+            .collect();
         let mut pending = pips.clone();
         let mut result = pips;
         while let Some(pip) = pending.pop() {
-            let (node, _) = self.ends(pip);
+            let node = self.device.source_node(pip);
             if driven.contains(&node) || self.driver(node)?.is_some() {
                 continue;
             }
@@ -174,9 +176,9 @@ impl Lifter<'_> {
         let mut downhill: IndexMap<NodeId, Vec<PipId>> = IndexMap::new();
         let mut driven = HashSet::new();
         for &pip in pips {
-            let (source, destination) = self.ends(pip);
+            let source = self.device.source_node(pip);
             downhill.entry(source).or_default().push(pip);
-            driven.insert(destination);
+            driven.insert(self.device.destination_node(pip));
         }
         let roots: Vec<_> = (downhill.keys().copied())
             .filter(|node| !driven.contains(node))
@@ -187,7 +189,7 @@ impl Lifter<'_> {
             while let Some(node) = pending.pop() {
                 nodes.push(node);
                 for pip in downhill.shift_remove(&node).into_iter().flatten().rev() {
-                    pending.push(self.ends(pip).1);
+                    pending.push(self.device.destination_node(pip));
                     reached.push(pip);
                 }
             }

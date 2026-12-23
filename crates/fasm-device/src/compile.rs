@@ -55,8 +55,7 @@ impl<'d> Occupancy<'d> {
 
     /// Whether a net could add `pip` without a new fault.
     pub fn is_free(&self, pip: PipId) -> bool {
-        let (_, destination) = self.device.endpoints(pip);
-        let node = self.device.node(destination);
+        let node = self.device.destination_node(pip);
         if self.drivers.contains_key(&node)
             || self.is_prohibited(node)
             || self.prohibited.of_pip(pip).is_some()
@@ -300,8 +299,7 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
         }
         for &Placed { part: pip, span } in &net.pips {
             let (source, destination) = device.endpoints(pip);
-            let is_root = matches!(driver, Driver::Constant(constant)
-                if device.tie_off(source) == Some(constant));
+            let is_root = driver.ties(source, device);
             for wire in is_root.then_some(source).into_iter().chain([destination]) {
                 if reported != Some(span) && self.reject_node(device.node(wire), net.name, span) {
                     reported = Some(span);
@@ -384,9 +382,8 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
             return;
         };
         let is_only_driver = self.device.pip_of(id).is_none_or(|pip| {
-            let (_, destination) = self.device.endpoints(pip);
             let driver = WireDriver::Feature(feature.feature().to_owned());
-            self.drive(self.device.node(destination), driver, span)
+            self.drive(self.device.destination_node(pip), driver, span)
         });
         if is_only_driver {
             self.set_line_bits(id, feature, span);
@@ -460,9 +457,7 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
                 source,
                 destination,
             });
-            if let Driver::Constant(constant) = driver
-                && self.device.tie_off(source_wire) == Some(constant)
-            {
+            if driver.ties(source_wire, self.device) {
                 roots.insert(source);
             }
             let driver = WireDriver::Pip {
@@ -518,16 +513,12 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
     }
 
     fn joining(&self, node: NodeId, driver: Driver<'_>, reached: &HashSet<NodeId>) -> Vec<PipName> {
-        let starts = |source| match driver {
-            Driver::Constant(constant) => self.device.tie_off(source) == Some(constant),
-            Driver::Pin { .. } => false,
-        };
         self.device
             .uphill(node)
             .into_iter()
             .filter(|&pip| {
                 let (source, _) = self.device.endpoints(pip);
-                (starts(source) || reached.contains(&self.device.node(source)))
+                (driver.ties(source, self.device) || reached.contains(&self.device.node(source)))
                     && self.occupancy.is_free(pip)
             })
             .map(|pip| self.device.pip_name(pip))

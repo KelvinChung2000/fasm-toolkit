@@ -53,8 +53,11 @@ pub(crate) fn routes<'a>(
             continue;
         }
         let mut last = arc.pip.part;
-        while let Some(&next) = (downhill.get(&tree.destination(last)).into_iter().flatten())
-            .find(|&&pip| !tree.has(pip))
+        while let Some(&next) = (downhill
+            .get(&device.destination_node(last))
+            .into_iter()
+            .flatten())
+        .find(|&&pip| !tree.has(pip))
         {
             last = next;
         }
@@ -85,12 +88,8 @@ impl<'a, 'n> Tree<'a, 'n> {
         }
     }
 
-    fn destination(&self, pip: PipId) -> NodeId {
-        self.device.node(self.device.endpoints(pip).1)
-    }
-
     fn has(&self, pip: PipId) -> bool {
-        self.reached.contains(&self.destination(pip))
+        self.reached.contains(&self.device.destination_node(pip))
     }
 
     /// Whether FASM++ can write the name of `wire`. A device checks only the wires of PIPs.

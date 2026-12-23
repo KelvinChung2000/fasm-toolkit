@@ -88,6 +88,13 @@ pub(crate) enum Driver<'a> {
     Constant(Constant),
 }
 
+impl Driver<'_> {
+    /// Whether `wire` is a tie-off that starts the net.
+    pub(crate) fn ties(self, wire: WireId, device: &Device) -> bool {
+        matches!(self, Self::Constant(constant) if device.tie_off(wire) == Some(constant))
+    }
+}
+
 pub(crate) struct FlatNet<'a> {
     pub(crate) name: &'a str,
     pub(crate) driver: Placed<'a, Driver<'a>>,
@@ -698,19 +705,17 @@ impl<'a> Flattener<'a, '_> {
     /// Joins each start that no PIP of the net drives to the rest of the net.
     fn join_starts(&mut self, net: &mut NetParts<'a>, driver: Driver<'a>) {
         let device = self.device;
-        let destination = |pip| device.node(device.endpoints(pip).1);
-        let mut driven: HashSet<_> = net.pips.iter().map(|pip| destination(pip.part)).collect();
+        let mut driven: HashSet<_> = (net.pips.iter())
+            .map(|pip| device.destination_node(pip.part))
+            .collect();
         if let Driver::Pin { wire, .. } = driver {
             driven.extend(wire.map(|wire| device.node(wire)));
         }
-        let ties = |wire| match driver {
-            Driver::Constant(constant) => device.tie_off(wire) == Some(constant),
-            Driver::Pin { .. } => false,
-        };
         for Placed { part, span } in std::mem::take(&mut net.starts) {
-            let is_reached = |wire| ties(wire) || driven.contains(&device.node(wire));
+            let is_reached =
+                |wire| driver.ties(wire, device) || driven.contains(&device.node(wire));
             for pip in way_in(device, part.0, is_reached).into_iter().flatten() {
-                driven.insert(destination(pip));
+                driven.insert(device.destination_node(pip));
                 self.reject_hidden_through(&[pip], span);
                 net.add(pip, span);
             }
