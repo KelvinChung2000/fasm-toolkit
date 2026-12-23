@@ -5,7 +5,6 @@ use crate::convert::{LineTypes, Members};
 use fasm::{Constant, Link, Version};
 use pyo3::intern;
 use pyo3::prelude::*;
-use std::cell::Cell;
 
 /// The Python FASM++ classes and the members of `Version`, `Constant` and `Link`.
 pub struct DesignTypes<'py> {
@@ -39,8 +38,6 @@ pub struct DesignTypes<'py> {
     pub versions: Members<Version>,
     pub constants: Members<Constant>,
     links: Members<Link>,
-    /// The number of calls that the design has so far, while it is read.
-    calls: Cell<usize>,
 }
 
 impl<'py> DesignTypes<'py> {
@@ -96,7 +93,6 @@ impl<'py> DesignTypes<'py> {
                     (Link::Gap, intern!(py, "GAP")),
                 ],
             )?,
-            calls: Cell::new(0),
         })
     }
 }
