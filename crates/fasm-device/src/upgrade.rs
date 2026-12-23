@@ -1,5 +1,6 @@
 use crate::compile::{Checked, RoutedNet, check};
 use crate::device::FeatureId;
+use crate::evaluate::addressed;
 use crate::flat::{Driver, same_value};
 use crate::placement::Placement;
 use crate::prepare::prepared;
@@ -138,7 +139,7 @@ impl Upgrader<'_> {
         let statements = iter::zip(lines, agreed)
             .map(|(line, setting)| match setting {
                 Some(setting) => InstanceStatement::Setting(setting.clone()),
-                None => InstanceStatement::Line(line.addressed().into_owned().into()),
+                None => InstanceStatement::Line(addressed(line).into_owned().into()),
             })
             .collect();
         Instance {

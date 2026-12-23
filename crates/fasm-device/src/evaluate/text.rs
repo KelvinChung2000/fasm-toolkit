@@ -9,9 +9,9 @@ use fasm::language::{
     NonEmpty, Notes, Path, Program, Statement, Step, Target, TargetStep, TextRange, UnaryOperator,
 };
 use fasm::{
-    Design, FileId, Instance, InstanceStatement, Item as FlatItem, Line, LineStatement, Link, Net,
-    NetStatementKind, Number, Pin, PipName, ProhibitKind, Route, RouteStart, SettingValue, Span,
-    ValueFormat, WireName,
+    Address, Design, FileId, Instance, InstanceStatement, Item as FlatItem, Line, LineStatement,
+    Link, Net, NetStatementKind, Number, Pin, PipName, ProhibitKind, Route, RouteStart, SetFeature,
+    SettingValue, Span, ValueFormat, WireName,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::borrow::Cow;
@@ -358,7 +358,7 @@ impl<'a> Writer<'a> {
                     };
                 };
                 let line = match self.has_other_meaning(set_feature.feature(), site) {
-                    true => line.addressed(),
+                    true => addressed(line),
                     false => Cow::Borrowed(line),
                 };
                 feature_entry(&line)?
@@ -660,6 +660,21 @@ fn number(number: Number) -> Expression {
         let number = Number::new(value, None).expect("a value without a width is valid");
         ExpressionKind::Value(number.into())
     }))
+}
+
+/// `line` with the address `[0]` if it has a value and no address. In a cell, `NAME = VALUE` can
+/// also be a setting or the equation of a LUT.
+pub(crate) fn addressed(line: &Line) -> Cow<'_, Line> {
+    let bare = (line.set_feature.as_ref()).filter(|feature| feature.address().is_none());
+    let Some((feature, value)) = bare.and_then(|feature| Some((feature, feature.value()?))) else {
+        return Cow::Borrowed(line);
+    };
+    let address = Some(Address::bit(0));
+    let feature = SetFeature::assigned(feature.feature(), address, value.clone());
+    Cow::Owned(Line {
+        set_feature: Some(feature.expect("a value of one bit fits one bit")),
+        ..line.clone()
+    })
 }
 
 fn feature_entry(line: &Line) -> Written<Entry> {

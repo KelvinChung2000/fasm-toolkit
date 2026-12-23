@@ -22,6 +22,7 @@ pub use fault::{Hardware, Meaning, Owner, ProgramFault, Role};
 pub use library::{LIBRARY, LibraryFunction, LibraryParameter};
 pub use look::{NameMeaning, NameUse, NamedValue, Reachable, Subject, name_at, names_at};
 pub use offset::Offset;
+pub(crate) use text::addressed;
 pub use text::{FlatProgram, Renamed, flat_program};
 pub use values::Kind;
 
