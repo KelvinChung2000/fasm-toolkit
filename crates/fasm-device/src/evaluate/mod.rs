@@ -51,6 +51,13 @@ struct Reported;
 
 type Evaluated<T> = Result<T, Reported>;
 
+/// The values, or `Reported` if one has a fault. It evaluates every value first, so that each one
+/// reports its fault.
+fn all<T>(values: impl Iterator<Item = Evaluated<T>>) -> Evaluated<Vec<T>> {
+    let values: Vec<_> = values.collect();
+    values.into_iter().collect()
+}
+
 /// What comes after a statement.
 enum Flow<'a> {
     Next,

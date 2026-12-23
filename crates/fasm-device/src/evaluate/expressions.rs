@@ -3,7 +3,7 @@ use super::library::{self, LIBRARY, LibraryFunction, Run};
 use super::offset::Offset;
 use super::scopes::{Binding, Group, Key, Origin, Scope};
 use super::values::{AnyOf, Callable, Instance, Kind, List, MacroValue, ModuleId, Value, depth_of};
-use super::{BodyKind, Evaluated, Evaluator, Flow, Place, Reported};
+use super::{BodyKind, Evaluated, Evaluator, Flow, Place, Reported, all};
 use crate::fault::{Code, Spelled};
 use fasm::FileId;
 use fasm::language::{
@@ -139,8 +139,7 @@ impl<'a> Evaluator<'a> {
             ExpressionKind::Bool(value) => Value::Bool(*value),
             ExpressionKind::List(block) => {
                 let items = block.items.iter();
-                let values: Vec<_> = items.map(|item| self.expression(&item.value)).collect();
-                let values = values.into_iter().collect::<Evaluated<Vec<_>>>()?;
+                let values = all(items.map(|item| self.expression(&item.value)))?;
                 return self.shallow(values.into(), expression.range);
             }
             ExpressionKind::Offset(offset) => {
@@ -568,14 +567,13 @@ impl<'a> Evaluator<'a> {
 
     /// The values between the brackets of a call.
     pub(super) fn arguments(&mut self, block: &'a Block<Argument>) -> Evaluated<Vec<Given<'a>>> {
-        let values = block.items.iter().map(|item| {
+        all(block.items.iter().map(|item| {
             let value = match &item.value {
                 Argument::Expression(expression) => self.expression(expression)?,
                 Argument::Path(path) => self.path_argument(path, item.range)?,
             };
             Ok((value, item.range))
-        });
-        values.collect::<Vec<_>>().into_iter().collect()
+        }))
     }
 
     fn call(
@@ -767,11 +765,7 @@ impl<'a> Evaluator<'a> {
         range: TextRange,
     ) -> Evaluated<Value<'a>> {
         let source = value.source;
-        let values = arguments.iter().map(|argument| self.expression(argument));
-        let values = values
-            .collect::<Vec<_>>()
-            .into_iter()
-            .collect::<Evaluated<Vec<_>>>()?;
+        let values = all(arguments.iter().map(|argument| self.expression(argument)))?;
         self.check_generics(value, values.len(), range)?;
         let given = values
             .iter()

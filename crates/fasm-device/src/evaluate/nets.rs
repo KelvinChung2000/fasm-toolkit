@@ -1,7 +1,7 @@
 use super::fault::{Hardware, Meaning, ProgramFault, Role};
 use super::hardware::{Cell, Part, Parts};
 use super::values::{NetId, Value};
-use super::{Evaluated, Evaluator, NamePlace, Place, Reported};
+use super::{Evaluated, Evaluator, NamePlace, Place, Reported, all};
 use crate::device::PinId;
 use crate::route_reader::way_in;
 use crate::{
@@ -359,10 +359,7 @@ impl<'a> Evaluator<'a> {
             }
             (ExpressionKind::List(block), Some(_)) => {
                 let items = block.items.iter();
-                let items: Vec<_> = items
-                    .map(|item| self.path_item(&item.value, tile))
-                    .collect();
-                Ok(items.into_iter().collect::<Evaluated<Vec<_>>>()?.into())
+                Ok(all(items.map(|item| self.path_item(&item.value, tile)))?.into())
             }
             _ => self.expression(expression),
         }
