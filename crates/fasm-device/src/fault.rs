@@ -1,7 +1,6 @@
 use crate::DeviceError;
 use crate::evaluate::ProgramFault;
 use crate::repr::Repr;
-use fasm::language::Target;
 use fasm::{Call, Design, FileId, Pin, PipName, SettingValue, Span, WireName};
 use std::fmt::{self, Display, Formatter};
 use std::ops::Range;
@@ -20,24 +19,6 @@ impl Display for Code<'_> {
     }
 }
 
-/// The name of a cell, a net or an instance as a program writes it, such as `a.b[3]`.
-pub(crate) struct Spelled<'a>(pub(crate) &'a str);
-
-impl Display for Spelled<'_> {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        match Target::plain(self.0) {
-            Some(_) => f.write_str(self.0),
-            None => Code(self.0).fmt(f),
-        }
-    }
-}
-
-/// `pin` as a program writes it.
-pub(crate) fn pin_text(pin: &Pin) -> String {
-    let Pin { instance, name } = pin;
-    format!("{}.{name}", Spelled(instance))
-}
-
 /// What drives a wire in a design.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WireDriver {
@@ -54,7 +35,7 @@ impl Display for WireDriver {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {
             Self::Feature(feature) => f.write_str(feature),
-            Self::Outpin(pin) => write!(f, "pin {}", pin_text(pin)),
+            Self::Outpin(pin) => write!(f, "pin {pin}"),
             Self::Pip { pip, net } => write!(f, "PIP {pip} of net {}", Code(net)),
         }
     }
@@ -384,16 +365,16 @@ pub enum Fault {
         actual: String,
         expected: String,
     },
-    #[error("cell {} is placed twice", Repr(.instance))]
+    #[error("cell {} is placed twice", Code(.instance))]
     PlacedTwice { instance: String },
-    #[error("Bel {site} already holds {}", Repr(.holder))]
+    #[error("Bel {site} already holds {}", Code(.holder))]
     SiteTaken { site: String, holder: String },
     #[error(
         "net {} has {drivers} drivers. Give it one driver, which is a pin or a constant",
-        Repr(.net)
+        Code(.net)
     )]
     NotOneDriver { net: String, drivers: usize },
-    #[error("net {} is both `1'b0` and `1'b1`. Make two nets of it", Repr(.0))]
+    #[error("net {} is both `1'b0` and `1'b1`. Make two nets of it", Code(.0))]
     TwoConstants(String),
     #[error(
         "{user} uses Bel {site}, which is prohibited{}. Choose another Bel, or change the \
@@ -442,7 +423,7 @@ pub enum Fault {
         driver: WireDriver,
         other: WireDriver,
     },
-    #[error("no cell is called {}", Repr(.name))]
+    #[error("no cell is called {}", Code(.name))]
     UnknownInstance { name: String },
     #[error("PIP {} passes through the Bel of {}", .pip, Code(.holder))]
     ThroughUsedSite { pip: PipName, holder: String },
@@ -452,7 +433,7 @@ pub enum Fault {
         pip: PipName,
         suggestions: Vec<PipName>,
     },
-    #[error("net {} does not reach pin {}", Code(.net), pin_text(.pin))]
+    #[error("net {} does not reach pin {}", Code(.net), .pin)]
     UnreachedSink {
         net: String,
         pin: Pin,

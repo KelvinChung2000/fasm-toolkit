@@ -4,11 +4,11 @@ use super::offset::Offset;
 use super::scopes::{Binding, Group, Key, Origin, Scope};
 use super::values::{AnyOf, Callable, Instance, Kind, List, MacroValue, ModuleId, Value, depth_of};
 use super::{BodyKind, Evaluated, Evaluator, Flow, Place, Reported, all};
-use crate::fault::{Code, Spelled};
+use crate::fault::Code;
 use fasm::FileId;
 use fasm::language::{
     Argument, Block, Expression, ExpressionKind, Function, Located, Name, NonEmpty, Parameter,
-    Postfix, Step, TextRange,
+    Postfix, Spelled, Step, TextRange,
 };
 use std::rc::Rc;
 

@@ -729,7 +729,7 @@ fn instance(design: &mut Design, index: usize) -> &mut Instance {
 #[rstest]
 #[case::site(
     |design: &mut Design| instance(design, 0).site = "TYPO".to_owned(),
-    "line 2: the device has no Bel 'TYPO'\nline 4: no cell is called 'mix'",
+    "line 2: the device has no Bel 'TYPO'\nline 4: no cell is called `mix`",
     &["unknown-site", "unknown-instance"]
 )]
 #[case::site_type(
@@ -743,12 +743,12 @@ fn instance(design: &mut Design, index: usize) -> &mut Instance {
         second.name = "second".to_owned();
         design.items.push(Item::Instance(second));
     },
-    "line 2: Bel MIX_SITE already holds 'mix'",
+    "line 2: Bel MIX_SITE already holds `mix`",
     &["site-taken"]
 )]
 #[case::placed_twice(
     |design: &mut Design| instance(design, 1).name = "mix".to_owned(),
-    "line 3: cell 'mix' is placed twice\nline 4: no cell is called 'pad'",
+    "line 3: cell `mix` is placed twice\nline 4: no cell is called `pad`",
     &["placed-twice", "unknown-instance"]
 )]
 fn faulty_cell_of_a_design_made_in_code(
@@ -795,7 +795,7 @@ fn net_without_exactly_one_driver_is_a_fault(
         ..net.clone()
     };
     let expected = format!(
-        "line 4: net 'n' has {drivers} drivers. Give it one driver, which is a pin or a constant"
+        "line 4: net `n` has {drivers} drivers. Give it one driver, which is a pin or a constant"
     );
     assert_eq!(compile(&design, &device).unwrap_err().to_string(), expected);
     assert!(occupy(&design, &device).is_err());

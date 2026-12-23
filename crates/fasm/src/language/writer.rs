@@ -57,6 +57,18 @@ impl Display for Name {
     }
 }
 
+/// The name of a cell, a net or an instance as a program writes it, such as `a.b[3]`.
+pub struct Spelled<'a>(pub &'a str);
+
+impl Display for Spelled<'_> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self.0.contains('`') || Target::plain(self.0).is_some() {
+            true => f.write_str(self.0),
+            false => write!(f, "`{}`", self.0),
+        }
+    }
+}
+
 impl Display for Type {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         f.write_str(match self {

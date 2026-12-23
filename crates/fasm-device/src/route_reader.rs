@@ -1,4 +1,3 @@
-use crate::fault::pin_text;
 use crate::placement::Placement;
 use crate::{Constant, Device, DeviceError, Fault, PipId, WireId};
 use fasm::{Route, RouteStart, Step};
@@ -105,7 +104,7 @@ pub(crate) fn way_points(
 /// The names of the start of a route, for a fault.
 pub(crate) fn start_name(start: &RouteStart) -> String {
     match start {
-        RouteStart::Pin(pin) => pin_text(pin),
+        RouteStart::Pin(pin) => pin.to_string(),
         RouteStart::Wire(wire) => wire.to_string(),
         RouteStart::Constant(constant) => constant.to_string(),
     }
@@ -114,7 +113,7 @@ pub(crate) fn start_name(start: &RouteStart) -> String {
 /// The names of a step, for a fault.
 pub(crate) fn step_name(step: &Step, tile: Option<&str>) -> String {
     match step {
-        Step::Pin(pin) => pin_text(pin),
+        Step::Pin(pin) => pin.to_string(),
         Step::Wire { wire, .. } => format!("{}/{wire}", tile.unwrap_or_default()),
         Step::Through { site, entry, .. } => format!("{site}.{entry}"),
     }
