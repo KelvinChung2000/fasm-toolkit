@@ -1,6 +1,5 @@
-use crate::fault::{Faults, Sources, settled};
 use crate::{DesignError, Device, Renamed, evaluate, flat_program};
-use fasm::{Design, LoadError, Source, Version, load_source};
+use fasm::{Design, Item, LoadError, Source, load_source};
 use std::path::Path;
 use thiserror::Error;
 
@@ -13,11 +12,11 @@ pub enum ReadError {
     Design(#[from] DesignError),
 }
 
-/// The flat design in the file at `path`, which is FASM or FASM++. A program of version 2 is
-/// evaluated on `device`. Its gaps stay open.
+/// The flat design in the file at `path`, which is FASM or FASM++. A program is evaluated on
+/// `device`. Its gaps stay open.
 pub fn load_design(path: &Path, device: &Device) -> Result<Design, ReadError> {
     match load_source(path)? {
-        Source::Design(design) => Ok(design),
+        Source::Fasm(design) => Ok(design),
         Source::Program(program) => Ok(evaluate(&program, device)?),
     }
 }
@@ -30,17 +29,20 @@ pub struct WrittenDesign {
     pub renamed: Vec<Renamed>,
 }
 
-/// Writes `design` in the language of its version. Version 2 has no place for comments, so its
-/// text is without them. [`load_design`] reads the same design from the text.
+/// Writes `design`, which is FASM if it has only lines and no header. FASM++ has no place for
+/// comments, so its text is without them. [`load_design`] reads the same design from the text.
 ///
-/// Fails for a part that the version does not have.
+/// Fails for a name that `device` lacks.
 pub fn write_design(design: &Design, device: &Device) -> Result<WrittenDesign, DesignError> {
-    if design.version() == Version::V1 {
-        let mut faults = Faults::new(Sources::of(design));
-        faults.report_newer_parts(design);
-        settled(faults.found)?;
+    let lines = design.items.iter().map(|item| match item {
+        Item::Line(statement) => Some(format!("{}\n", statement.line)),
+        Item::Instance(_) | Item::Net(_) | Item::Prohibit(_) => None,
+    });
+    if design.header.is_none()
+        && let Some(text) = lines.collect()
+    {
         return Ok(WrittenDesign {
-            text: design.to_string(),
+            text,
             renamed: Vec::new(),
         });
     }

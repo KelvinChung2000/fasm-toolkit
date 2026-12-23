@@ -1,7 +1,7 @@
 use fasm::language::{LoadedProgram, parse_program};
 use fasm::{
-    FileId, Files, ImportPlace, LoadError, LoadFault, Source, format, is_program, load_source,
-    load_source_from, parse_design,
+    FileId, Files, ImportPlace, Item, LoadError, LoadFault, Source, format, is_program,
+    load_source, load_source_from, parse,
 };
 use rstest::rstest;
 use std::collections::HashMap;
@@ -70,12 +70,35 @@ fn texts(program: &LoadedProgram) -> Vec<String> {
 }
 
 #[rstest]
-#[case::fasm("A.B = 1\n# c\n")]
-#[case::version_1("fasmpp 1\ndesign \"d\" part \"p\"\n\nnet \"n\" gnd {\n}\n")]
-fn source_without_a_program_is_a_design(#[case] text: &str) {
-    let folder = Folder::new(&[("top.fasmpp", text)]);
-    let design = parse_design(text).unwrap();
-    assert_eq!(folder.load().unwrap(), Source::Design(design));
+#[case::empty("", &[])]
+#[case::blank_lines("\n\n \t\nA\n\n", &[(4, "A")])]
+#[case::spaces_and_comments(
+    "\tA.B[3:0] = 4'b1 { a = \"é\" } # c \n  # d\nC",
+    &[(1, "A.B[3:0] = 4'b1 { a = \"é\" } # c"), (2, "# d"), (3, "C")]
+)]
+fn fasm_is_a_design_of_lines_with_their_places(
+    #[case] text: &str,
+    #[case] expected: &[(u32, &str)],
+) {
+    let folder = Folder::new(&[("top.fasm", text)]);
+    let Source::Fasm(design) = folder.load().unwrap() else {
+        panic!("{text} is a program");
+    };
+    assert_eq!(design.header, None);
+    let statements = design.items.iter().map(|item| match item {
+        Item::Line(statement) => statement,
+        other => panic!("{other:?}"),
+    });
+    let (lines, places): (Vec<_>, Vec<_>) = statements
+        .map(|statement| {
+            let span = statement.span.as_ref().unwrap();
+            let bytes = span.bytes.as_ref().unwrap();
+            let written = &text[bytes.start as usize..bytes.end as usize];
+            (statement.line.clone(), (span.line, written))
+        })
+        .unzip();
+    assert_eq!(lines, parse(text).unwrap());
+    assert_eq!(places, expected);
 }
 
 #[rstest]
@@ -99,10 +122,7 @@ fn the_first_line_with_content_starts_a_program(#[case] text: &str, #[case] expe
 
 #[rstest]
 #[case::fasm("A  =  1", "A = 1\n")]
-#[case::version_1(
-    "fasmpp  1\ndesign \"d\"part \"p\"",
-    "fasmpp 1\ndesign \"d\" part \"p\"\n"
-)]
+#[case::fasm_without_a_line("\n", "")]
 #[case::program("design  d for\"p\"\nx=1", "design d for \"p\"\n\nx = 1\n")]
 #[case::program_of_windows(
     "design d for \"p\"\r\nimport \"no/such/file\"as a#b\r\n\r\nx=1\r\n# c\r\n",

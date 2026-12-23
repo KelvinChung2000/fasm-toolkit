@@ -269,7 +269,9 @@ impl Server<'_> {
         method: String,
         params: TextDocumentPositionParams,
     ) -> Result<(), ServerError> {
-        let Some(document) = self.open.get(path) else {
+        let document = self.open.get(path);
+        let program = document.filter(|document| fasm::is_program(document.text.as_ref()));
+        let Some(document) = program else {
             return self.send(Response::new_ok(id, serde_json::Value::Null));
         };
         let place = Place {

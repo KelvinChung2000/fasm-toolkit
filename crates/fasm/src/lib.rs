@@ -8,7 +8,6 @@
 //! ```
 
 mod design;
-mod design_parser;
 mod design_writer;
 mod error;
 mod files;
@@ -24,7 +23,6 @@ pub use design::{
     Prohibit, ProhibitKind, Route, RouteStart, Setting, SettingValue, Span, Step, Version,
     WireName,
 };
-pub use design_parser::parse_design;
 pub use error::{ParseError, ValidationError};
 pub use files::{Files, ImportPlace, LoadError, LoadFault, with_line_feeds};
 pub use model::{Address, Annotation, Line, SetFeature, Value, ValueFormat};

@@ -324,14 +324,6 @@ class Design:
     files: tuple[Path, ...] = field(default=(), compare=False)
     calls: tuple[Call, ...] = field(default=(), compare=False)
 
-    def to_string(self) -> str:
-        """Return the text of a design of FASM or FASM++ version 1.
-
-        The ``inpin`` statements of a net are before its ``pip`` statements. Raises
-        FasmValidationError for version 2, which :func:`write_design` writes.
-        """
-        return _native.design_to_str(self)
-
 
 @dataclass(frozen=True, slots=True)
 class WrittenDesign:
@@ -345,28 +337,12 @@ class WrittenDesign:
     renamed: tuple[tuple[str, str], ...]
 
 
-def parse_design(text: str) -> Design:
-    """Parse FASM or FASM++ version 1.
-
-    Raises FasmSyntaxError or FasmValidationError. A text of version 2 needs a device,
-    so only :func:`load_design` reads it.
-    """
-    design = _native.parse_design(text)
-    logger.debug("Parsed {} FASM++ item(s)", len(design.items))
-    return design
-
-
-def parse_design_file(path: Path) -> Design:
-    """Parse one UTF-8 file as :func:`parse_design` does."""
-    return parse_design(path.read_text(encoding="utf-8"))
-
-
 def load_design(path: Path, *, device: Device) -> Design:
-    """Read a FASM or FASM++ file of any version.
+    """Read a FASM or FASM++ file.
 
-    A program of version 2 and the files that it imports are evaluated on ``device``.
-    Its gaps stay open. Raises :class:`~fasm_toolkit.DesignError` with each fault of the
-    program, :class:`FasmLoadError`, or as :func:`parse_design` does.
+    A program and the files that it imports are evaluated on ``device``. Its gaps stay
+    open. Raises :class:`~fasm_toolkit.DesignError` with each fault of the program,
+    FasmLoadError, FasmSyntaxError or FasmValidationError.
     """
     design = _native.load_design(path, device=device)
     logger.debug("Loaded {} FASM++ item(s)", len(design.items))
@@ -374,10 +350,10 @@ def load_design(path: Path, *, device: Device) -> Design:
 
 
 def write_design(design: Design, *, device: Device) -> WrittenDesign:
-    """Return ``design`` in the language of its version, FASM included.
+    """Return the text of ``design``, which is FASM if it has only lines and no header.
 
-    The text of version 2 has no comments. :func:`load_design` gives the same design
-    back. Raises :class:`~fasm_toolkit.DesignError` for a name that ``device`` lacks.
+    The text of FASM++ has no comments. :func:`load_design` gives the same design back.
+    Raises :class:`~fasm_toolkit.DesignError` for a name that ``device`` lacks.
     """
     text, renamed = _native.write_design(design, device=device)
     return WrittenDesign(text=text, renamed=tuple(renamed))

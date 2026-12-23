@@ -18,7 +18,6 @@ mod common;
 use common::names::{COLUMN, Names, ROW, SOURCE_FIRST, TWO_TILE};
 
 const HEAD: &str = "design d for \"PART\"\n\n";
-const HEAD_1: &str = "fasmpp 1\ndesign \"d\" part \"PART\"\n";
 
 /// A Bel with a value of `CLOCK` that it does not have.
 const WRONG: &str = "MIX_SITE { CLOCK = BLUE }\n";
@@ -199,8 +198,6 @@ fn labels(found: &Value) -> Vec<&str> {
 #[case::missing_file(format!("{HEAD}§import \"none.fasmpp\"§\n"), "load", 1)]
 #[case::file_that_imports_itself(format!("{HEAD}§import \"main.fasmpp\"§\n"), "load", 1)]
 #[case::gap(format!("{HEAD}§PAD_SITE.Z ~> TILE/MEET§\n"), "open-gap", 3)]
-#[case::version_1_syntax("fasmpp 1\ndesign \"d\" part \"PART\"\ninst §x§\n".to_owned(), "syntax", 1)]
-#[case::version_1_statement("fasmpp 1\ndesign \"d\" part \"PART\"\n§inst \"p\" MIX at PAD_SITE {§\n}\n".to_owned(), "wrong-site-type", 1)]
 #[case::plain_fasm("§TILE.NONE§\n".to_owned(), "unknown-feature", 1)]
 fn a_fault_is_at_its_place(
     #[values(TWO_TILE, SOURCE_FIRST)] fabric: Names,
@@ -470,17 +467,6 @@ fn a_name_of_the_device_or_the_library_has_no_definition(
 }
 
 #[rstest]
-fn a_pin_of_version_1_leads_to_its_instance(#[values(TWO_TILE, SOURCE_FIRST)] fabric: Names) {
-    let mut editor = Editor::on(&fabric);
-    let marked = "inst §\"m\"§ MIX at MIX_SITE {\n}\nnet \"n\" {\n  outpin \"m\" O\n}\n";
-    let (text, expected) = range(&fabric.fill(&format!("{HEAD_1}{marked}")));
-    let marked = text.replace("outpin \"m", "outpin \"§m");
-    let found = editor.ask_at("main.fasmpp", &marked, "textDocument/definition");
-    assert_eq!(found["range"], expected);
-    editor.stop();
-}
-
-#[rstest]
 #[case::in_the_text("p§ad.Z ~> TILE/MEET\n", "§pad§ = PAD_SITE")]
 #[case::in_the_evaluation("u.q§ ~> TILE/MEET\n", "§q§ = MIX_SITE.O")]
 fn a_definition_moves_with_the_text(
@@ -579,25 +565,13 @@ fn hover_tells_the_type_and_the_value(
     "PAD_SITE.Z -> TILE/PAD_OUT -> §TWIN0\n",
     "PIP `TILE/PAD_OUT -> TWIN0` has no features, because it is a permanent connection"
 )]
-#[case::version_1_site(
-    "inst \"m\" MIX at §MIX_SITE {\n}\n",
-    "Site `MIX_SITE` of type `MIX`, in tile `TILE` of type `KIND`"
-)]
-#[case::version_1_pip(
-    "net \"n\" {\n  pip TILE TWIN0 -> §MEET\n}\n",
-    "PIP `TILE TWIN0 -> MEET`\n\n```fasm\nTILE.TWIN0>MEET\n```"
-)]
 fn hover_tells_what_the_device_has(
     #[values(TWO_TILE, SOURCE_FIRST)] fabric: Names,
     #[case] marked: &str,
     #[case] expected: &str,
 ) {
-    let head = match marked.contains('"') {
-        true => HEAD_1,
-        false => HEAD,
-    };
     let mut editor = Editor::on(&fabric);
-    let marked = fabric.fill(&format!("{head}{marked}"));
+    let marked = fabric.fill(&format!("{HEAD}{marked}"));
     let found = editor.ask_at("main.fasmpp", &marked, "textDocument/hover");
     let value = found["contents"]["value"].as_str().unwrap();
     let expected = fabric.fill(expected);
@@ -727,28 +701,6 @@ fn completion_tells_what_an_item_is(
 }
 
 #[rstest]
-#[case::site("inst \"x\" MIX at MIX_SITE§", "MIX_SITE")]
-#[case::pin(
-    "inst \"p\" PAD at PAD_SITE {\n}\nnet \"n\" {\n  outpin \"p\" §",
-    "D Z"
-)]
-#[case::other_place("inst \"x\" §", "")]
-fn completion_knows_version_1(
-    #[values(TWO_TILE, SOURCE_FIRST)] fabric: Names,
-    #[case] marked: &str,
-    #[case] expected: &str,
-) {
-    let mut editor = Editor::on(&fabric);
-    let marked = fabric.fill(&format!("{HEAD_1}{marked}\n"));
-    let found = editor.ask_at("main.fasmpp", &marked, "textDocument/completion");
-    assert_eq!(
-        labels(&found),
-        fabric.fill(expected).split_whitespace().collect::<Vec<_>>()
-    );
-    editor.stop();
-}
-
-#[rstest]
 #[case::other_spaces(
     HEAD,
     "mix   = MIX_SITE  { CLOCK=RISING } # é\n",
@@ -756,11 +708,7 @@ fn completion_knows_version_1(
 )]
 #[case::already_formatted(HEAD, "mix = MIX_SITE {}\n", "mix = MIX_SITE {}\n")]
 #[case::syntax_fault(HEAD, "inst   mix\n", "inst   mix\n")]
-#[case::version_1(
-    HEAD_1,
-    "inst   \"m\" MIX at MIX_SITE {\n}\n",
-    "inst \"m\" MIX at MIX_SITE {\n}\n"
-)]
+#[case::fasm("", "A.B  =  1 # é\n\nC\n", "A.B = 1 # é\nC\n")]
 fn format_gives_the_text_of_the_writer(
     #[values(TWO_TILE, SOURCE_FIRST)] fabric: Names,
     #[case] head: &str,

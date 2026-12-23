@@ -1,7 +1,5 @@
 use crate::look_up::{LastProgram, Place, Words};
 use crate::outline::Role;
-use crate::version1::{Found, Lines};
-use fasm::Version;
 use fasm_device::{
     Device, LIBRARY, NameMeaning, NameUse, NamedValue, PinDirection, PipId, PipKind, Setting,
     SettingKind, SiteId, Subject,
@@ -16,8 +14,8 @@ fn code(language: &str, text: &str) -> String {
     format!("```{language}\n{text}\n```")
 }
 
-fn pip_text(device: &Device, pip: PipId, version: Version) -> String {
-    let name = format!("PIP `{}`", device.pip_name(pip).text(version));
+fn pip_text(device: &Device, pip: PipId) -> String {
+    let name = format!("PIP `{}`", device.pip_name(pip).text(fasm::Version::V2));
     let features = match device.configuration(pip) {
         Ok(features) => features,
         Err(unsupported) => return format!("{name}: {unsupported}"),
@@ -35,14 +33,10 @@ fn pip_text(device: &Device, pip: PipId, version: Version) -> String {
     format!("{name}\n\n{}", code("fasm", &features.join("\n")))
 }
 
-fn site_text(device: &Device, site: SiteId, version: Version) -> String {
+fn site_text(device: &Device, site: SiteId) -> String {
     let tile = device.site_tile(site);
-    let name = match version {
-        Version::V1 => "Site",
-        Version::V2 => "Bel",
-    };
     format!(
-        "{name} `{}` of type `{}`, in tile `{}` of type `{}`",
+        "Bel `{}` of type `{}`, in tile `{}` of type `{}`",
         device.site_name(site),
         device.site_type(site),
         device.tile_name(tile),
@@ -78,7 +72,7 @@ fn bel_text(device: &Device, bel: SiteId) -> String {
         .iter()
         .map(|setting| setting.name.clone());
     let parts = [
-        Some(site_text(device, bel, Version::V2)),
+        Some(site_text(device, bel)),
         names_text("Inputs", pins(PinDirection::Input)),
         names_text("Outputs", pins(PinDirection::Output)),
         names_text("LUT outputs", outputs),
@@ -122,7 +116,7 @@ fn subject_text(device: &Device, subject: &Subject) -> Option<String> {
             Some(parts.into_iter().flatten().collect::<Vec<_>>().join("\n\n"))
         }
         Subject::Bel(bel) => Some(bel_text(device, *bel)),
-        Subject::Pip(pip) => Some(pip_text(device, *pip, Version::V2)),
+        Subject::Pip(pip) => Some(pip_text(device, *pip)),
         Subject::Pin(pin) => {
             let direction = match pin.direction {
                 PinDirection::Input => "Input",
@@ -161,7 +155,7 @@ fn setting_text(device: &Device, meaning: &NameMeaning) -> Option<String> {
             let inputs = known.inputs.iter().cloned();
             names_text(&format!("Output `{output}` of LUT `{lut}`, inputs"), inputs)
         }
-        NameMeaning::Way(pip) => Some(pip_text(device, *pip, Version::V2)),
+        NameMeaning::Way(pip) => Some(pip_text(device, *pip)),
     }
 }
 
@@ -243,10 +237,7 @@ fn name_text(
 
 impl Place {
     pub(crate) fn hover(&self, device: &Device) -> Option<Hover> {
-        let (text, bytes) = match self.is_program() {
-            true => self.hover_of_name(device)?,
-            false => self.hover_of_line(device)?,
-        };
+        let (text, bytes) = self.hover_of_name(device)?;
         Some(Hover {
             contents: HoverContents::Markup(MarkupContent {
                 kind: MarkupKind::Markdown,
@@ -254,20 +245,6 @@ impl Place {
             }),
             range: Some(self.text.range(&bytes, self.encoding)),
         })
-    }
-
-    fn hover_of_line(&self, device: &Device) -> Option<(String, Range<usize>)> {
-        let (found, bytes) = Lines::new(self.text.as_ref()).found(device, self.byte())?;
-        let text = match found {
-            Found::Site(site) => site_text(device, site, Version::V1),
-            Found::Pip([tile, source, destination]) => {
-                let tile = device.tile(&tile).ok()?;
-                let source = device.wire(tile, &source).ok()?;
-                let destination = device.wire(tile, &destination).ok()?;
-                pip_text(device, device.pip(source, destination).ok()?, Version::V1)
-            }
-        };
-        Some((text, bytes))
     }
 
     fn hover_of_name(&self, device: &Device) -> Option<(String, Range<usize>)> {

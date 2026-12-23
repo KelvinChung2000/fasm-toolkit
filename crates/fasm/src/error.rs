@@ -1,4 +1,3 @@
-use crate::design::Version;
 use num_bigint::BigUint;
 use thiserror::Error;
 
@@ -37,18 +36,6 @@ pub enum ValidationError {
     NumberTooWide { value: BigUint, width: u64 },
     #[error("a plain decimal cannot declare the width {width}. Use a format with a radix")]
     PlainWithWidth { width: u64 },
-    #[error(
-        "FASM++ version {version} is not supported, only {} and {}",
-        Version::V1,
-        Version::V2
-    )]
-    UnsupportedVersion { version: String },
-    #[error(
-        "a design of FASM++ version {} needs a device. Read the file with \
-         `load_design(path, device)`",
-        Version::V2
-    )]
-    NeedsDevice,
     #[error(
         "the text has {bytes} bytes, but a FASM++ file has at most {}. Split it with `import`",
         u32::MAX

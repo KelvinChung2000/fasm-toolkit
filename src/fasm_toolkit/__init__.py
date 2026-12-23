@@ -28,8 +28,6 @@ from fasm_toolkit.design import (
     Version,
     WrittenDesign,
     load_design,
-    parse_design,
-    parse_design_file,
     write_design,
 )
 from fasm_toolkit.device import (
@@ -142,8 +140,6 @@ __all__ = [
     "load_design",
     "merge_features",
     "occupy",
-    "parse_design",
-    "parse_design_file",
     "parse_file",
     "parse_string",
     "route_design",

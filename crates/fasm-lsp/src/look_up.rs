@@ -2,7 +2,6 @@ use crate::files::{Documents, Source, uri};
 use crate::outline::{Definition, Outline, Role, Word, last_value, plain};
 use crate::text::{Difference, Encoding, Text};
 use crate::tree::Tree;
-use crate::version1::Lines;
 use fasm::FileId;
 use fasm::language::{Expression, LoadedProgram, TextRange, Token};
 use fasm_device::{Device, Reachable, SiteId, SitePin, Subject, name_at, names_at};
@@ -176,10 +175,6 @@ impl Place {
         self.text.byte(self.position, self.encoding)
     }
 
-    pub(crate) fn is_program(&self) -> bool {
-        fasm::is_program(self.text.as_ref())
-    }
-
     pub(crate) fn last_program(&self) -> Option<LastProgram<'_>> {
         let tree = self.tree.as_deref()?;
         Some(LastProgram {
@@ -199,10 +194,6 @@ impl Place {
     }
 
     pub(crate) fn definition(&self, device: Option<&Device>) -> Option<Location> {
-        if !self.is_program() {
-            let found = Lines::new(self.text.as_ref()).definition(self.byte())?;
-            return Some(self.location_here(&found));
-        }
         let words = self.words(device);
         let (place, word) = words.outline.word_at(words.byte)?;
         if let Some(definition) = words.outline.definition_of(word) {

@@ -584,10 +584,10 @@ fn faulty_route_on_one_fabric(#[case] design: &str, #[case] fault: &str, #[case]
 fn deep_equation_compiles(#[values(TWO_TILE, SOURCE_FIRST)] fabric: Names) {
     let mut design = fabric.design(&mix("TABLE.LOW = I0"));
     let Item::Instance(instance) = &mut design.items[0] else {
-        panic!("{design}")
+        panic!("{design:?}")
     };
     let InstanceStatement::Lut(lut) = &mut instance.statements[0] else {
-        panic!("{design}")
+        panic!("{design:?}")
     };
     lut.function = (0..10_000).fold(lut.function.clone(), |function, _| {
         Expression::Not(Box::new(function))
@@ -614,10 +614,10 @@ fn route_occupies_the_nodes_it_reaches(#[values(TWO_TILE, SOURCE_FIRST)] fabric:
 fn step_without_a_tile_is_a_fault(#[values(TWO_TILE, SOURCE_FIRST)] fabric: Names) {
     let mut design = fabric.design(&net("pad.Z -> TILE/TAP"));
     let Item::Net(net) = &mut design.items[1] else {
-        panic!("{design}")
+        panic!("{design:?}")
     };
     let Some(NetStatementKind::Route(route)) = &mut net.statements[0].kind else {
-        panic!("{design}")
+        panic!("{design:?}")
     };
     route.hops[0].step = Step::Wire {
         tile: None,

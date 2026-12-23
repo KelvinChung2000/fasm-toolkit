@@ -1,7 +1,8 @@
-use crate::design::Number;
+use crate::design::{FileId, LineStatement, Number, Span};
 use crate::error::{ParseError, ValidationError};
 use crate::model::{Address, Annotation, Line, SetFeature, Value, ValueFormat, unescaped};
 use num_bigint::BigUint;
+use std::ops::Range;
 use winnow::ascii::{line_ending, space0};
 use winnow::combinator::{
     alt, cut_err, delimited, eof, opt, preceded, repeat, separated, terminated,
@@ -362,17 +363,50 @@ pub(crate) fn parse_line(rest: &mut &str, number: usize) -> Result<Line, ParseEr
     })
 }
 
+/// The lines of FASM in `text` that are not blank, each with its number and its bytes.
+fn numbered_lines(
+    text: &str,
+) -> impl Iterator<Item = Result<(Line, usize, Range<usize>), ParseError>> {
+    let mut rest = text;
+    let mut number = 0;
+    std::iter::from_fn(move || {
+        while !rest.is_empty() {
+            let start = rest;
+            number += 1;
+            let line = match parse_line(&mut rest, number) {
+                Ok(line) if line.is_blank() => continue,
+                Ok(line) => line,
+                Err(error) => return Some(Err(error)),
+            };
+            let written = &start[..start.len() - rest.len()];
+            let content = written.trim_start_matches([' ', '\t']);
+            let first = text.len() - rest.len() - content.len();
+            return Some(Ok((line, number, first..first + content.trim_end().len())));
+        }
+        None
+    })
+}
+
 /// Parses FASM text and leaves out blank lines. Returns the first fault in the text.
 pub fn parse(text: &str) -> Result<Vec<Line>, ParseError> {
-    let mut rest = text;
-    let mut lines = Vec::new();
-    let mut number = 0;
-    while !rest.is_empty() {
-        number += 1;
-        let line = parse_line(&mut rest, number)?;
-        if !line.is_blank() {
-            lines.push(line);
-        }
-    }
-    Ok(lines)
+    let lines = numbered_lines(text);
+    lines.map(|found| Ok(found?.0)).collect()
+}
+
+/// Does the same as [`parse`], and gives each line its place.
+pub(crate) fn parse_lines(text: &str) -> Result<Vec<LineStatement>, ParseError> {
+    check_length(text)?;
+    let offset = |bytes| u32::try_from(bytes).expect("the text has at most `u32::MAX` bytes");
+    let statement = |(line, number, bytes): (Line, usize, Range<usize>)| LineStatement {
+        line,
+        span: Some(Span {
+            line: offset(number),
+            bytes: Some(offset(bytes.start)..offset(bytes.end)),
+            file: FileId::MAIN,
+            via: None,
+        }),
+    };
+    numbered_lines(text)
+        .map(|found| found.map(statement))
+        .collect()
 }

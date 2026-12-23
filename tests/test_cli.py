@@ -21,12 +21,6 @@ def _write(tmp_path: Path, text: str) -> Path:
     [
         ("a[3:0]   =   4'b1010\n", "a[3:0] = 4'b1010\n"),
         (
-            'fasmpp 1 # a\ndesign "d" part "p"# b\nnet "n"{\n outpin "i" O\n'
-            ' pip T A->B # c\n\n inpin "j" I\n} # d\n',
-            'fasmpp 1 # a\ndesign "d" part "p" # b\n\nnet "n" {\n  outpin "i" O\n'
-            '  inpin "j" I\n  pip T A -> B # c\n} # d\n',
-        ),
-        (
             'design d for "p"\ni= X {\n A="O6" # a\n # b\n} # c\n'
             "n=[i.O->T/A->T/B , 1'b0~>i.D]\nprohibit( region(T,U) )\n",
             'design d for "p"\n\ni = X {\n  A = "O6" # a\n  # b\n} # c\n'
@@ -42,7 +36,7 @@ def _write(tmp_path: Path, text: str) -> Path:
             "      p[i - 1].q ~> p[i].d\n    }\n  }\n} # e\n",
         ),
     ],
-    ids=["FASM", "version 1", "version 2", "program"],
+    ids=["FASM", "statements", "macro"],
 )
 def test_format_command(tmp_path: Path, text: str, formatted: str) -> None:
     file = _write(tmp_path, text)

@@ -17,7 +17,7 @@ impl Tree {
     /// `sources` has each file by the path that the program writes.
     pub(crate) fn new(syntax: Syntax, main: &Path, mut sources: HashMap<PathBuf, Source>) -> Self {
         let paths = match &syntax {
-            Syntax::Design(_) => vec![main.to_owned()],
+            Syntax::Fasm(_) => vec![main.to_owned()],
             Syntax::Program(program) => {
                 let paths = program.files().iter().map(|file| file.path.clone());
                 paths
@@ -33,10 +33,10 @@ impl Tree {
         Self { syntax, sources }
     }
 
-    /// The program, if the file is of version 2.
+    /// The program, if the file has one.
     pub(crate) fn program(&self) -> Option<&LoadedProgram> {
         match &self.syntax {
-            Syntax::Design(_) => None,
+            Syntax::Fasm(_) => None,
             Syntax::Program(program) => Some(program),
         }
     }
@@ -59,7 +59,7 @@ impl Tree {
 
     pub(crate) fn diagnose(&self, device: &Device) -> Vec<Diagnostic> {
         match &self.syntax {
-            Syntax::Design(design) => diagnose(design, device),
+            Syntax::Fasm(design) => diagnose(design, device),
             Syntax::Program(program) => match evaluate(program, device) {
                 Ok(design) => diagnose(&design, device),
                 Err(DesignError { diagnostics }) => diagnostics,

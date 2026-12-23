@@ -45,7 +45,7 @@
 
 ```{eval-rst}
 .. automodule:: fasm_toolkit.design
-   :members: Design, Version, Header, Instance, Setting, Number, Lut, Input, Not, And, Xor, Or, Net, NetStatement, Outpin, Inpin, Pin, Route, Hop, Link, WireName, WireStep, Through, Prohibit, Region, Call, WrittenDesign, load_design, parse_design, parse_design_file, write_design
+   :members: Design, Version, Header, Instance, Setting, Number, Lut, Input, Not, And, Xor, Or, Net, NetStatement, Outpin, Inpin, Pin, Route, Hop, Link, WireName, WireStep, Through, Prohibit, Region, Call, WrittenDesign, load_design, write_design
 
 .. autofunction:: fasm_toolkit.compile_design
 

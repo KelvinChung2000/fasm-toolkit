@@ -406,12 +406,6 @@ pub enum Fault {
         Code(.0)
     )]
     UnwritableHdlName(String),
-    #[error(
-        "the design has no header. Start it with `fasmpp {}` and a `design` line, or lift it if \
-         it is the FASM of nextpnr",
-        Version::V1
-    )]
-    NoHeader,
     #[error("the design targets {design}, but the device {}", served(.parts))]
     WrongPart { design: String, parts: Vec<String> },
     #[error(transparent)]
@@ -647,7 +641,6 @@ impl Fault {
             Self::BusGap { .. } => "bus-gap",
             Self::MixedBus { .. } => "mixed-bus",
             Self::UnwritableHdlName(_) => "unwritable-hdl-name",
-            Self::NoHeader => "no-header",
             Self::WrongPart { .. } => "wrong-part",
             Self::Device(error) => error.code(),
             Self::Program(fault) => fault.code(),

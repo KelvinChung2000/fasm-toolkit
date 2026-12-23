@@ -7,9 +7,7 @@ mod device;
 mod tools;
 
 use convert::{LineTypes, read_annotation, read_feature, read_line, tuple};
-use design::DesignTypes;
-use fasm::{Line, LoadError, LoadFault, ParseError, Value, Version};
-use fasm_device::Fault;
+use fasm::{Line, LoadError, LoadFault, ParseError, Value};
 use num_bigint::BigUint;
 use pyo3::prelude::*;
 use pyo3::types::PyTuple;
@@ -31,7 +29,7 @@ fn parse_error_with(error: &ParseError, text: &str) -> PyErr {
     }
 }
 
-/// A fault in the text of the main file has the same message as that of [`parse_design`].
+/// A fault in the text of the main file has the same message as that of [`parse`].
 fn load_error(error: LoadError) -> PyErr {
     let text = error.to_string();
     match error.fault {
@@ -105,36 +103,10 @@ fn lines_to_str(lines: &Bound<'_, PyAny>, canonical: bool) -> PyResult<String> {
     }))
 }
 
-/// Parse FASM++ text to a design.
-#[pyfunction]
-fn parse_design<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyAny>> {
-    let design = py
-        .detach(|| fasm::parse_design(text))
-        .map_err(parse_error)?;
-    DesignTypes::load(py)?.design(&design)
-}
-
 /// Return the text of a FASM or FASM++ file with normal white space.
 #[pyfunction]
 fn format_text(py: Python<'_>, text: &str) -> PyResult<String> {
     py.detach(|| fasm::format(text)).map_err(parse_error)
-}
-
-/// Write a design of FASM or FASM++ version 1 as text.
-#[pyfunction]
-fn design_to_str(design: &Bound<'_, PyAny>) -> PyResult<String> {
-    let design = DesignTypes::load(design.py())?.read_design(design)?;
-    if design.version() == Version::V2 {
-        return Err(FasmValidationError::new_err(
-            "a design of FASM++ version 2 needs a device. Write it with \
-             `write_design(design, device=device)`",
-        ));
-    }
-    if let Some((statement, _)) = design.newer_parts().next() {
-        let fault = Fault::NeedsVersion2 { statement };
-        return Err(FasmValidationError::new_err(fault.to_string()));
-    }
-    Ok(design.to_string())
 }
 
 #[pymodule]
@@ -145,9 +117,7 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(annotation_to_str, module)?)?;
     module.add_function(wrap_pyfunction!(line_to_str, module)?)?;
     module.add_function(wrap_pyfunction!(lines_to_str, module)?)?;
-    module.add_function(wrap_pyfunction!(parse_design, module)?)?;
     module.add_function(wrap_pyfunction!(format_text, module)?)?;
-    module.add_function(wrap_pyfunction!(design_to_str, module)?)?;
     module.add_function(wrap_pyfunction!(chipdb::add_fasm_names, module)?)?;
     tools::register(module)?;
     Ok(())

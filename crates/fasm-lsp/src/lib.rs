@@ -10,10 +10,10 @@ mod highlight;
 mod hover;
 mod look_up;
 mod outline;
+mod plain;
 mod server;
 mod text;
 mod tree;
-mod version1;
 mod worker;
 
 pub use server::{ServerError, run, serve};

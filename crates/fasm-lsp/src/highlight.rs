@@ -1,6 +1,6 @@
 use crate::outline::{Outline, Role};
+use crate::plain;
 use crate::text::{Encoding, Text};
-use crate::version1;
 use fasm_device::Device;
 use ls_types::{
     SemanticToken, SemanticTokenModifier, SemanticTokenType, SemanticTokens,
@@ -85,7 +85,7 @@ pub(crate) fn highlight(
     let written = text.as_ref();
     let words = match fasm::is_program(written) {
         true => Outline::of(written, device).words,
-        false => version1::words(written),
+        false => plain::words(written),
     };
     let mut data = Vec::with_capacity(words.len());
     let (mut last_line, mut line_start, mut last_start) = (0, 0, 0);

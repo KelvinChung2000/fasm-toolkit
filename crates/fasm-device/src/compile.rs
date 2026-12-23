@@ -571,16 +571,7 @@ fn compile_to(
 }
 
 /// The faults that [`compile`] fails with, sorted as in [`DesignError`].
-///
-/// A design without a header is plain FASM, so it is a fault if it has more than lines.
 pub fn diagnose(design: &Design, device: &Device) -> Vec<Diagnostic> {
-    let is_plain = design
-        .items
-        .iter()
-        .all(|item| matches!(item, Item::Line(_)));
-    if design.header.is_none() && !is_plain {
-        return DesignError::from(Fault::NoHeader).diagnostics;
-    }
     match compile_to(design, device, drop) {
         Ok(()) => Vec::new(),
         Err(DesignError { diagnostics }) => diagnostics,

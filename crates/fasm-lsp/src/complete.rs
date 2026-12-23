@@ -1,7 +1,6 @@
 use crate::hover::{option_text, setting_values};
 use crate::look_up::{LastProgram, Place, Words, bel_name};
 use crate::outline::{BlockKind, Outline, Role, last_value};
-use crate::version1::{Lines, Wanted};
 use fasm::Link;
 use fasm::language::{Name, Token, TokenKind, parse_expression};
 use fasm_device::{
@@ -500,10 +499,7 @@ impl Context<'_> {
 
 impl Place {
     pub(crate) fn completions(&self, device: &Device) -> Option<CompletionList> {
-        let (mut found, typed) = match self.is_program() {
-            true => self.completions_of_name(device)?,
-            false => self.completions_of_line(device)?,
-        };
+        let (mut found, typed) = self.completions_of_name(device)?;
         let range = self.text.range(&typed, self.encoding);
         let typed = &self.text.as_ref()[typed];
         found.retain(|candidate| candidate.text.contains(typed));
@@ -517,25 +513,6 @@ impl Place {
             is_incomplete,
             items: items.collect(),
         })
-    }
-
-    fn completions_of_line(&self, device: &Device) -> Option<(Vec<Candidate>, Range<usize>)> {
-        let (wanted, typed) = Lines::new(self.text.as_ref()).wanted(device, self.byte())?;
-        let found = match wanted {
-            Wanted::PinOf(site) => pins(device, site),
-            Wanted::Site(kind) => {
-                let sites = device
-                    .sites()
-                    .filter(|site| device.site_type(*site) == kind);
-                let candidate = |site| {
-                    let name = device.site_name(site);
-                    Candidate::new(name, CompletionItemKind::VALUE, Rank::Special)
-                        .with(device.tile_name(device.site_tile(site)))
-                };
-                sites.map(candidate).collect()
-            }
-        };
-        Some((found, typed))
     }
 
     fn completions_of_name(&self, device: &Device) -> Option<(Vec<Candidate>, Range<usize>)> {

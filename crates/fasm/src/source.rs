@@ -1,18 +1,17 @@
-use crate::design::{Design, FileId};
-use crate::design_parser::parse_design;
+use crate::design::{Design, FileId, Item};
 use crate::error::ParseError;
 use crate::files::{Files, LoadError, LoadFault, with_line_feeds};
 use crate::language::{LoadedProgram, load_imports, parse_program};
-use crate::parser::is_program;
+use crate::parser::{is_program, parse, parse_lines};
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
 /// What a FASM or FASM++ file has.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Source {
-    /// Lines of FASM, or a design of version 1.
-    Design(Design),
-    /// A program of version 2, with the files that it imports. It needs a device to be a design.
+    /// Lines of FASM, which are a design without a header.
+    Fasm(Design),
+    /// A program, with the files that it imports. It needs a device to be a design.
     Program(LoadedProgram),
 }
 
@@ -20,7 +19,10 @@ pub enum Source {
 pub fn format(text: &str) -> Result<String, ParseError> {
     match is_program(text) {
         true => Ok(parse_program(text, FileId::MAIN)?.to_string()),
-        false => Ok(parse_design(text)?.to_string()),
+        false => Ok(parse(text)?
+            .iter()
+            .map(|line| format!("{line}\n"))
+            .collect()),
     }
 }
 
@@ -53,10 +55,11 @@ pub fn load_source_from(path: &Path, mut files: impl Files) -> Result<Source, Lo
     };
     let text = files.text(path).map_err(|error| failed(error.into()))?;
     if !is_program(text.as_ref()) {
-        let design = parse_design(text.as_ref());
-        return design
-            .map(Source::Design)
-            .map_err(|error| failed(error.into()));
+        let lines = parse_lines(text.as_ref()).map_err(|error| failed(error.into()))?;
+        return Ok(Source::Fasm(Design {
+            items: lines.into_iter().map(Item::Line).collect(),
+            ..Design::default()
+        }));
     }
     let program = parse_program(text.as_ref(), FileId::MAIN);
     let program = program.map_err(|error| failed(error.into()))?;
