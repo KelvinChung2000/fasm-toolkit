@@ -243,30 +243,7 @@ impl<'a> Evaluator<'a> {
         let range = postfix.start.range.through(step.range);
         let owner = || before_step(postfix, index);
         match (&step.value, from) {
-            (Step::Field(name), Value::Loc(tile)) => {
-                let bel = library::bel_of(device, tile, name.as_str());
-                self.reporting(range, bel).map(Value::Bel)
-            }
-            (Step::Field(name), Value::Bel(bel)) => {
-                let pin = library::pin_of(device, bel, name.as_str());
-                self.reporting(range, pin)
-            }
-            (Step::Field(name), Value::Instance(instance)) => {
-                let owner = || format!("instance {}", Code(&owner()));
-                self.field(instance.names.part(name.as_str()), name, owner, range)
-            }
-            (Step::Field(name), Value::Import(module)) => {
-                let part = self.modules[module.0].part(name.as_str());
-                self.field(part, name, || format!("file {}", Code(&owner())), range)
-            }
-            (Step::Field(name), Value::Group(group)) => {
-                self.group_part(&group, Key::Field(name.as_str()), owner, range)
-            }
-            (Step::Field(name), other) => {
-                let name = name.to_string();
-                let kinds = &[Kind::Loc, Kind::Bel, Kind::Instance];
-                Err(self.wrong_type(range, Role::Field { name }, one(kinds), &other))
-            }
+            (Step::Field(name), from) => self.field(from, name, owner, range),
             (Step::Wire(name), Value::Loc(tile)) => {
                 let wire = library::wire_of(device, tile, name.as_str());
                 self.reporting(range, wire)
@@ -307,18 +284,41 @@ impl<'a> Evaluator<'a> {
         }
     }
 
+    /// The part of `from` called `name`.
     fn field(
         &mut self,
-        part: Result<Value<'a>, Option<Vec<String>>>,
+        from: Value<'a>,
         name: &'a Name,
         owner: impl FnOnce() -> String,
         range: TextRange,
     ) -> Evaluated<Value<'a>> {
+        let device = self.device;
+        let text = name.as_str();
+        let (part, kind) = match from {
+            Value::Loc(tile) => {
+                let bel = library::bel_of(device, tile, text);
+                return self.reporting(range, bel).map(Value::Bel);
+            }
+            Value::Bel(bel) => {
+                let pin = library::pin_of(device, bel, text);
+                return self.reporting(range, pin);
+            }
+            Value::Group(group) => {
+                return self.group_part(&group, Key::Field(text), owner, range);
+            }
+            Value::Instance(instance) => (instance.names.part(text), "instance"),
+            Value::Import(module) => (self.modules[module.0].part(text), "file"),
+            other => {
+                let name = name.to_string();
+                let kinds = &[Kind::Loc, Kind::Bel, Kind::Instance];
+                return Err(self.wrong_type(range, Role::Field { name }, one(kinds), &other));
+            }
+        };
         part.map_err(|known| match known {
             None => Reported,
             Some(known) => {
-                let owner = owner();
-                let name = name.as_str().to_owned();
+                let owner = format!("{kind} {}", Code(&owner()));
+                let name = text.to_owned();
                 self.report(range, ProgramFault::UnknownField { owner, name, known })
             }
         })
