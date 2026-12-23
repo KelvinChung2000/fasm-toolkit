@@ -1,9 +1,9 @@
 use crate::hover::{option_text, setting_values};
-use crate::look_up::{LastProgram, Place, Words, bel_name, expression};
+use crate::look_up::{LastProgram, Place, Words, bel_name};
 use crate::outline::{BlockKind, Outline, Role, last_value};
 use crate::version1::{Lines, Wanted};
 use fasm::Link;
-use fasm::language::{Name, Token, TokenKind};
+use fasm::language::{Name, Token, TokenKind, parse_expression};
 use fasm_device::{
     Device, LIBRARY, NamedValue, PinDirection, Reachable, SettingKind, SiteId, Subject, TileId,
     WireId,
@@ -239,10 +239,10 @@ impl Context<'_> {
 
     /// What `value` is at this place, or what it is as far as the text alone tells.
     fn value(&self, value: &str) -> Option<Reachable> {
-        let evaluated = self
-            .last
-            .as_ref()
-            .and_then(|last| last.reach(self.device, self.words.byte, Some(&expression(value)?)));
+        let evaluated = self.last.as_ref().and_then(|last| {
+            let value = parse_expression(value).ok()?;
+            last.reach(self.device, self.words.byte, Some(&value))
+        });
         evaluated.or_else(|| {
             let subject = self.words.subject(self.device, value)?;
             Some(Reachable::PartsOf(NamedValue {

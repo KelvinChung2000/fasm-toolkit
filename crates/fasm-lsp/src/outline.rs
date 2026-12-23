@@ -46,10 +46,8 @@ pub(crate) enum Role {
 enum Shape {
     Loc,
     Bel,
-    Pin,
     Macro,
     Instance,
-    File,
     Other,
 }
 
@@ -465,7 +463,7 @@ impl<'t> Reader<'t> {
                 self.push(Role::String);
             }
             if self.keyword("as") {
-                self.define(Role::File, Shape::File);
+                self.define(Role::File, Shape::Other);
             }
         } else if is_in_config {
             self.entry();
@@ -893,7 +891,7 @@ impl<'t> Reader<'t> {
         let (role, shape) = match level.shape {
             _ if is_wire => (Role::Wire, Shape::Other),
             Some(Shape::Loc) => (Role::Bel, Shape::Bel),
-            Some(Shape::Bel) => (Role::Pin, Shape::Pin),
+            Some(Shape::Bel) => (Role::Pin, Shape::Other),
             _ if is_called => (Role::Macro, Shape::Macro),
             _ => (Role::Member, Shape::Other),
         };
@@ -925,7 +923,6 @@ impl<'t> Reader<'t> {
             let shape = match name {
                 "loc" => Shape::Loc,
                 "bel" => Shape::Bel,
-                "pin" => Shape::Pin,
                 _ => Shape::Other,
             };
             (Role::Library, shape)

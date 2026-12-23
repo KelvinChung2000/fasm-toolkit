@@ -4,7 +4,7 @@ use crate::text::{Difference, Encoding, Text};
 use crate::tree::Tree;
 use crate::version1::Lines;
 use fasm::FileId;
-use fasm::language::{Expression, LoadedProgram, TextRange, Token, parse_expression};
+use fasm::language::{Expression, LoadedProgram, TextRange, Token};
 use fasm_device::{Device, Reachable, SiteId, SitePin, Subject, name_at, names_at};
 use ls_types::{Location, Position};
 use std::ops::Range;
@@ -169,11 +169,6 @@ fn bel(device: &Device, text: &str) -> Option<SiteId> {
 /// The name of a Bel after that of its tile.
 pub(crate) fn bel_name(device: &Device, bel: SiteId) -> &str {
     (device.name_in_tile(bel)).unwrap_or_else(|| device.site_name(bel))
-}
-
-/// A value that the evaluator can read on its own.
-pub(crate) fn expression(value: &str) -> Option<Expression> {
-    parse_expression(value).ok()
 }
 
 impl Place {

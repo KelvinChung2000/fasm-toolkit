@@ -38,7 +38,7 @@ const MODIFIERS: [SemanticTokenModifier; 8] = [
 ];
 
 fn token_type(role: Role) -> (SemanticTokenType, Option<&'static str>) {
-    let (kind, modifier) = match role {
+    match role {
         Role::Keyword => (SemanticTokenType::KEYWORD, None),
         Role::Comment => (SemanticTokenType::COMMENT, None),
         Role::String => (SemanticTokenType::STRING, None),
@@ -62,8 +62,7 @@ fn token_type(role: Role) -> (SemanticTokenType, Option<&'static str>) {
         Role::Bel => (SemanticTokenType::STRUCT, None),
         Role::Option => (SemanticTokenType::ENUM_MEMBER, None),
         Role::Annotation => (SemanticTokenType::DECORATOR, None),
-    };
-    (kind, modifier)
+    }
 }
 
 pub(crate) fn options() -> SemanticTokensOptions {
