@@ -1,11 +1,11 @@
 use crate::device::FeatureId;
-use crate::fault::{Code, Faults, Location, Sources, settled, settled_but_open};
+use crate::fault::{Code, Faults, Sources, settled, settled_but_open};
 use crate::flat::{
     Annotations, Driver, FlatItem, FlatNet, HighInput, InstancePart, Placed, Placement, StartWire,
     flatten,
 };
 use crate::prepare::prepared;
-use crate::prohibit::{Prohibited, Prohibition};
+use crate::prohibit::Prohibited;
 use crate::words::{Claim, Words};
 use crate::{
     Constant, DesignError, Device, DeviceError, Diagnostic, Fault, NodeId, PipId, PipKind, SiteId,
@@ -164,7 +164,7 @@ impl<'a> Bits<'a> {
             faults.push(Fault::BitConflict {
                 feature: device.feature_full_name(feature.part),
                 other: device.feature_full_name(other.part),
-                other_place: other.span.map(|span| self.sources.locate(span)),
+                other_place: self.sources.place(other.span),
                 tile: device.tile_name(tile).to_owned(),
                 bit: bit.number,
             });
@@ -258,18 +258,13 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
         self.check_site(site, user, span);
     }
 
-    fn located(&self, prohibition: &Prohibition) -> Option<Location> {
-        let span = prohibition.span.as_ref();
-        span.map(|span| self.faults.sources.locate(span))
-    }
-
     /// Reports `site` if it is prohibited.
     fn check_site(&mut self, site: SiteId, user: impl Fn() -> String, span: Option<&Span>) {
         if let Some(prohibition) = self.occupancy.prohibited.of_site(site, self.device) {
             let fault = Fault::ProhibitedSite {
                 site: self.device.site_name(site).to_owned(),
                 user: user(),
-                place: self.located(prohibition),
+                place: self.faults.sources.place(prohibition.span.as_ref()),
             };
             self.faults.report(fault, span);
         }
@@ -284,7 +279,7 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
         let fault = Fault::ProhibitedWire {
             net: net.to_owned(),
             wire: self.device.wire_name(wire),
-            place: self.located(prohibition),
+            place: self.faults.sources.place(prohibition.span.as_ref()),
         };
         self.faults.report(fault, span);
         true
@@ -316,7 +311,7 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
                 let fault = Fault::ProhibitedPip {
                     net: net.name.to_owned(),
                     pip: device.pip_name(pip),
-                    place: self.located(prohibition),
+                    place: self.faults.sources.place(prohibition.span.as_ref()),
                 };
                 self.faults.report(fault, span);
             }

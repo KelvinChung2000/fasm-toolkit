@@ -1,12 +1,9 @@
 use crate::compile::{Arc, Bits, Checked, RoutedNet, pip_bits};
 use crate::fault::Sources;
 use crate::flat::{Driver, Placed, Placement, way_points};
-use crate::prohibit::Prohibition;
 use crate::route::{Search, Space};
 use crate::route_reader::{Hop, Position};
-use crate::{
-    Constant, Device, Location, NodeId, Obstacle, Occupancy, PipId, PipKind, WireDriver, WireId,
-};
+use crate::{Constant, Device, NodeId, Obstacle, Occupancy, PipId, PipKind, WireDriver, WireId};
 use fasm::{Link, Route, Version};
 use num_bigint::BigUint;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -157,11 +154,6 @@ impl<'a> Router<'a> {
             && (self.bits.as_ref()).is_none_or(|bits| bits.agrees(pip, device))
     }
 
-    fn located(&self, prohibition: &Prohibition) -> Option<Location> {
-        let span = prohibition.span.as_ref();
-        span.map(|span| self.sources.locate(span))
-    }
-
     /// Why `net` cannot have `pip`.
     fn obstacle(&self, pip: PipId, net: usize) -> Option<Obstacle> {
         let device = self.device;
@@ -177,7 +169,7 @@ impl<'a> Router<'a> {
         if let Some(prohibition) = prohibited.of_pip(pip) {
             return Some(Obstacle::ProhibitedPip {
                 pip: device.pip_name(pip),
-                place: self.located(prohibition),
+                place: self.sources.place(prohibition.span.as_ref()),
             });
         }
         if let Some(site) = device.site_through(pip) {
@@ -187,7 +179,7 @@ impl<'a> Router<'a> {
                 return Some(Obstacle::UsedSite { site: name, holder });
             }
             if let Some(prohibition) = prohibited.of_site(site, device) {
-                let place = self.located(prohibition);
+                let place = self.sources.place(prohibition.span.as_ref());
                 return Some(Obstacle::ProhibitedSite { site: name, place });
             }
         }
@@ -219,7 +211,7 @@ impl<'a> Router<'a> {
         let (prohibition, wire) = self.occupancy.prohibited.of_node(node, self.device)?;
         Some(Obstacle::ProhibitedWire {
             wire: self.device.wire_name(wire),
-            place: self.located(prohibition),
+            place: self.sources.place(prohibition.span.as_ref()),
         })
     }
 

@@ -17,7 +17,7 @@ mod text;
 mod values;
 
 pub(crate) use alone::{NamedEnd, PlacedMacro, with_macro};
-pub use fault::{Hardware, Meaning, Owner, Part, ProgramFault, Role};
+pub use fault::{Hardware, Meaning, Owner, ProgramFault, Role};
 pub use library::{LIBRARY, LibraryFunction, LibraryParameter};
 pub use look::{NameMeaning, NameUse, NamedValue, Reachable, Subject, name_at, names_at};
 pub use offset::Offset;
@@ -296,7 +296,7 @@ impl<'a> Evaluator<'a> {
     }
 
     fn report_at(&mut self, span: Option<&Span>, fault: impl Into<Fault>) -> Reported {
-        let location = span.map(|span| self.sources().locate(span));
+        let location = self.sources().place(span);
         self.found.push(Diagnostic {
             fault: fault.into(),
             location,

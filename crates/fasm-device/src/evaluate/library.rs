@@ -1,4 +1,4 @@
-use super::fault::{Part, ProgramFault, closest_name};
+use super::fault::{ProgramFault, closest_name};
 use super::values::{AnyOf, Kind, List, PARTS, Region, Value};
 use crate::{Device, Fault, SiteId, TileId};
 use std::fmt::{self, Display, Formatter};
@@ -351,18 +351,12 @@ fn divided<'a>(
 /// The Bel of `tile` called `name`, with or without the name of the tile before it.
 pub(super) fn bel_of(device: &Device, tile: TileId, name: &str) -> Result<SiteId, Box<Fault>> {
     let tile_name = device.tile_name(tile);
-    let short = |bel| {
-        let full = device.site_name(bel);
-        (full.strip_prefix(tile_name))
-            .and_then(|rest| rest.strip_prefix('.'))
-            .unwrap_or(full)
-    };
+    let short = |bel| (device.name_in_tile(bel)).unwrap_or_else(|| device.site_name(bel));
     let mut bels = device.sites_in(tile);
     let found = bels.find(|&bel| short(bel) == name || device.site_name(bel) == name);
     found.ok_or_else(|| {
-        let fault = ProgramFault::UnknownPart {
-            owner: format!("tile {tile_name}"),
-            part: Part::Bel,
+        let fault = ProgramFault::UnknownBel {
+            tile: tile_name.to_owned(),
             name: name.to_owned(),
             known: device
                 .sites_in(tile)
@@ -394,9 +388,8 @@ pub(super) fn pin_of<'a>(
     name: &str,
 ) -> Result<Value<'a>, Box<Fault>> {
     device.find_pin(bel, name).map(Value::Pin).ok_or_else(|| {
-        let fault = ProgramFault::UnknownPart {
-            owner: format!("Bel {}", device.site_name(bel)),
-            part: Part::Pin,
+        let fault = ProgramFault::UnknownPin {
+            bel: device.site_name(bel).to_owned(),
             name: name.to_owned(),
             known: device
                 .site_pins(bel)

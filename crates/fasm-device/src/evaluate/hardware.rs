@@ -95,12 +95,8 @@ impl<'a> Evaluator<'a> {
             Some(place) => place.full.clone(),
             None => self.device.site_name(bel).into(),
         };
-        let other_of = |this: &Self, cell: &Cell| {
-            let span = cell.span.as_ref();
-            span.map(|span| this.sources().locate(span))
-        };
         if let Some(cell) = self.parts.cells.get(&bel) {
-            let other = other_of(self, cell);
+            let other = self.sources().place(cell.span.as_ref());
             let bel = self.device.site_name(bel).to_owned();
             return Err(self.report(range, ProgramFault::ConfiguredTwice { bel, other }));
         }
@@ -109,7 +105,7 @@ impl<'a> Evaluator<'a> {
             let fault = ProgramFault::SharedName {
                 kind: Hardware::Cell,
                 name: name.to_string(),
-                other: other_of(self, &self.parts.cells[&known]),
+                other: self.sources().place(self.parts.cells[&known].span.as_ref()),
                 in_loop: in_loop.map(str::to_owned),
             };
             return Err(self.report(range, fault));

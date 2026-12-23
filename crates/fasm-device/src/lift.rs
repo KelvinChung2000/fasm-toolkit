@@ -1,6 +1,7 @@
 use crate::compile::PART_ANNOTATION;
+use crate::repr::Repr;
 use crate::{
-    DesignError, Device, DeviceError, NodeId, PinDirection, PipId, Repr, SiteId, SitePin, Target,
+    DesignError, Device, DeviceError, NodeId, PinDirection, PipId, SiteId, SitePin, Target,
     Unsupported, upgrade,
 };
 use fasm::{

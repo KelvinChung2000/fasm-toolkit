@@ -1,5 +1,6 @@
+use crate::DeviceError;
 use crate::evaluate::ProgramFault;
-use crate::{DeviceError, Repr};
+use crate::repr::Repr;
 use fasm::language::Target;
 use fasm::{Call, Design, FileId, Pin, PipName, SettingValue, Span, Version, WireName};
 use std::fmt::{self, Display, Formatter};
@@ -279,6 +280,10 @@ impl<'a> Sources<'a> {
         self.files.get(file.0 as usize).cloned()
     }
 
+    pub(crate) fn place(self, span: Option<&Span>) -> Option<Location> {
+        span.map(|span| self.locate(span))
+    }
+
     pub(crate) fn locate(self, span: &Span) -> Location {
         let mut via = Vec::new();
         let mut inner = span.via;
@@ -344,7 +349,7 @@ impl Display for TableEntry {
     }
 }
 
-/// One fault in a design. The text matches fasm-toolkit's Python messages.
+/// One fault in a design.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum Fault {
     #[error(
@@ -800,7 +805,7 @@ impl<'a> Faults<'a> {
     pub(crate) fn report(&mut self, fault: impl Into<Fault>, span: Option<&Span>) {
         self.found.push(Diagnostic {
             fault: fault.into(),
-            location: span.map(|span| self.sources.locate(span)),
+            location: self.sources.place(span),
         });
     }
 
@@ -845,7 +850,7 @@ pub(crate) fn without_open(DesignError { diagnostics }: DesignError) -> DesignEr
 }
 
 /// The error for `found`.
-pub(crate) fn sorted(mut found: Vec<Diagnostic>) -> DesignError {
+fn sorted(mut found: Vec<Diagnostic>) -> DesignError {
     found.sort_by_cached_key(|found| {
         let file = found.location.as_ref().and_then(|place| place.file.clone());
         (file, found.line().unwrap_or(0))

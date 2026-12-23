@@ -303,8 +303,7 @@ impl<'a> Flattener<'a, '_> {
                             setting: setting.name.clone(),
                             value: setting.value.clone(),
                             other: other.value.clone(),
-                            other_place: (other.span.as_ref())
-                                .map(|span| self.sources.locate(span)),
+                            other_place: self.sources.place(other.span.as_ref()),
                         };
                         self.faults.report(fault, span);
                         continue;

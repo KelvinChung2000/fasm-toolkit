@@ -186,7 +186,7 @@ impl<'a> Words<'a> {
                 return Err(Fault::WordConflict {
                     statement: claim.giver.to_string(),
                     other: other.giver.to_string(),
-                    other_place: other.span.map(|span| self.sources.locate(span)),
+                    other_place: self.sources.place(other.span),
                     feature: device.feature_full_name(feature),
                     bit,
                     entry: claim.entry(bit).or_else(|| other.entry(bit)),

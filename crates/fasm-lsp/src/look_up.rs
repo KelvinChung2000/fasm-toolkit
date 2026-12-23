@@ -168,11 +168,7 @@ fn bel(device: &Device, text: &str) -> Option<SiteId> {
 
 /// The name of a Bel after that of its tile.
 pub(crate) fn bel_name(device: &Device, bel: SiteId) -> &str {
-    let (name, tile) = (device.site_name(bel), device.site_tile(bel));
-    let short = name.strip_prefix(device.tile_name(tile));
-    short
-        .and_then(|rest| rest.strip_prefix('.'))
-        .unwrap_or(name)
+    (device.name_in_tile(bel)).unwrap_or_else(|| device.site_name(bel))
 }
 
 /// A value that the evaluator can read on its own.

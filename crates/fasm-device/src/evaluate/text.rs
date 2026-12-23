@@ -132,16 +132,9 @@ fn wire(tile: &str, text: &str) -> Written<Expression> {
 
 /// `TILE.NAME` for a Bel with the name of its tile, else the name alone.
 fn bel(device: &Device, site: SiteId) -> Written<Expression> {
-    let (tile, site) = (
-        device.tile_name(device.site_tile(site)),
-        device.site_name(site),
-    );
-    let short = site
-        .strip_prefix(tile)
-        .and_then(|rest| rest.strip_prefix('.'));
-    match short {
-        Some(short) => field(named(tile)?, short),
-        None => named(site),
+    match device.name_in_tile(site) {
+        Some(short) => field(named(device.tile_name(device.site_tile(site)))?, short),
+        None => named(device.site_name(site)),
     }
 }
 

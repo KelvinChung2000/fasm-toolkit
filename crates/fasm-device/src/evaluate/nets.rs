@@ -669,22 +669,18 @@ impl<'a> Evaluator<'a> {
             let (other_net, other) = *names[first].get_or_insert((net, name));
             let known = (first, net, name.place.frame.number);
             let (owner, owner_net, call) = *net_of.entry(&name.text).or_insert(known);
-            let place_of = |net: &NetText| {
-                let span = net.span.as_ref();
-                span.map(|span| self.sources().locate(span))
-            };
             let fault = if owner != first {
                 ProgramFault::SharedName {
                     kind: Hardware::Net,
                     name: name.text.to_string(),
-                    other: place_of(owner_net),
+                    other: self.sources().place(owner_net.span.as_ref()),
                     in_loop: name.place.loop_name(call).map(str::to_owned),
                 }
             } else if other.text != name.text {
                 ProgramFault::TwoNetNames {
                     name: name.text.to_string(),
                     other: other.text.to_string(),
-                    place: place_of(other_net),
+                    place: self.sources().place(other_net.span.as_ref()),
                 }
             } else {
                 continue;

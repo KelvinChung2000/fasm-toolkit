@@ -134,13 +134,6 @@ impl Display for Meaning {
     }
 }
 
-/// A part of the device that belongs to a Bel or a tile.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Part {
-    Bel,
-    Pin,
-}
-
 fn closest(similar: &Option<String>, otherwise: &str) -> String {
     match similar {
         Some(similar) => format!("The closest one is `{similar}`"),
@@ -253,10 +246,15 @@ pub enum ProgramFault {
         name: String,
         known: Vec<String>,
     },
-    #[error("{owner} has no {} `{name}`. {}", match .part { Part::Bel => "Bel", Part::Pin => "pin" }, names(.known, "It has none"))]
-    UnknownPart {
-        owner: String,
-        part: Part,
+    #[error("tile {tile} has no Bel `{name}`. {}", names(.known, "It has none"))]
+    UnknownBel {
+        tile: String,
+        name: String,
+        known: Vec<String>,
+    },
+    #[error("Bel {bel} has no pin `{name}`. {}", names(.known, "It has none"))]
+    UnknownPin {
+        bel: String,
         name: String,
         known: Vec<String>,
     },
@@ -455,12 +453,8 @@ impl ProgramFault {
             Self::FunctionAsValue { .. } => "function-as-value",
             Self::ImportAsValue { .. } => "import-as-value",
             Self::UnknownField { .. } => "unknown-field",
-            Self::UnknownPart {
-                part: Part::Bel, ..
-            } => "unknown-site",
-            Self::UnknownPart {
-                part: Part::Pin, ..
-            } => "unknown-pin",
+            Self::UnknownBel { .. } => "unknown-site",
+            Self::UnknownPin { .. } => "unknown-pin",
             Self::UnknownWire { .. } => "unknown-wire",
             Self::UnknownItem { .. } => "unknown-item",
             Self::NotAList { .. } => "not-a-list",
