@@ -3,6 +3,7 @@ use crate::fault::{Code, Location, located};
 use fasm::language::BinaryOperator;
 use fasm::{ValidationError, WireName};
 use std::fmt::{self, Display, Formatter};
+use strum::IntoStaticStr;
 use thiserror::Error;
 
 /// The most calls that can be open at one time.
@@ -175,7 +176,8 @@ fn in_brackets(list: &str) -> String {
 }
 
 /// One fault of a program that its evaluation finds.
-#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[derive(Debug, Clone, PartialEq, Eq, Error, IntoStaticStr)]
+#[strum(serialize_all = "kebab-case")]
 pub enum ProgramFault {
     #[error("no name is called `{name}`. {}", closest(.similar, "Define it above this line"))]
     UnknownName {
@@ -247,6 +249,7 @@ pub enum ProgramFault {
         known: Vec<String>,
     },
     #[error("tile {tile} has no Bel `{name}`. {}", names(.known, "It has none"))]
+    #[strum(serialize = "unknown-site")]
     UnknownBel {
         tile: String,
         name: String,
@@ -426,6 +429,7 @@ pub enum ProgramFault {
         tile: String,
     },
     #[error("{0}")]
+    #[strum(serialize = "invalid-feature")]
     Invalid(#[from] ValidationError),
     #[error(
         "{name:?} cannot be a name in FASM++, because it is empty or has a backtick or a line \
@@ -437,64 +441,6 @@ pub enum ProgramFault {
         part: &'static str,
         way_out: &'static str,
     },
-}
-
-impl ProgramFault {
-    pub(crate) fn code(&self) -> &'static str {
-        match self {
-            Self::UnknownName { .. } => "unknown-name",
-            Self::NameTwice { .. } => "name-twice",
-            Self::TakenName { .. } => "taken-name",
-            Self::WrongType { .. } => "wrong-type",
-            Self::NotComparable { .. } => "not-comparable",
-            Self::DifferentTypes { .. } => "different-types",
-            Self::WrongCount { .. } => "wrong-count",
-            Self::WrongGenerics { .. } => "wrong-generics",
-            Self::FunctionAsValue { .. } => "function-as-value",
-            Self::ImportAsValue { .. } => "import-as-value",
-            Self::UnknownField { .. } => "unknown-field",
-            Self::UnknownBel { .. } => "unknown-site",
-            Self::UnknownPin { .. } => "unknown-pin",
-            Self::UnknownWire { .. } => "unknown-wire",
-            Self::UnknownItem { .. } => "unknown-item",
-            Self::NotAList { .. } => "not-a-list",
-            Self::Overflow { .. } => "overflow",
-            Self::DivisionByZero { .. } => "division-by-zero",
-            Self::LongRange { .. } => "long-range",
-            Self::DeepCalls => "deep-calls",
-            Self::LongRun => "long-run",
-            Self::DeepValue => "deep-value",
-            Self::LongName => "long-name",
-            Self::NestedDefinition { .. } => "nested-definition",
-            Self::ReturnOutsideFunction => "return-outside-function",
-            Self::NoReturn { .. } => "no-return",
-            Self::HardwareInFunction { .. } => "hardware-in-function",
-            Self::UnnamedInstance { .. } => "unnamed-instance",
-            Self::UnusedResult { .. } => "unused-result",
-            Self::NoResult { .. } => "no-result",
-            Self::UnknownEntry { .. } => "unknown-entry",
-            Self::ConfiguredTwice { .. } => "configured-twice",
-            Self::SharedName { .. } => "shared-name",
-            Self::TwoNetNames { .. } => "two-net-names",
-            Self::TwoDrivers { .. } => "two-drivers",
-            Self::NoNetAtWire { .. } => "no-net-at-wire",
-            Self::AmbiguousName { .. } => "ambiguous-name",
-            Self::OuterNet => "outer-net",
-            Self::ListInsidePath => "list-inside-path",
-            Self::EmptyEnd => "empty-end",
-            Self::ConstantInsidePath => "constant-inside-path",
-            Self::PathArgument => "path-argument",
-            Self::NotAFeature { .. } => "not-a-feature",
-            Self::NotAFeatureValue { .. } => "not-a-feature-value",
-            Self::TooFewBels { .. } => "too-few-bels",
-            Self::TwoDirections { .. } => "two-directions",
-            Self::OutsideDevice { .. } => "outside-device",
-            Self::NoBelAtOffset { .. } => "no-bel-at-offset",
-            Self::Invalid(_) => "invalid-feature",
-            Self::NoName { .. } => "no-name",
-            Self::NoText { .. } => "no-text",
-        }
-    }
 }
 
 /// The name in `known` that differs least from `name`, if that is less than one third of it.

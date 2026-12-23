@@ -5,6 +5,7 @@ use fasm::{Call, Design, FileId, Pin, PipName, SettingValue, Span, WireName};
 use std::fmt::{self, Display, Formatter};
 use std::ops::Range;
 use std::path::PathBuf;
+use strum::IntoStaticStr;
 use thiserror::Error;
 
 /// A part of a program in backticks, or as it is if it has some.
@@ -302,7 +303,8 @@ impl Display for TableEntry {
 }
 
 /// One fault in a design.
-#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[derive(Debug, Clone, PartialEq, Eq, Error, IntoStaticStr)]
+#[strum(serialize_all = "kebab-case")]
 pub enum Fault {
     #[error("the path from {from} to {to} is open. Run `route` to fill it, or write its steps")]
     OpenGap { from: String, to: String },
@@ -356,8 +358,10 @@ pub enum Fault {
     #[error("the design targets {design}, but the device {}", served(.parts))]
     WrongPart { design: String, parts: Vec<String> },
     #[error(transparent)]
+    #[strum(transparent)]
     Device(#[from] DeviceError),
     #[error(transparent)]
+    #[strum(transparent)]
     Program(#[from] ProgramFault),
     #[error("Bel {site} is a {actual}, not a {expected}")]
     WrongSiteType {
@@ -572,49 +576,7 @@ pub enum Fault {
 impl Fault {
     /// One word for the kind of fault. It stays the same when the text changes.
     pub fn code(&self) -> &'static str {
-        match self {
-            Self::OpenGap { .. } => "open-gap",
-            Self::UnreadImport { .. } => "unread-import",
-            Self::NoAnchor { .. } => "no-anchor",
-            Self::NoBelOfType { .. } => "no-bel-of-type",
-            Self::SameBlackBox { .. } => "same-black-box",
-            Self::BusGap { .. } => "bus-gap",
-            Self::MixedBus { .. } => "mixed-bus",
-            Self::UnwritableHdlName(_) => "unwritable-hdl-name",
-            Self::WrongPart { .. } => "wrong-part",
-            Self::Device(error) => error.code(),
-            Self::Program(fault) => fault.code(),
-            Self::WrongSiteType { .. } => "wrong-site-type",
-            Self::PlacedTwice { .. } => "placed-twice",
-            Self::SiteTaken { .. } => "site-taken",
-            Self::NotOneDriver { .. } => "not-one-driver",
-            Self::TwoConstants(_) => "two-constants",
-            Self::ProhibitedSite { .. } => "prohibited-site",
-            Self::ProhibitedWire { .. } => "prohibited-wire",
-            Self::ProhibitedPip { .. } => "prohibited-pip",
-            Self::UnknownNet(_) => "unknown-net",
-            Self::NoPath { .. } => "no-path",
-            Self::SecondDriver { .. } => "second-driver",
-            Self::UnknownInstance { .. } => "unknown-instance",
-            Self::ThroughUsedSite { .. } => "through-used-site",
-            Self::UnreachedPip { .. } => "unreached-pip",
-            Self::UnreachedSink { .. } => "unreached-sink",
-            Self::UnreachedWire { .. } => "unreached-wire",
-            Self::StepWithoutTile { .. } => "step-without-tile",
-            Self::NoPipForStep { .. } => "no-pip-for-step",
-            Self::SeveralPipsForStep { .. } => "several-pips-for-step",
-            Self::HiddenThrough { .. } => "hidden-through",
-            Self::NoPathThrough { .. } => "no-path-through",
-            Self::UnknownOption { .. } => "unknown-option",
-            Self::OptionForNumber { .. } => "option-for-number",
-            Self::NumberTooWide { .. } => "number-too-wide",
-            Self::SettingTwice { .. } => "setting-twice",
-            Self::UnknownLutOutput { .. } => "unknown-lut-output",
-            Self::UnknownLutInput { .. } => "unknown-lut-input",
-            Self::LutInputNotHigh { .. } => "lut-input-not-high",
-            Self::WordConflict { .. } => "word-conflict",
-            Self::BitConflict { .. } => "bit-conflict",
-        }
+        self.into()
     }
 
     /// The PIPs that each join the net at this fault.
