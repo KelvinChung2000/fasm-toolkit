@@ -10,6 +10,7 @@
 //! ```
 
 mod cursor;
+mod feature;
 mod lexer;
 mod loader;
 mod parser;
