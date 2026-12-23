@@ -452,11 +452,9 @@ impl Context<'_> {
 
     /// Whether the place is in the name of an entry, which can have dots.
     fn is_name_of_entry(&self) -> bool {
-        let blocks = self.words.outline.blocks.iter().rev();
-        let mut blocks = blocks.skip_while(|block| matches!(block, BlockKind::For | BlockKind::If));
         let is_part =
             |token: &Token| token.kind == TokenKind::Name || self.words.text_of(token) == ".";
-        matches!(blocks.next(), Some(BlockKind::Config(_))) && self.statement().iter().all(is_part)
+        self.words.outline.configured().is_some() && self.statement().iter().all(is_part)
     }
 
     fn candidates(&self) -> Vec<Candidate> {
@@ -469,9 +467,7 @@ impl Context<'_> {
         let is_condition = ["for", "if", "else"]
             .into_iter()
             .any(|word| self.is(first, word));
-        let blocks = self.words.outline.blocks.iter().rev();
-        let mut blocks = blocks.skip_while(|block| matches!(block, BlockKind::For | BlockKind::If));
-        if let Some(BlockKind::Config(bel)) = blocks.next()
+        if let Some(bel) = self.words.outline.configured()
             && !is_condition
         {
             return self.entry(bel);

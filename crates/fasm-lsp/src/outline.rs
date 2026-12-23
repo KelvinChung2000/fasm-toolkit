@@ -97,6 +97,17 @@ pub(crate) enum BlockKind {
     Config(Range<usize>),
 }
 
+/// The Bel whose entries the last of `blocks` has, past each `for` and `if`.
+fn configured<'b>(
+    blocks: impl DoubleEndedIterator<Item = &'b BlockKind>,
+) -> Option<&'b Range<usize>> {
+    let mut inner = blocks.rev();
+    match inner.find(|kind| !matches!(kind, BlockKind::For | BlockKind::If)) {
+        Some(BlockKind::Config(bel)) => Some(bel),
+        _ => None,
+    }
+}
+
 struct Block {
     kind: BlockKind,
     /// The names of the block, unless they belong to the one around it.
@@ -156,6 +167,11 @@ impl Outline {
     pub(crate) fn definition_of(&self, word: &Word) -> Option<&Definition> {
         word.definition
             .map(|index| &self.definitions[index as usize])
+    }
+
+    /// The Bel that a statement at the end of the text configures.
+    pub(crate) fn configured(&self) -> Option<&Range<usize>> {
+        configured(self.blocks.iter())
     }
 
     pub(crate) fn find(&self, name: &str) -> Option<&Definition> {
@@ -295,12 +311,8 @@ impl<'t> Reader<'t> {
                 }
             }
         }
-        let names = self
-            .blocks
-            .iter()
-            .rev()
-            .filter_map(|block| block.names.as_ref());
-        let mut visible: Vec<usize> = names.flat_map(|names| names.values().copied()).collect();
+        let names = self.names().flat_map(HashMap::values);
+        let mut visible: Vec<usize> = names.copied().collect();
         let mut known = HashSet::new();
         visible.retain(|&index| known.insert(self.definitions[index].name.as_str()));
         visible.sort_unstable();
@@ -373,19 +385,13 @@ impl<'t> Reader<'t> {
         is_next
     }
 
-    fn lookup(&self, name: &str) -> Option<usize> {
-        let names = self
-            .blocks
-            .iter()
-            .rev()
-            .filter_map(|block| block.names.as_ref());
-        names.into_iter().find_map(|names| names.get(name).copied())
+    /// The names of each block, from the inner one out.
+    fn names(&self) -> impl Iterator<Item = &HashMap<String, usize>> {
+        (self.blocks.iter().rev()).filter_map(|block| block.names.as_ref())
     }
 
-    fn is_in_config(&self) -> bool {
-        let kinds = self.blocks.iter().rev().map(|block| &block.kind);
-        let mut own = kinds.skip_while(|kind| matches!(kind, BlockKind::For | BlockKind::If));
-        matches!(own.next(), Some(BlockKind::Config(_)))
+    fn lookup(&self, name: &str) -> Option<usize> {
+        self.names().find_map(|names| names.get(name).copied())
     }
 
     fn open(&mut self, kind: BlockKind, names: Option<HashMap<String, usize>>) {
@@ -445,7 +451,7 @@ impl<'t> Reader<'t> {
     }
 
     fn statement(&mut self) {
-        let is_in_config = self.is_in_config();
+        let is_in_config = configured(self.blocks.iter().map(|block| &block.kind)).is_some();
         if self.is_next("macro") || self.is_next("fn") {
             self.callable();
         } else if self.is_next("for") {
@@ -491,20 +497,18 @@ impl<'t> Reader<'t> {
             statement: self.statement_text(),
             shape,
         };
-        self.add(definition);
+        self.add(definition, false);
         Some(index)
     }
 
-    /// Adds a name to the inner block that has names.
-    fn add(&mut self, definition: Definition) {
-        let index = self.definitions.len();
-        let mut names = self
-            .blocks
-            .iter_mut()
-            .rev()
-            .filter_map(|block| block.names.as_mut());
-        let names = names.next().expect("a file has names");
-        names.insert(definition.name.clone(), index);
+    /// Adds a name to the inner block that has names. One with steps belongs to the macro or
+    /// the file around the loops.
+    fn add(&mut self, definition: Definition, has_steps: bool) {
+        let names = (self.blocks.iter_mut().rev())
+            .filter(|block| !has_steps || block.kind != BlockKind::For)
+            .find_map(|block| block.names.as_mut())
+            .expect("a file has names");
+        names.insert(definition.name.clone(), self.definitions.len());
         self.definitions.push(definition);
     }
 
@@ -705,7 +709,7 @@ impl<'t> Reader<'t> {
         let known = self.lookup(&name).filter(|_| has_steps);
         let index = known.unwrap_or(self.definitions.len());
         if known.is_none() {
-            self.add_target(
+            self.add(
                 Definition {
                     name,
                     role,
@@ -738,22 +742,6 @@ impl<'t> Reader<'t> {
                 word.role = Role::Feature;
             }
         }
-    }
-
-    /// A name with steps belongs to the macro or the file around the loops.
-    fn add_target(&mut self, definition: Definition, has_steps: bool) {
-        if !has_steps {
-            return self.add(definition);
-        }
-        let loops = (self.blocks.iter().rev())
-            .take_while(|block| matches!(block.kind, BlockKind::For | BlockKind::If))
-            .count();
-        let index = self.definitions.len();
-        let owner = self.blocks.len() - loops - 1;
-        let names = self.blocks[owner].names.as_mut();
-        let names = names.expect("a statement with a target is in a file, a macro or a function");
-        names.insert(definition.name.clone(), index);
-        self.definitions.push(definition);
     }
 
     /// Whether the tokens from `place` on can only start a new statement, so an open bracket
