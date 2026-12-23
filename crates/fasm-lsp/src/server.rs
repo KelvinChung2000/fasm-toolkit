@@ -324,7 +324,9 @@ fn capabilities(encoding: Encoding, has_device: bool) -> ServerCapabilities {
         change: Some(TextDocumentSyncKind::INCREMENTAL),
         ..TextDocumentSyncOptions::default()
     };
-    let triggers = [" ", "\"", "."].map(str::to_owned).to_vec();
+    let triggers = [" ", "\"", ".", "/", ":", "(", "[", "<", ","]
+        .map(str::to_owned)
+        .to_vec();
     ServerCapabilities {
         position_encoding: Some(encoding.kind()),
         text_document_sync: Some(TextDocumentSyncCapability::Options(sync)),

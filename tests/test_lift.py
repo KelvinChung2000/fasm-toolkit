@@ -35,20 +35,16 @@ INT_X0Y0.B.A
 
 _FASMPP_2 = """\
 fasmpp 2
-design "top" part "part-1"
+design top for "part-1"
 
-inst "SLICE_X2Y0" SLICEL at SLICE_X2Y0 {
-  attr AFF.ZINI = ON
+inst SLICE_X2Y0 = SLICEL(SLICE_X2Y0) {
+  AFF.ZINI: ON
 }
-
-inst "SLICE_X3Y0" SLICEL at SLICE_X3Y0 {
-}
+inst SLICE_X3Y0 = SLICEL(SLICE_X3Y0)
 
 INT_X0Y0.LUT.INIT[0]
 
-net "q" {
-  route "SLICE_X2Y0" AQ -> INT_X0Y0 B -> "SLICE_X3Y0" AX
-}
+net q = SLICE_X2Y0.AQ -> INT_X0Y0/B -> SLICE_X3Y0.AX
 """
 
 _CONFLICT = "INT_X0Y0.CLOCK.RISING\nINT_X0Y0.CLOCK.FALLING\n# routing for net q\n"
@@ -182,7 +178,7 @@ def test_part_of_the_fasm_must_be_known(
     ("text", "options", "exit_code", "output"),
     [
         (_FASM, [], 1, "the device serves part-a, part-b"),
-        (f"{_STAMP}X0Y0.Q.OUT\n", [], 0, 'design "top" part "part-b"\n'),
+        (f"{_STAMP}X0Y0.Q.OUT\n", [], 0, 'design top for "part-b"\n'),
         (
             f"{_STAMP}X0Y0.Q.OUT\n",
             ["--part", "part-a"],

@@ -1,11 +1,11 @@
 use crate::FasmValidationError;
 use crate::convert::{LineTypes, read_annotations, read_line};
 use fasm::{
-    Chain, Comment, Constant, CopyRef, Design, Expression, FileId, Header, Hop, Include, Included,
+    Chain, Comment, Constant, Design, Direction, Expression, FileId, Header, Hop, Import, Imported,
     Instance, InstanceStatement, Item, LineStatement, Link, Lut, Macro, MacroItem, Net,
-    NetStatement, NetStatementKind, Number, Pin, PipName, Placement, Port, PortPlace, PortRef,
-    PortSlice, Reserve, ReserveKind, Route, RouteStart, Setting, SettingValue, Span, Step, Value,
-    Version, WireName,
+    NetStatement, NetStatementKind, Number, Pin, PipName, Place, Port, PortPlace, PortSlice,
+    Reserve, ReserveKind, Route, RouteEnd, RouteStart, Setting, SettingValue, Span, Step, Steps,
+    Value, Version, WireName,
 };
 use pyo3::exceptions::PyTypeError;
 use pyo3::intern;
@@ -35,19 +35,19 @@ pub struct DesignTypes<'py> {
     wire_name: Bound<'py, PyAny>,
     wire_step: Bound<'py, PyAny>,
     through: Bound<'py, PyAny>,
-    include: Bound<'py, PyAny>,
+    import: Bound<'py, PyAny>,
     macro_class: Bound<'py, PyAny>,
     comment: Bound<'py, PyAny>,
-    placement: Bound<'py, PyAny>,
+    steps: Bound<'py, PyAny>,
+    directions: [(Direction, Bound<'py, PyAny>); 4],
     chain: Bound<'py, PyAny>,
     port_slice: Bound<'py, PyAny>,
     reserve: Bound<'py, PyAny>,
     region: Bound<'py, PyAny>,
     port: Bound<'py, PyAny>,
     hop: Bound<'py, PyAny>,
-    port_ref: Bound<'py, PyAny>,
-    all_copies: Bound<'py, PyAny>,
-    included: Bound<'py, PyAny>,
+    every_copy: Bound<'py, PyAny>,
+    imported: Bound<'py, PyAny>,
     design: Bound<'py, PyAny>,
     versions: [(Version, Bound<'py, PyAny>); 2],
     gnd: Bound<'py, PyAny>,
@@ -80,6 +80,7 @@ impl<'py> DesignTypes<'py> {
         let constant = device.getattr(intern!(py, "Constant"))?;
         let version = design.getattr(intern!(py, "Version"))?;
         let link = design.getattr(intern!(py, "Link"))?;
+        let direction = design.getattr(intern!(py, "Direction"))?;
         Ok(Self {
             lines: LineTypes::load(py)?,
             header: design.getattr(intern!(py, "Header"))?,
@@ -102,19 +103,24 @@ impl<'py> DesignTypes<'py> {
             wire_name: design.getattr(intern!(py, "WireName"))?,
             wire_step: design.getattr(intern!(py, "WireStep"))?,
             through: design.getattr(intern!(py, "Through"))?,
-            include: design.getattr(intern!(py, "Include"))?,
+            import: design.getattr(intern!(py, "Import"))?,
             macro_class: design.getattr(intern!(py, "Macro"))?,
             comment: design.getattr(intern!(py, "Comment"))?,
-            placement: design.getattr(intern!(py, "Placement"))?,
+            steps: design.getattr(intern!(py, "Steps"))?,
+            directions: [
+                (Direction::Up, direction.getattr(intern!(py, "UP"))?),
+                (Direction::Down, direction.getattr(intern!(py, "DOWN"))?),
+                (Direction::Left, direction.getattr(intern!(py, "LEFT"))?),
+                (Direction::Right, direction.getattr(intern!(py, "RIGHT"))?),
+            ],
             chain: design.getattr(intern!(py, "Chain"))?,
             port_slice: design.getattr(intern!(py, "PortSlice"))?,
             reserve: design.getattr(intern!(py, "Reserve"))?,
             region: design.getattr(intern!(py, "Region"))?,
             port: design.getattr(intern!(py, "Port"))?,
             hop: design.getattr(intern!(py, "Hop"))?,
-            port_ref: design.getattr(intern!(py, "PortRef"))?,
-            all_copies: design.getattr(intern!(py, "AllCopies"))?,
-            included: design.getattr(intern!(py, "Included"))?,
+            every_copy: design.getattr(intern!(py, "EveryCopy"))?,
+            imported: design.getattr(intern!(py, "Imported"))?,
             design: design.getattr(intern!(py, "Design"))?,
             versions: [
                 (Version::V1, version.getattr(intern!(py, "V1"))?),
@@ -134,7 +140,7 @@ impl<'py> DesignTypes<'py> {
         }
     }
 
-    fn version(&self, version: Version) -> &Bound<'py, PyAny> {
+    pub fn version(&self, version: Version) -> &Bound<'py, PyAny> {
         (self.versions.iter())
             .find_map(|(known, member)| (*known == version).then_some(member))
             .expect("every version has a member")
@@ -167,10 +173,10 @@ impl<'py> DesignTypes<'py> {
         ))
     }
 
-    fn included(&self, included: &Included) -> PyResult<Bound<'py, PyAny>> {
-        let header = self.header(&included.header)?;
-        let items = self.tuple(&included.items, |item| self.item(item))?;
-        self.included.call1((header, items, included.file.0))
+    fn imported(&self, imported: &Imported) -> PyResult<Bound<'py, PyAny>> {
+        let header = self.header(&imported.header)?;
+        let items = self.tuple(&imported.items, |item| self.item(item))?;
+        (self.imported).call1((header, items, &imported.prefix, imported.file.0))
     }
 
     fn item(&self, item: &Item) -> PyResult<Bound<'py, PyAny>> {
@@ -178,12 +184,12 @@ impl<'py> DesignTypes<'py> {
             Item::Line(statement) => self.lines.line(&statement.line),
             Item::Instance(instance) => self.instance(instance),
             Item::Net(net) => self.net(net),
-            Item::Include(include) => {
-                let (line, file) = place_of(&include.span);
-                let (path, prefix) = (&include.path, &include.prefix);
-                let included = include.included.as_deref();
-                let included = included.map(|file| self.included(file)).transpose()?;
-                (self.include).call1((path, prefix, &include.comment, included, line, file))
+            Item::Import(import) => {
+                let (line, file) = place_of(&import.span);
+                let (path, prefix) = (&import.path, &import.prefix);
+                let imported = import.imported.as_deref();
+                let imported = imported.map(|file| self.imported(file)).transpose()?;
+                (self.import).call1((path, prefix, &import.comment, imported, line, file))
             }
             Item::Macro(source) => {
                 let items = self.tuple(&source.items, |item| self.macro_item(item))?;
@@ -198,7 +204,6 @@ impl<'py> DesignTypes<'py> {
                     file,
                 ))
             }
-            Item::Place(place) => self.placement(place),
             Item::Chain(chain) => self.chain(chain),
             Item::Reserve(reserve) => {
                 let kind = match &reserve.kind {
@@ -219,7 +224,6 @@ impl<'py> DesignTypes<'py> {
         match item {
             MacroItem::Instance(instance) => self.instance(instance),
             MacroItem::Net(net) => self.net(net),
-            MacroItem::Place(place) => self.placement(place),
             MacroItem::Chain(chain) => self.chain(chain),
             MacroItem::Comment(comment) => {
                 let (line, file) = place_of(&comment.span);
@@ -228,16 +232,24 @@ impl<'py> DesignTypes<'py> {
         }
     }
 
-    fn placement(&self, place: &Placement) -> PyResult<Bound<'py, PyAny>> {
-        let (line, file) = place_of(&place.span);
-        self.placement.call1((
-            &place.macro_name,
-            &place.name,
-            PyTuple::new(self.placement.py(), &place.sites)?,
-            &place.comment,
-            line,
-            file,
-        ))
+    fn place(&self, place: &Place) -> PyResult<Bound<'py, PyAny>> {
+        let py = self.steps.py();
+        match place {
+            Place::Site(site) => Ok(PyString::new(py, site).into_any()),
+            Place::Sites(sites) => Ok(PyTuple::new(py, sites)?.into_any()),
+            Place::Steps(steps) => (self.steps).call1((
+                &steps.start,
+                self.direction(steps.direction),
+                steps.distance,
+                steps.count,
+            )),
+        }
+    }
+
+    fn direction(&self, direction: Direction) -> &Bound<'py, PyAny> {
+        (self.directions.iter())
+            .find_map(|(known, member)| (*known == direction).then_some(member))
+            .expect("every direction has a member")
     }
 
     fn chain(&self, chain: &Chain) -> PyResult<Bound<'py, PyAny>> {
@@ -251,12 +263,11 @@ impl<'py> DesignTypes<'py> {
         self.wire_name.call1((&wire.tile, &wire.wire))
     }
 
-    fn port_ref(&self, port: &PortRef) -> PyResult<Bound<'py, PyAny>> {
-        let copy = match &port.placement {
-            CopyRef::One(copy) => PyString::new(self.port_ref.py(), copy).into_any(),
-            CopyRef::All(array) => self.all_copies.call1((array,))?,
-        };
-        self.port_ref.call1((copy, &port.port))
+    fn route_end(&self, end: &RouteEnd) -> PyResult<Bound<'py, PyAny>> {
+        match end {
+            RouteEnd::Pin(pin) => self.pin(pin),
+            RouteEnd::EveryCopy(port) => self.every_copy.call1((&port.instance, &port.name)),
+        }
     }
 
     fn instance(&self, instance: &Instance) -> PyResult<Bound<'py, PyAny>> {
@@ -280,8 +291,8 @@ impl<'py> DesignTypes<'py> {
         let (line, file) = place_of(&instance.span);
         self.instance.call1((
             &instance.name,
-            &instance.site_type,
-            &instance.site,
+            &instance.kind,
+            self.place(&instance.place)?,
             statements,
             &instance.comment,
             &instance.closing_comment,
@@ -377,7 +388,6 @@ impl<'py> DesignTypes<'py> {
                     RouteStart::Pin(pin) => self.pin(pin)?,
                     RouteStart::Wire(wire) => self.wire_name(wire)?,
                     RouteStart::Constant(constant) => self.constant(*constant).clone(),
-                    RouteStart::Port(port) => self.port_ref(port)?,
                 };
                 let hops = self.tuple(&route.hops, |Hop { link, step }| {
                     let step = match step {
@@ -386,7 +396,7 @@ impl<'py> DesignTypes<'py> {
                         Step::Through { site, entry, exit } => {
                             self.through.call1((site, entry, exit))?
                         }
-                        Step::Port(port) => self.port_ref(port)?,
+                        Step::Ends(ends) => self.tuple(ends, |end| self.route_end(end))?.into_any(),
                     };
                     self.hop.call1((step, self.link(*link)))
                 })?;
@@ -435,12 +445,13 @@ impl<'py> DesignTypes<'py> {
         })
     }
 
-    fn read_included(&self, source: &Bound<'py, PyAny>) -> PyResult<Included> {
+    fn read_imported(&self, source: &Bound<'py, PyAny>) -> PyResult<Imported> {
         let py = source.py();
-        Ok(Included {
+        Ok(Imported {
             header: self.read_header(&source.getattr(intern!(py, "header"))?)?,
             items: read_all(source, intern!(py, "items"), |item| self.read_item(item))?,
             file: read_file(source)?,
+            prefix: source.getattr(intern!(py, "prefix"))?.extract()?,
         })
     }
 
@@ -451,24 +462,21 @@ impl<'py> DesignTypes<'py> {
         if source.is_instance(&self.net)? {
             return Ok(Item::Net(self.read_net(source)?));
         }
-        if source.is_instance(&self.include)? {
+        if source.is_instance(&self.import)? {
             let py = source.py();
-            let included: Option<Bound<'py, PyAny>> =
-                source.getattr(intern!(py, "included"))?.extract()?;
-            return Ok(Item::Include(Include {
+            let imported: Option<Bound<'py, PyAny>> =
+                source.getattr(intern!(py, "imported"))?.extract()?;
+            return Ok(Item::Import(Import {
                 path: source.getattr(intern!(py, "path"))?.extract()?,
                 prefix: source.getattr(intern!(py, "prefix"))?.extract()?,
                 comment: source.getattr(intern!(py, "comment"))?.extract()?,
-                included: (included.map(|file| self.read_included(&file)).transpose()?)
+                imported: (imported.map(|file| self.read_imported(&file)).transpose()?)
                     .map(Box::new),
                 span: read_span(source)?,
             }));
         }
         if source.is_instance(&self.macro_class)? {
             return Ok(Item::Macro(self.read_macro(source)?));
-        }
-        if source.is_instance(&self.placement)? {
-            return Ok(Item::Place(read_placement(source)?));
         }
         if source.is_instance(&self.chain)? {
             return Ok(Item::Chain(read_chain(source)?));
@@ -500,9 +508,6 @@ impl<'py> DesignTypes<'py> {
         if source.is_instance(&self.net)? {
             return Ok(MacroItem::Net(self.read_net(source)?));
         }
-        if source.is_instance(&self.placement)? {
-            return Ok(MacroItem::Place(read_placement(source)?));
-        }
         if source.is_instance(&self.chain)? {
             return Ok(MacroItem::Chain(read_chain(source)?));
         }
@@ -512,8 +517,7 @@ impl<'py> DesignTypes<'py> {
                 span: read_span(source)?,
             }));
         }
-        let wanted = "an Instance, Net, Placement, Chain or Comment";
-        Err(unexpected(source, wanted))
+        Err(unexpected(source, "an Instance, Net, Chain or Comment"))
     }
 
     fn read_reserve(&self, source: &Bound<'py, PyAny>) -> PyResult<Reserve> {
@@ -547,8 +551,8 @@ impl<'py> DesignTypes<'py> {
         let py = source.py();
         Ok(Instance {
             name: source.getattr(intern!(py, "name"))?.extract()?,
-            site_type: source.getattr(intern!(py, "site_type"))?.extract()?,
-            site: source.getattr(intern!(py, "site"))?.extract()?,
+            kind: source.getattr(intern!(py, "kind"))?.extract()?,
+            place: self.read_place(&source.getattr(intern!(py, "place"))?)?,
             comment: source.getattr(intern!(py, "comment"))?.extract()?,
             statements: read_all(source, intern!(py, "statements"), |statement| {
                 self.read_instance_statement(statement)
@@ -556,6 +560,28 @@ impl<'py> DesignTypes<'py> {
             closing_comment: source.getattr(intern!(py, "closing_comment"))?.extract()?,
             span: read_span(source)?,
         })
+    }
+
+    fn read_place(&self, source: &Bound<'py, PyAny>) -> PyResult<Place> {
+        let py = source.py();
+        if let Ok(site) = source.cast::<PyString>() {
+            return Ok(Place::Site(site.extract()?));
+        }
+        if source.is_instance(&self.steps)? {
+            let direction = source.getattr(intern!(py, "direction"))?;
+            return Ok(Place::Steps(Steps {
+                count: source.getattr(intern!(py, "count"))?.extract()?,
+                direction: (self.directions.iter())
+                    .find_map(|(known, member)| member.is(&direction).then_some(*known))
+                    .ok_or_else(|| unexpected(&direction, "a Direction"))?,
+                distance: source.getattr(intern!(py, "distance"))?.extract()?,
+                start: source.getattr(intern!(py, "start"))?.extract()?,
+            }));
+        }
+        if let Ok(sites) = source.cast::<PyTuple>() {
+            return Ok(Place::Sites(sites.extract()?));
+        }
+        Err(unexpected(source, "a str, a tuple of str or Steps"))
     }
 
     fn read_instance_statement(&self, source: &Bound<'py, PyAny>) -> PyResult<InstanceStatement> {
@@ -754,24 +780,21 @@ impl<'py> DesignTypes<'py> {
         if source.is_instance(&self.wire_name)? {
             return Ok(RouteStart::Wire(read_wire_name(source)?));
         }
-        if source.is_instance(&self.port_ref)? {
-            return Ok(RouteStart::Port(self.read_port_ref(source)?));
-        }
-        Err(unexpected(source, "a Pin, WireName, Constant or PortRef"))
+        Err(unexpected(source, "a Pin, WireName or Constant"))
     }
 
-    fn read_port_ref(&self, source: &Bound<'py, PyAny>) -> PyResult<PortRef> {
+    fn read_route_end(&self, source: &Bound<'py, PyAny>) -> PyResult<RouteEnd> {
         let py = source.py();
-        let copy = source.getattr(intern!(py, "placement"))?;
-        let placement = if copy.is_instance(&self.all_copies)? {
-            CopyRef::All(copy.getattr(intern!(py, "array"))?.extract()?)
-        } else {
-            CopyRef::One(copy.extract()?)
-        };
-        Ok(PortRef {
-            placement,
-            port: source.getattr(intern!(py, "port"))?.extract()?,
-        })
+        if source.is_instance(&self.every_copy)? {
+            return Ok(RouteEnd::EveryCopy(Pin {
+                instance: source.getattr(intern!(py, "array"))?.extract()?,
+                name: source.getattr(intern!(py, "port"))?.extract()?,
+            }));
+        }
+        if source.is_instance(&self.pin)? {
+            return Ok(RouteEnd::Pin(read_pin(source)?));
+        }
+        Err(unexpected(source, "a Pin or EveryCopy"))
     }
 
     fn read_hop(&self, source: &Bound<'py, PyAny>) -> PyResult<Hop> {
@@ -802,10 +825,14 @@ impl<'py> DesignTypes<'py> {
                 exit: source.getattr(intern!(py, "exit"))?.extract()?,
             });
         }
-        if source.is_instance(&self.port_ref)? {
-            return Ok(Step::Port(self.read_port_ref(source)?));
+        if let Ok(ends) = source.cast::<PyTuple>() {
+            let ends = (ends.iter()).map(|end| self.read_route_end(&end));
+            return Ok(Step::Ends(ends.collect::<PyResult<_>>()?));
         }
-        Err(unexpected(source, "a Pin, WireStep, Through or PortRef"))
+        Err(unexpected(
+            source,
+            "a Pin, WireStep, Through or tuple of ends",
+        ))
     }
 }
 
@@ -832,17 +859,6 @@ fn read_wire_name(source: &Bound<'_, PyAny>) -> PyResult<WireName> {
     Ok(WireName {
         tile: source.getattr(intern!(py, "tile"))?.extract()?,
         wire: source.getattr(intern!(py, "wire"))?.extract()?,
-    })
-}
-
-fn read_placement(source: &Bound<'_, PyAny>) -> PyResult<Placement> {
-    let py = source.py();
-    Ok(Placement {
-        macro_name: source.getattr(intern!(py, "macro_name"))?.extract()?,
-        name: source.getattr(intern!(py, "name"))?.extract()?,
-        sites: source.getattr(intern!(py, "sites"))?.extract()?,
-        comment: source.getattr(intern!(py, "comment"))?.extract()?,
-        span: read_span(source)?,
     })
 }
 

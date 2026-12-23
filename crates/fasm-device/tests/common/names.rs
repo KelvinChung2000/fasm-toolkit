@@ -9,7 +9,8 @@ use std::path::{Path, PathBuf};
 /// `MIX_SITE`, `PAD_SITE`, `MIX_NAME` and `KIND`, and the feature of a PIP `source>destination`.
 /// In a grid, the inner tiles are `TILE1` to `TILE4` with the sites `MIX1` and `PAD1` to `MIX4`
 /// and `PAD4`. The first tile has the site `MIX0`, and the last tile is `LAST` with `LAST_SITE`
-/// in the place of `MIX`.
+/// in the place of `MIX`. `AHEAD` is the direction from `MIX1` to `MIX2`, `BEHIND` is the other
+/// way, and `ASIDE` leads out of the grid.
 pub struct Names {
     file: fn(FormatVersion) -> Vec<u8>,
     words: &'static [(&'static str, &'static str)],
@@ -61,6 +62,9 @@ pub const COLUMN: Names = Names {
         ("LAST", "ODD_X0Y5"),
         ("GRID", "1 by 6"),
         ("PLACE_7", "column 0, row 6"),
+        ("AHEAD", "down"),
+        ("BEHIND", "up"),
+        ("ASIDE", "right"),
     ],
     source_first: false,
 };
@@ -87,6 +91,9 @@ pub const ROW: Names = Names {
         ("LAST", "X5Y0"),
         ("GRID", "6 by 1"),
         ("PLACE_7", "column 6, row 0"),
+        ("AHEAD", "right"),
+        ("BEHIND", "left"),
+        ("ASIDE", "down"),
     ],
     source_first: true,
 };
@@ -94,25 +101,25 @@ pub const ROW: Names = Names {
 /// A cell that is written in the first inner tile. `co` is on one node with `ci` of a copy in
 /// the next tile, and `en` is an input that the first inner tile can drive.
 pub const CELL: &str = "\
-macro \"cell\" anchor \"mix\" {
-  inst \"mix\" MIX at MIX1 {
-    attr CLOCK = RISING
+macro cell<mix> {
+  inst mix = MIX(MIX1) {
+    CLOCK: RISING
   }
-  inst \"pad\" PAD at PAD1 {
+  inst pad = PAD(PAD1) {
   }
-  net \"ci\" port \"ci\" at \"mix\" I0 {
+  port ci = mix.I0 {
   }
-  net \"en\" port \"en\" at \"mix\" I1 {
+  port en = mix.I1 {
   }
-  net \"co\" port \"co\" at TILE1 MEET {
-    route \"pad\" Z -> TILE1 TWIN0 -> MEET
+  port co = TILE1/MEET {
+    pad.Z -> TILE1/TWIN0 -> MEET
   }
 }
 ";
 
 /// A macro `m` with `parts`, anchored at a `MIX` in the first inner tile.
 pub fn anchored(parts: &str) -> String {
-    format!("macro \"m\" anchor \"a\" {{\ninst \"a\" MIX at MIX1 {{\n}}\n{parts}\n}}\n")
+    format!("macro m<a> {{\ninst a = MIX(MIX1) {{\n}}\n{parts}\n}}\n")
 }
 
 pub fn codes(error: &DesignError) -> Vec<&'static str> {
@@ -142,7 +149,7 @@ impl Names {
     }
 
     pub fn design(&self, statements: &str) -> Design {
-        let text = format!("fasmpp 2\ndesign \"d\" part \"PART\"\n{statements}");
+        let text = format!("fasmpp 2\ndesign d for \"PART\"\n{statements}");
         fasm::parse_design(&self.fill(&text)).unwrap()
     }
 
@@ -157,12 +164,12 @@ impl Names {
 }
 
 pub fn mix(statements: &str) -> String {
-    format!("inst \"mix\" MIX at MIX_SITE {{\n{statements}\n}}\n")
+    format!("inst mix = MIX(MIX_SITE) {{\n{statements}\n}}\n")
 }
 
 pub fn net(statements: &str) -> String {
     format!(
-        "inst \"pad\" PAD at PAD_SITE {{\n}}\n\
-         net \"n\" {{\n{statements}\n}}\n"
+        "inst pad = PAD(PAD_SITE) {{\n}}\n\
+         net n {{\n{statements}\n}}\n"
     )
 }

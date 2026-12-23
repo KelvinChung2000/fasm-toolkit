@@ -260,20 +260,16 @@ net "q" {
     "part-1",
     FASM,
     r#"fasmpp 2
-design "top" part "part-1"
+design top for "part-1"
 
-inst "SLICE_X2Y0" SLICEL at SLICE_X2Y0 {
-  attr AFF.ZINI = ON
+inst SLICE_X2Y0 = SLICEL(SLICE_X2Y0) {
+  AFF.ZINI: ON
 }
-
-inst "SLICE_X3Y0" SLICEL at SLICE_X3Y0 {
-}
+inst SLICE_X3Y0 = SLICEL(SLICE_X3Y0)
 
 INT_X0Y0.LUT.INIT[0]
 
-net "q" {
-  route "SLICE_X2Y0" AQ -> INT_X0Y0 B -> "SLICE_X3Y0" AX
-}
+net q = SLICE_X2Y0.AQ -> INT_X0Y0/B -> SLICE_X3Y0.AX
 "#
 )]
 #[case::source_first(
@@ -281,19 +277,16 @@ net "q" {
     "part-a",
     SOURCE_FIRST_FASM,
     r#"fasmpp 2
-design "top" part "part-a"
+design top for "part-a"
 
-inst "X0Y0.A.FF" FF at X0Y0.A.FF {
-  attr ENABLE = ON
+inst X0Y0.A.FF = FF(X0Y0.A.FF) {
+  ENABLE: ON
+}
+inst X1Y0.A = LUT4(X1Y0.A) {
+  INIT: 16'h8000
 }
 
-inst "X1Y0.A" LUT4 at X1Y0.A {
-  attr INIT = 16'h8000
-}
-
-net "q" {
-  route "X0Y0.A.FF" Q -> X0Y0 OUT -> X1Y0 I0 -> "X1Y0.A" I0
-}
+net q = X0Y0.A.FF.Q -> X0Y0/OUT -> X1Y0/I0 -> X1Y0.A.I0
 "#
 )]
 fn version_2_is_the_upgrade_of_version_1(

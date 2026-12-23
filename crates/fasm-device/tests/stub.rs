@@ -6,15 +6,15 @@ mod common;
 use common::names::{CELL, COLUMN, Names, ROW, anchored, codes};
 
 const BUSES: &str = "\
-net \"o1\" port \"o[1]\" at \"b\" Z {
+port o[1] = b.Z as o1 {
 }
-net \"i\" port \"i\" at \"a\" I0 {
+port i = a.I0 {
 }
-net \"o0\" port \"o[0]\" at \"a\" O {
+port o[0] = a.O as o0 {
 }
-net \"e0\" port \"e[0]\" at \"a\" I1 {
+port e[0] = a.I1 as e0 {
 }
-inst \"b\" PAD at PAD1 {
+inst b = PAD(PAD1) {
 }";
 
 const VERILOG: &str = "\
@@ -92,9 +92,9 @@ fn with_ports(name: &str, ports: &[&str]) -> String {
     let quoted = |name: &str| format!("\"{}\"", name.replace('\\', "\\\\"));
     let nets = (ports.iter().enumerate()).map(|(index, port)| {
         let port = quoted(port);
-        format!("net \"{index}\" port {port} at \"a\" I0 {{\n}}\n")
+        format!("port {port} = a.I0 as \"{index}\" {{\n}}\n")
     });
-    anchored(&nets.collect::<String>()).replace("\"m\"", &quoted(name))
+    anchored(&nets.collect::<String>()).replace("macro m<", &format!("macro {}<", quoted(name)))
 }
 
 #[rstest]
@@ -199,7 +199,7 @@ fn vhdl_names_that_differ_in_case_are_escaped(#[values(COLUMN, ROW)] fabric: Nam
     "unwritable-hdl-name"
 )]
 #[case::fault_of_the_macro(
-    anchored("inst \"b\" PAD at TYPO {\n}"),
+    anchored("inst b = PAD(TYPO) {\n}"),
     "line 6: the device has no site 'TYPO'",
     "unknown-site"
 )]

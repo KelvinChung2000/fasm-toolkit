@@ -1,6 +1,6 @@
 use crate::design::{
-    CopyRef, Design, FileId, Header, Include, Included, Item, MacroItem, Net, NetStatementKind,
-    PortRef, RouteStart, Step, Version,
+    Design, FileId, Header, Import, Imported, Item, Net, NetStatementKind, Pin, RouteEnd,
+    RouteStart, Step, Version,
 };
 use crate::design_parser::parse_file;
 use crate::error::ParseError;
@@ -49,28 +49,28 @@ pub enum LoadFault {
     Read(#[from] io::Error),
     #[error(transparent)]
     Parse(#[from] ParseError),
-    #[error("the file includes itself, as {}. Remove one of these `include` lines", chained(.0))]
+    #[error("the file imports itself, as {}. Remove one of these `import` lines", chained(.0))]
     Cycle(Vec<PathBuf>),
     #[error(
-        "an included file needs version {}, but this one has version {version}. Give it a header \
+        "an imported file needs version {}, but this one has version {version}. Give it a header \
          with that version",
         Version::V2
     )]
-    IncludedVersion { version: Version },
+    ImportedVersion { version: Version },
 }
 
-/// The file that [`load_design`] cannot take, and the `include` that names it unless it is the
+/// The file that [`load_design`] cannot take, and the `import` that names it unless it is the
 /// main file.
 #[derive(Debug, Error)]
 pub struct LoadError {
     pub file: PathBuf,
     pub fault: LoadFault,
-    pub included_by: Option<Box<IncludePlace>>,
+    pub imported_by: Option<Box<ImportPlace>>,
 }
 
-/// The file, the line and the bytes of an `include`.
+/// The file, the line and the bytes of an `import`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct IncludePlace {
+pub struct ImportPlace {
     pub file: PathBuf,
     pub line: u32,
     pub bytes: Range<u32>,
@@ -86,10 +86,10 @@ fn chained(files: &[PathBuf]) -> String {
 impl Display for LoadError {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         write!(f, "{}: {}", self.file.display(), self.fault)?;
-        match &self.included_by {
+        match &self.imported_by {
             Some(place) => {
-                let IncludePlace { file, line, .. } = &**place;
-                write!(f, ". {} includes it on line {line}", file.display())
+                let ImportPlace { file, line, .. } = &**place;
+                write!(f, ". {} imports it on line {line}", file.display())
             }
             None => Ok(()),
         }
@@ -106,26 +106,26 @@ struct File {
 
 struct Loader<F> {
     source: F,
-    /// Each file by its [`FileId`]. One that is included twice is there once.
+    /// Each file by its [`FileId`]. One that is imported twice is there once.
     files: Vec<File>,
     /// The file that is read now and those that lead to it.
     open: Vec<FileId>,
-    /// The included files that are read, each with the prefix of its names.
+    /// The imported files that are read, each with the prefix of its names.
     read: HashSet<(FileId, String)>,
 }
 
 impl<F: Files> Loader<F> {
-    /// The design in the file at `path`, whose `include` statements are not read. It has no
+    /// The design in the file at `path`, whose `import` statements are not read. It has no
     /// items if they are already there with the same `prefix`.
     fn parse(
         &mut self,
         path: &Path,
         prefix: &str,
-        is_included: bool,
+        is_imported: bool,
     ) -> Result<(FileId, Design), LoadFault> {
         let identity = match self.source.identity(path) {
             Ok(identity) => Some(identity),
-            Err(error) if is_included => return Err(error.into()),
+            Err(error) if is_imported => return Err(error.into()),
             Err(_) => None,
         };
         let known = (self.files.iter())
@@ -144,8 +144,8 @@ impl<F: Files> Loader<F> {
         }
         let design = parse_file(self.source.text(path)?.as_ref(), file)?;
         let version = design.version();
-        if is_included && version != Version::V2 {
-            return Err(LoadFault::IncludedVersion { version });
+        if is_imported && version != Version::V2 {
+            return Err(LoadFault::ImportedVersion { version });
         }
         if known.is_none() {
             self.files.push(File {
@@ -157,130 +157,100 @@ impl<F: Files> Loader<F> {
         Ok((file, design))
     }
 
-    /// The design in the file at `path`, whose `include` statements hold what they add. Its
+    /// The design in the file at `path`, whose `import` statements hold what they add. Its
     /// names get `prefix` later.
     fn read(
         &mut self,
         path: &Path,
         prefix: &str,
-        included_by: Option<Box<IncludePlace>>,
+        imported_by: Option<Box<ImportPlace>>,
     ) -> Result<(FileId, Design), LoadError> {
-        let parsed = self.parse(path, prefix, included_by.is_some());
+        let parsed = self.parse(path, prefix, imported_by.is_some());
         let (file, mut design) = parsed.map_err(|fault| LoadError {
             file: path.to_owned(),
             fault,
-            included_by,
+            imported_by,
         })?;
         self.open.push(file);
         for item in &mut design.items {
-            if let Item::Include(include) = item {
-                include.included = Some(self.include(include, path, prefix)?.into());
+            if let Item::Import(import) = item {
+                import.imported = Some(self.import(import, path, prefix)?.into());
             }
         }
         self.open.pop();
         Ok((file, design))
     }
 
-    fn include(
-        &mut self,
-        include: &Include,
-        from: &Path,
-        outer: &str,
-    ) -> Result<Included, LoadError> {
+    fn import(&mut self, import: &Import, from: &Path, outer: &str) -> Result<Imported, LoadError> {
         let folder = from.parent().expect("a file is in a folder");
-        let span = (include.span.as_ref()).expect("a parsed statement has a span");
-        let place = IncludePlace {
+        let span = (import.span.as_ref()).expect("a parsed statement has a span");
+        let place = ImportPlace {
             file: from.to_owned(),
             line: span.line,
             bytes: (span.bytes.clone()).expect("a parsed statement has its bytes"),
         };
-        let prefix = (include.prefix.as_ref()).map_or_else(String::new, |name| format!("{name}/"));
-        let full = format!("{outer}{prefix}");
-        let path = folder.join(&include.path);
-        let (
-            file,
-            Design {
-                header, mut items, ..
-            },
-        ) = self.read(&path, &full, Some(place.into()))?;
+        let prefix = match &import.prefix {
+            Some(prefix) => format!("{outer}{prefix}/"),
+            None => outer.to_owned(),
+        };
+        let path = folder.join(&import.path);
+        let (file, design) = self.read(&path, &prefix, Some(place.into()))?;
+        let mut items = design.items;
         if !prefix.is_empty() {
-            let mut add_prefix = |name: &mut String| name.insert_str(0, &prefix);
             for item in &mut items {
-                each_name(item, &mut add_prefix);
+                add_prefix(item, &prefix);
             }
         }
-        Ok(Included {
-            header: header.expect("a version 2 file has a header"),
+        Ok(Imported {
+            header: design.header.expect("a version 2 file has a header"),
             items,
             file,
+            prefix,
         })
     }
 }
 
-/// Gives every name of an instance, a net, a macro or a copy at the top level to `rename`,
-/// where `item` defines it and where it uses it. The names in a macro belong to the macro.
-fn each_name(item: &mut Item, rename: &mut impl FnMut(&mut String)) {
+/// Puts `prefix` before every name that `item` gives to an instance, a net or a macro, and
+/// before the names of the instances that it uses. The names in a macro belong to the macro.
+fn add_prefix(item: &mut Item, prefix: &str) {
+    let add = |name: &mut String| name.insert_str(0, prefix);
     match item {
-        Item::Line(_) | Item::Reserve(_) => {}
-        Item::Include(include) => {
-            let items = (include.included.iter_mut()).flat_map(|file| &mut file.items);
-            items.for_each(|item| each_name(item, rename));
+        Item::Line(_) | Item::Reserve(_) | Item::Import(_) => {}
+        Item::Instance(instance) => add(&mut instance.name),
+        Item::Net(net) => {
+            add(&mut net.name);
+            pins_of(net).for_each(|pin| add(&mut pin.instance));
         }
-        Item::Instance(instance) => rename(&mut instance.name),
-        Item::Net(net) => each_name_of_net(net, rename),
-        Item::Place(place) => {
-            rename(&mut place.macro_name);
-            rename(&mut place.name);
-        }
-        Item::Chain(chain) => rename(&mut chain.array),
-        Item::Macro(source) => {
-            rename(&mut source.name);
-            for item in &mut source.items {
-                if let MacroItem::Place(place) = item {
-                    rename(&mut place.macro_name);
-                }
-            }
-        }
+        Item::Chain(chain) => add(&mut chain.array),
+        Item::Macro(source) => add(&mut source.name),
     }
 }
 
-fn copy_name(port: &mut PortRef) -> &mut String {
-    match &mut port.placement {
-        CopyRef::One(copy) | CopyRef::All(copy) => copy,
-    }
+fn pins_of(net: &mut Net) -> impl Iterator<Item = &mut Pin> {
+    let kinds = (net.statements.iter_mut()).filter_map(|statement| statement.kind.as_mut());
+    kinds.flat_map(|kind| match kind {
+        NetStatementKind::Pip(_) => Vec::new(),
+        NetStatementKind::Outpin(pin) | NetStatementKind::Inpin(pin) => vec![pin],
+        NetStatementKind::Route(route) => {
+            let start = match &mut route.start {
+                RouteStart::Pin(pin) => Some(pin),
+                RouteStart::Wire(_) | RouteStart::Constant(_) => None,
+            };
+            let hops = (route.hops.iter_mut()).flat_map(|hop| match &mut hop.step {
+                Step::Pin(pin) => vec![pin],
+                Step::Ends(ends) => ends.iter_mut().map(RouteEnd::pin_mut).collect(),
+                Step::Wire { .. } | Step::Through { .. } => Vec::new(),
+            });
+            start.into_iter().chain(hops).collect()
+        }
+    })
 }
 
-fn each_name_of_net(net: &mut Net, rename: &mut impl FnMut(&mut String)) {
-    rename(&mut net.name);
-    for kind in (net.statements.iter_mut()).filter_map(|statement| statement.kind.as_mut()) {
-        let route = match kind {
-            NetStatementKind::Pip(_) => continue,
-            NetStatementKind::Outpin(pin) | NetStatementKind::Inpin(pin) => {
-                rename(&mut pin.instance);
-                continue;
-            }
-            NetStatementKind::Route(route) => route,
-        };
-        match &mut route.start {
-            RouteStart::Pin(pin) => rename(&mut pin.instance),
-            RouteStart::Port(port) => rename(copy_name(port)),
-            RouteStart::Wire(_) | RouteStart::Constant(_) => {}
-        }
-        for hop in &mut route.hops {
-            match &mut hop.step {
-                Step::Pin(pin) => rename(&mut pin.instance),
-                Step::Port(port) => rename(copy_name(port)),
-                Step::Wire { .. } | Step::Through { .. } => {}
-            }
-        }
-    }
-}
-
-/// Reads a FASM++ file and each file that it includes, whose items are in the `include`. The
-/// path of an `include` is relative to the file that has it.
+/// Reads a FASM++ file and each file that it imports, whose items are in the `import`. The
+/// path of an `import` is relative to the file that has it.
 ///
-/// `include PATH as "cpu"` puts `cpu/` before the names of instances, nets, macros and copies
-/// of that file. Names inside a macro stay. A file that is included again with the same prefix
+/// `import PATH as cpu` puts `cpu/` before the names of instances, nets, macros and copies
+/// of that file. Names inside a macro stay. A file that is imported again with the same prefix
 /// adds nothing.
 pub fn load_design(path: &Path) -> Result<Design, LoadError> {
     load_design_from(path, Disk)

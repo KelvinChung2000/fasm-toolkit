@@ -11,7 +11,7 @@ from loguru import logger
 
 from fasm_toolkit import _native
 from fasm_toolkit._native import Device, Occupancy
-from fasm_toolkit.design import Design
+from fasm_toolkit.design import Design, Version
 from fasm_toolkit.device import PipName
 from fasm_toolkit.errors import FasmError
 from fasm_toolkit.file import FasmFile
@@ -26,17 +26,17 @@ def _place(file: Path | None, line: int | None) -> str:
 
 @dataclass(frozen=True, slots=True)
 class Via:
-    """The ``place`` statement of a copy. ``file`` is None if it is the main one."""
+    """The ``inst`` statement of a copy. ``file`` is None if it is the main one."""
 
-    place: str
+    copy: str
     line: int | None
     file: Path | None = None
 
     def __str__(self) -> str:
-        """Return the name of the copy and its line, such as ``place "u" on line 9``."""
-        place = f'place "{self.place}"'
+        """Return the name of the copy and its line, such as ``inst u on line 9``."""
+        copy = f"inst {self.copy}"
         return (
-            place if self.line is None else f"{place} on {_place(self.file, self.line)}"
+            copy if self.line is None else f"{copy} on {_place(self.file, self.line)}"
         )
 
 
@@ -45,8 +45,8 @@ class Diagnostic:
     """One fault in a design. ``line`` is None if only the feature is known.
 
     ``code`` is one word for its kind, such as ``second-driver``. Any one of
-    ``suggestions`` joins the net at this fault. ``file`` is None for the main file,
-    and ``via`` has the copies that the line is part of, the inner one first.
+    ``suggestions`` joins the net at this fault, in a file of ``version``. ``file`` is
+    None for the main file. ``via`` has the copies around the line, the inner one first.
     """
 
     message: str
@@ -55,6 +55,7 @@ class Diagnostic:
     suggestions: tuple[PipName, ...] = ()
     file: Path | None = None
     via: tuple[Via, ...] = ()
+    version: Version = Version.V2
 
     @property
     def via_text(self) -> str:
@@ -63,7 +64,7 @@ class Diagnostic:
 
     @property
     def location(self) -> str | None:
-        """Where the fault is, such as ``line 7 (via place "u" on line 9)``."""
+        """Where the fault is, such as ``line 7 (via inst u on line 9)``."""
         if self.file is None and self.line is None:
             return None
         return _place(self.file, self.line) + self.via_text
@@ -72,7 +73,10 @@ class Diagnostic:
         """Return the message, then the suggested PIPs."""
         if not self.suggestions:
             return self.message
-        pips = " or ".join(f"pip {pip}" for pip in self.suggestions)
+        pips = " or ".join(
+            f"pip {pip if self.version is Version.V1 else pip.path}"
+            for pip in self.suggestions
+        )
         return f"{self.message}. To connect it, add {pips}"
 
 
@@ -98,9 +102,9 @@ def occupy(design: Design, *, device: Device) -> Occupancy:
 
 
 def elaborate_design(design: Design, *, device: Device) -> Design:
-    """Return ``design`` with its copies and its included files written out.
+    """Return ``design`` with its copies and its imported files written out.
 
-    With a ``place`` or an ``include`` at the top level, the result has no ``reserve``.
+    With a copy or an ``import`` at the top level, the result has no ``reserve``.
     Raises :class:`DesignError` with every name, site and wire that a copy cannot have,
     and with every other fault if a ``reserve`` is left out.
     """
@@ -111,8 +115,8 @@ def route_design(design: Design, *, device: Device, nets: Sequence[str] = ()) ->
     """Return ``design`` with a path in the place of each gap.
 
     ``nets`` has patterns for the nets to fill, with ``*`` for any text. No net moves
-    to make room, and no included file changes. Raises :class:`DesignError` with each
-    gap that has no free path or is in an included file.
+    to make room, and no imported file changes. Raises :class:`DesignError` with each
+    gap that has no free path or is in an imported file.
     """
     return _native.route(design, device=device, nets=nets)
 
@@ -121,7 +125,7 @@ def upgrade_design(design: Design, *, device: Device) -> Design:
     """Return the FASM++ 2 form of ``design``, which compiles to the same bits.
 
     The paths of a net become routes, and lines of an instance become settings. An
-    included file stays as it is.
+    imported file stays as it is.
     Raises :class:`DesignError` with every fault by the rules of version 2.
     """
     return _native.upgrade(design, device=device)

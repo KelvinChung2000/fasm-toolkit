@@ -38,13 +38,14 @@ from fasm_toolkit import (
 )
 from fasm_toolkit.cli import app
 from fasm_toolkit.design import (
-    AllCopies,
     And,
     Chain,
     Comment,
+    Direction,
+    EveryCopy,
     Expression,
     Hop,
-    Include,
+    Import,
     Inpin,
     Input,
     Item,
@@ -56,14 +57,13 @@ from fasm_toolkit.design import (
     Number,
     Or,
     Outpin,
-    Placement,
     Port,
-    PortRef,
     PortSlice,
     Region,
     Reserve,
     Route,
     Setting,
+    Steps,
     Through,
     WireName,
     WireStep,
@@ -131,8 +131,8 @@ def test_statements_become_typed_items() -> None:
         items=(
             Instance(
                 name='a"b',
-                site_type="SLICEL",
-                site="SLICE_X0Y0",
+                kind="SLICEL",
+                place="SLICE_X0Y0",
                 statements=parse_string("AFF.ZINI").lines,
                 line=3,
             ),
@@ -153,32 +153,29 @@ def test_statements_become_typed_items() -> None:
 
 _VERSION_2 = """\
 fasmpp 2 # language
-design "top" part "p" # board
+design top for "p" # board
 
 TOP.FEATURE
 
-inst "l0" SLICEL at SLICE_X64Y56 { # logic
-  attr AFFMUX = O6
-  attr IO = "1.0" # volts
-  attr ALUT.INIT = 64'hF0F0
-  attr DELAY = 3
-  lut ALUT O6 = A1 & ~A2 | A3 ^ (A4 | 0) # one
+inst l0 = SLICEL(SLICE_X64Y56) { # logic
+  AFFMUX: O6
+  IO: "1.0" # volts
+  ALUT.INIT: 64'hF0F0
+  DELAY: 3
+  ALUT.O6 = A1 & ~A2 | A3 ^ (A4 | 1'b0) # one
   # own line
   AFF.ZINI
 } # end of l0
 
-net "n" { # data
-  route INT_R_X41Y56 LOGIC_OUTS4 -> SE6BEG0 -> through OLOGIC_X1Y51 D1 OQ -> "io" O
+net n { # data
+  INT_R_X41Y56/LOGIC_OUTS4 -> SE6BEG0 -> OLOGIC_X1Y51(D1 -> OQ) -> io.O
   # branch
-  outpin "l0" AQ # driver
-  inpin "l0" A3
-  pip INT_R_X41Y56 A -> B
-  route "l0" AQ -> INT_R_X41Y57 A
+  outpin l0.AQ # driver
+  inpin l0.A3
+  pip INT_R_X41Y56/A -> B
+  l0.AQ -> INT_R_X41Y57/A
 } # end of n
-
-net "z" gnd {
-  route gnd -> INT_R_X41Y50 GFAN1
-}
+net z = 1'b0 -> INT_R_X41Y50/GFAN1
 """
 
 
@@ -189,8 +186,8 @@ def test_version_2_statements_become_typed_items() -> None:
     a4_or_0 = Or(Input("A4"), False)
     instance = Instance(
         name="l0",
-        site_type="SLICEL",
-        site="SLICE_X64Y56",
+        kind="SLICEL",
+        place="SLICE_X64Y56",
         comment=" logic",
         statements=(
             Setting("AFFMUX", "O6"),
@@ -243,7 +240,7 @@ def test_version_2_statements_become_typed_items() -> None:
             *parse_string("TOP.FEATURE").lines,
             instance,
             data,
-            Net(name="z", constant=Constant.GND, statements=(NetStatement(zero),)),
+            Net(name="z", constant=None, statements=(NetStatement(zero),)),
         ),
     )
     assert design.to_string() == _VERSION_2
@@ -278,42 +275,42 @@ def test_version_2_statements_keep_their_lines() -> None:
 
 _MACROS = """\
 fasmpp 2
-design "top" part "part-1"
+design top for "part-1"
 
-include "a.fasmpp" # library
-include "cpu.fasmpp" as "cpu"
+import "a.fasmpp" # library
+import "cpu.fasmpp" as cpu
 
-macro "m" anchor "i" { # logic
+macro m<i> { # logic
   # own line
-  inst "i" S at X {
-  }
-  net "a" port "a[0]" at T W {
-  }
-  net "q" port "q" at "i" Q {
-  }
-  place "o" as "p" at Y
-  chain "p" co -> ci
+  inst i = S(X)
+  port a[0] = T/W as a
+  port q = i.Q
+  inst p = o(Y)
+  chain p.co -> p.ci
 } # end
 
-place "m" as "u" at X, Y # two
-chain "u" a[3:1] -> b[2:0]
-reserve X # site
-reserve T W
-reserve T to U except A, B
+inst u = m([X, Y]) # two
 
-net "n" {
-  route port "u[0]" "q" ~> T A -> port "u[*]" "a[0]"
-}
+chain u.a[3:1] -> u.b[2:0]
+
+inst s = m<4, up: 1>(X)
+inst r = m<right: 2>(s[3])
+
+reserve X # site
+reserve T/W
+reserve T..U except [A, B]
+
+net n = u[0].q ~> T/A -> [u[*].a[0], i.D]
 """
 
 
 def _macro_items() -> tuple[Item, ...]:
     """The items of ``_MACROS``."""
     route = Route(
-        start=PortRef("u[0]", "q"),
+        start=Pin("u[0]", "q"),
         hops=(
             Hop(WireStep("T", "A"), Link.GAP),
-            Hop(PortRef(AllCopies("u"), "a[0]")),
+            Hop((EveryCopy("u", "a[0]"), Pin("i", "D"))),
         ),
     )
     source = Macro(
@@ -321,21 +318,23 @@ def _macro_items() -> tuple[Item, ...]:
         anchor="i",
         items=(
             Comment(" own line"),
-            Instance(name="i", site_type="S", site="X", statements=()),
+            Instance(name="i", kind="S", place="X", statements=()),
             Net("a", None, statements=(), port=Port("a[0]", WireName("T", "W"))),
             Net("q", None, statements=(), port=Port("q", Pin("i", "Q"))),
-            Placement(macro_name="o", name="p", sites=("Y",)),
+            Instance(name="p", kind="o", place="Y"),
             Chain("p", source=PortSlice("co"), destination=PortSlice("ci")),
         ),
         comment=" logic",
         closing_comment=" end",
     )
     return (
-        Include("a.fasmpp", comment=" library"),
-        Include("cpu.fasmpp", prefix="cpu"),
+        Import("a.fasmpp", comment=" library"),
+        Import("cpu.fasmpp", prefix="cpu"),
         source,
-        Placement("m", "u", sites=("X", "Y"), comment=" two"),
+        Instance("u", "m", place=("X", "Y"), comment=" two"),
         Chain("u", source=PortSlice("a", (3, 1)), destination=PortSlice("b", (2, 0))),
+        Instance("s", "m", place=Steps("X", Direction.UP, distance=1, count=4)),
+        Instance("r", "m", place=Steps("s[3]", Direction.RIGHT, distance=2)),
         Reserve("X", comment=" site"),
         Reserve(WireName("T", "W")),
         Reserve(Region("T", "U", except_wires=("A", "B"))),
@@ -353,13 +352,13 @@ def test_macro_statements_become_typed_items() -> None:
 def test_macro_statements_keep_their_lines() -> None:
     _, _, source, *items = parse_design(_MACROS).items
     assert isinstance(source, Macro)
-    assert [item.line for item in source.items] == [8, 9, 11, 13, 15, 16]
+    assert [item.line for item in source.items] == [8, 9, 10, 11, 12, 13]
     assert [
         source.line,
         *(item.line for item in items if not isinstance(item, FasmLine)),
     ] == [
         7,
-        *(19, 20, 21, 22, 23, 25),
+        *(16, 18, 20, 21, 23, 24, 25, 27),
     ]
 
 
@@ -369,7 +368,7 @@ def test_macro_statements_keep_their_lines() -> None:
         (Reserve(3), "is not a str, WireName or Region"),
         (
             Macro("m", "i", items=(Reserve("X"),)),
-            "is not an Instance, Net, Placement, Chain or Comment",
+            "is not an Instance, Net, Chain or Comment",
         ),
         (
             Net("n", None, statements=(), port=Port("a", "T")),
@@ -387,6 +386,16 @@ def test_macro_statements_keep_their_lines() -> None:
             ),
             "is not a Link",
         ),
+        (
+            Net(
+                "n",
+                None,
+                statements=(NetStatement(Route(Constant.GND, hops=(Hop(("T",)),))),),
+            ),
+            "is not a Pin or EveryCopy",
+        ),
+        (Instance("i", "S", place=3), "is not a str, a tuple of str or Steps"),
+        (Instance("i", "S", place=Steps("X", "up")), "is not a Direction"),
     ],
 )
 def test_item_that_no_text_gives_is_not_written(item: Item, message: str) -> None:
@@ -399,64 +408,65 @@ def _write_files(folder: Path, files: dict[str, str]) -> Path:
     for name, items in files.items():
         path = folder / name
         path.parent.mkdir(exist_ok=True)
-        path.write_text(f'fasmpp 2\ndesign "{name}" part "part-1"\n{items}')
+        path.write_text(f'fasmpp 2\ndesign "{name}" for "part-1"\n{items}')
     return folder / next(iter(files))
 
 
-def test_load_design_puts_included_items_in_the_include(
+def test_load_design_puts_imported_items_in_the_import(
     device: Device, tmp_path: Path
 ) -> None:
     main = _write_files(
         tmp_path,
         {
-            "top.fasmpp": 'include "lib/a.fasmpp" as "x"\nplace "m" as "u" at X\n',
-            "lib/a.fasmpp": 'place "m" as "u" at Y\n',
+            "top.fasmpp": 'import "lib/a.fasmpp" as x\ninst u = m(X)\n',
+            "lib/a.fasmpp": "inst u = m(Y)\n",
         },
     )
     design = load_design(main)
-    include, second = design.items
-    assert isinstance(include, Include)
-    assert include.included is not None
-    (first,) = include.included.items
-    assert first == Placement(macro_name="x/m", name="x/u", sites=("Y",))
-    assert second == Placement(macro_name="m", name="u", sites=("X",))
-    assert isinstance(first, Placement)
-    assert isinstance(second, Placement)
+    source, second = design.items
+    assert isinstance(source, Import)
+    assert source.imported is not None
+    (first,) = source.imported.items
+    assert first == Instance(name="x/u", kind="m", place="Y")
+    assert second == Instance(name="u", kind="m", place="X")
+    assert isinstance(first, Instance)
+    assert isinstance(second, Instance)
     assert design.files == (main, tmp_path / "lib/a.fasmpp")
     assert (first.file, first.line, second.file, second.line) == (1, 3, 0, 4)
-    assert (include.included.file, include.included.header.name) == (1, "lib/a.fasmpp")
+    assert (source.imported.file, source.imported.prefix) == (1, "x/")
+    assert source.imported.header.name == "lib/a.fasmpp"
     assert design.to_string() == parse_design_file(main).to_string()
-    assert parse_design_file(main).items[0] == Include("lib/a.fasmpp", prefix="x")
+    assert parse_design_file(main).items[0] == Import("lib/a.fasmpp", prefix="x")
     with pytest.raises(DesignError) as caught:
         compile_design(design, device=device)
     assert [
         (fault.code, fault.file, fault.line) for fault in caught.value.diagnostics
-    ] == [("unknown-macro", None, 4), ("unknown-macro", design.files[1], 3)]
+    ] == [("unknown-kind", None, 4), ("unknown-kind", design.files[1], 3)]
 
 
 _FAULTY_FILES = [
     pytest.param(
-        {"a.fasmpp": 'include "b.fasmpp"\n'},
+        {"a.fasmpp": 'import "b.fasmpp"\n'},
         FasmLoadError,
-        ["b.fasmpp: the file cannot be read", "a.fasmpp includes it on line 3"],
+        ["b.fasmpp: the file cannot be read", "a.fasmpp imports it on line 3"],
         id="missing",
     ),
     pytest.param(
-        {"a.fasmpp": 'include "b.fasmpp"\n', "b.fasmpp": 'include "a.fasmpp"\n'},
+        {"a.fasmpp": 'import "b.fasmpp"\n', "b.fasmpp": 'import "a.fasmpp"\n'},
         FasmLoadError,
-        ["b.fasmpp -> ", "a.fasmpp: the file includes itself"],
+        ["b.fasmpp -> ", "a.fasmpp: the file imports itself"],
         id="cycle",
     ),
     pytest.param(
-        {"a.fasmpp": 'include "b.fasmpp"\n', "b.fasmpp": "reserve 5\n"},
+        {"a.fasmpp": 'import "b.fasmpp"\n', "b.fasmpp": "reserve 5\n"},
         FasmSyntaxError,
-        ["b.fasmpp: unexpected '5' at line 3", "a.fasmpp includes it on line 3"],
+        ["b.fasmpp: unexpected '5' at line 3", "a.fasmpp imports it on line 3"],
         id="syntax",
     ),
     pytest.param(
-        {"a.fasmpp": 'include "b.fasmpp"\n', "b.fasmpp": "A = 2\n"},
+        {"a.fasmpp": 'import "b.fasmpp"\n', "b.fasmpp": "A = 2\n"},
         FasmValidationError,
-        ["b.fasmpp: line 3: value 2", "a.fasmpp includes it on line 3"],
+        ["b.fasmpp: line 3: value 2", "a.fasmpp imports it on line 3"],
         id="value",
     ),
 ]
@@ -468,7 +478,7 @@ _CODES = {
 
 
 @pytest.mark.parametrize(("files", "error", "parts"), _FAULTY_FILES)
-def test_faulty_include_names_the_files(
+def test_faulty_import_names_the_files(
     chipdb: Path,
     tmp_path: Path,
     files: dict[str, str],
@@ -498,19 +508,19 @@ def test_fault_of_the_main_file_is_that_of_its_text(tmp_path: Path) -> None:
 def _write_library(folder: Path, statement: str) -> Path:
     """Write a design with a copy of a macro from another file. Return its path."""
     source = (
-        'macro "m" anchor "i" {\n'
-        '  inst "i" PAD at PAD_X0Y0 {\n'
+        "macro m<i> {\n"
+        "  inst i = PAD(PAD_X0Y0) {\n"
         f"    {statement}\n"
         "  }\n"
-        '  net "z" port "z" at "i" Z {\n'
+        "  port z = i.Z {\n"
         "  }\n"
         "}\n"
     )
     items = (
-        'include "lib.fasmpp" as "lib"\n'
-        'place "lib/m" as "u" at PAD_X0Y0\n'
-        'net "n" {\n'
-        '  route port "u" "z" -> INT_X0Y0 TWIN0 -> MEET\n'
+        'import "lib.fasmpp" as lib\n'
+        "inst u = lib/m(PAD_X0Y0)\n"
+        "net n {\n"
+        "  u.z -> INT_X0Y0/TWIN0 -> MEET\n"
         "}\n"
     )
     return _write_files(folder, {"top.fasmpp": items, "lib.fasmpp": source})
@@ -518,22 +528,20 @@ def _write_library(folder: Path, statement: str) -> Path:
 
 _WITHOUT_MACROS = """\
 fasmpp 2
-design "top.fasmpp" part "part-1"
+design top.fasmpp for "part-1"
 
-inst "u/i" PAD at PAD_X0Y0 {
-  attr SPEED = FAST
+inst u/i = PAD(PAD_X0Y0) {
+  SPEED: FAST
 }
 
-net "n" {
-  route "u/i" Z -> INT_X0Y0 TWIN0 -> MEET
-}
+net n = u/i.Z -> INT_X0Y0/TWIN0 -> MEET
 """
 
 
 def test_elaborate_writes_out_the_copies(
     device: Device, chipdb: Path, tmp_path: Path
 ) -> None:
-    main = _write_library(tmp_path, "attr SPEED = FAST")
+    main = _write_library(tmp_path, "SPEED: FAST")
     design = load_design(main)
     flat = elaborate_design(design, device=device)
     assert flat.items == parse_design(_WITHOUT_MACROS).items
@@ -544,13 +552,14 @@ def test_elaborate_writes_out_the_copies(
     assert (result.exit_code, result.stdout) == (0, _WITHOUT_MACROS)
 
 
-_KEPT_INCLUDE = """\
+_KEPT_IMPORT = """\
 fasmpp 2
-design "top.fasmpp" part "part-1"
+design top.fasmpp for "part-1"
 
-include "lib.fasmpp" as "lib" # pads
+import "lib.fasmpp" as lib # pads
 
-net "n" {
+net n {
+  # kept
   STATEMENT
 }
 """
@@ -559,52 +568,46 @@ net "n" {
 @pytest.mark.parametrize(
     ("command", "before"),
     [
-        pytest.param("route", 'route "lib/i" Z ~> INT_X0Y0 MEET', id="route"),
+        pytest.param("route", "lib/i.Z ~> INT_X0Y0/MEET", id="route"),
         pytest.param(
             "upgrade",
-            'outpin "lib/i" Z\n  pip INT_X0Y0 PAD_OUT -> TWIN0\n'
-            "  pip INT_X0Y0 TWIN0 -> MEET",
+            "outpin lib/i.Z\n  pip INT_X0Y0/PAD_OUT -> TWIN0\n"
+            "  pip INT_X0Y0/TWIN0 -> MEET",
             id="upgrade",
         ),
     ],
 )
-def test_cli_keeps_the_include(
+def test_cli_keeps_the_import(
     chipdb: Path, tmp_path: Path, command: str, before: str
 ) -> None:
-    library = 'inst "i" PAD at PAD_X0Y0 {\n}\n'
+    library = "inst i = PAD(PAD_X0Y0) {\n}\n"
     main = _write_files(tmp_path, {"top.fasmpp": "", "lib.fasmpp": library})
-    main.write_text(_KEPT_INCLUDE.replace("STATEMENT", before))
-    after = 'route "lib/i" Z -> INT_X0Y0 TWIN0 -> MEET'
+    main.write_text(_KEPT_IMPORT.replace("STATEMENT", before))
+    after = "lib/i.Z -> INT_X0Y0/TWIN0 -> MEET"
     for _ in range(2):
         result = CliRunner().invoke(app, [command, str(main), "--chipdb", str(chipdb)])
         assert (result.exit_code, result.stderr) == (0, "")
-        assert result.stdout == _KEPT_INCLUDE.replace("STATEMENT", after)
+        assert result.stdout == _KEPT_IMPORT.replace("STATEMENT", after)
         main.write_text(result.stdout)
 
 
 _OPEN = """\
 fasmpp 2
-design "d" part "part-1"
+design d for "part-1"
 
-inst "i" PAD at PAD_X0Y0 {
-}
+inst i = PAD(PAD_X0Y0)
+inst o = MIX(MIX_X0Y0)
 
-inst "o" MIX at MIX_X0Y0 {
-}
-
-net "n" {
+net n {
   # to the table
-  route "i" Z ~> INT_X0Y0 MEET # near
+  i.Z ~> INT_X0Y0/MEET # near
 }
-
-net "m" {
-  route "o" O ~> INT_X0Y0 B
-}
+net m = o.O ~> INT_X0Y0/B
 """
 
-_FILLED = _OPEN.replace('"i" Z ~> INT_X0Y0', '"i" Z -> INT_X0Y0 TWIN0 ->')
+_FILLED = _OPEN.replace("i.Z ~> INT_X0Y0/MEET", "i.Z -> INT_X0Y0/TWIN0 -> MEET")
 _NO_PATH = (
-    'no path leads from "o" O to INT_X0Y0 B. PIPs that need features in other tiles '
+    "no path leads from o.O to INT_X0Y0/B. PIPs that need features in other tiles "
     "are not searched. Write the steps, or choose another end"
 )
 
@@ -624,7 +627,7 @@ def test_route_fills_the_gaps_of_the_named_nets(
 @pytest.mark.parametrize(
     ("nets", "line", "code", "message"),
     [
-        pytest.param([], 16, "no-path", _NO_PATH, id="no-path"),
+        pytest.param([], 11, "no-path", _NO_PATH, id="no-path"),
         pytest.param(
             ["x*"],
             None,
@@ -661,21 +664,21 @@ def test_route_names_what_it_cannot_fill(
 def test_fault_of_a_copy_names_both_places(
     device: Device, chipdb: Path, tmp_path: Path
 ) -> None:
-    main = _write_library(tmp_path, "attr SPEED = WARP")
+    main = _write_library(tmp_path, "SPEED: WARP")
     library = tmp_path / "lib.fasmpp"
     message = (
         "setting SPEED of site PAD_X0Y0 has no option WARP. Its options are FAST, SLOW"
     )
     with pytest.raises(DesignError) as caught:
         compile_design(load_design(main), device=device)
-    place = f'line 5 of {library} (via place "u" on line 4)'
+    place = f"line 5 of {library} (via inst u on line 4)"
     assert str(caught.value) == f"{place}: {message}"
     (fault,) = caught.value.diagnostics
-    assert (fault.file, fault.via) == (library, (Via(place="u", line=4),))
+    assert (fault.file, fault.via) == (library, (Via(copy="u", line=4),))
 
     command = ["compile", str(main), "--chipdb", str(chipdb)]
     result = CliRunner().invoke(app, command)
-    assert result.stderr == f'{library}:5 (via place "u" on line 4): {message}\n'
+    assert result.stderr == f"{library}:5 (via inst u on line 4): {message}\n"
     result = CliRunner().invoke(app, [*command, "--json"])
     assert json.loads(result.stderr) == [
         {
@@ -684,7 +687,7 @@ def test_fault_of_a_copy_names_both_places(
             "code": "unknown-option",
             "suggestions": [],
             "file": str(library),
-            "via": [{"place": "u", "line": 4}],
+            "via": [{"copy": "u", "line": 4}],
         }
     ]
 
@@ -709,7 +712,7 @@ def test_fault_of_a_copy_names_both_places(
 def test_cli_refuses_a_macro(
     chipdb: Path, tmp_path: Path, command: str, fault: str
 ) -> None:
-    main = _write_files(tmp_path, {"a.fasmpp": 'macro "m" anchor "i" {\n}\n'})
+    main = _write_files(tmp_path, {"a.fasmpp": "macro m<i> {\n}\n"})
     result = CliRunner().invoke(app, [command, str(main), "--chipdb", str(chipdb)])
     assert (result.exit_code, result.stdout) == (1, "")
     assert result.stderr == f"{main}:{fault}\n"
@@ -748,7 +751,7 @@ def test_properties_pick_what_version_1_has() -> None:
 def test_statement_that_no_text_gives_is_not_written(
     statement: Setting | Lut, error: type[Exception], message: str
 ) -> None:
-    instance = Instance(name="i", site_type="S", site="X", statements=(statement,))
+    instance = Instance(name="i", kind="S", place="X", statements=(statement,))
     with pytest.raises(error, match=message):
         Design(header=None, items=(instance,)).to_string()
 
@@ -769,15 +772,15 @@ _VERSION_2_DESIGNS = [
         "device",
         """\
 fasmpp 2
-design "demo" part "part-1"
-inst "ff" SLICEL at SLICE_X2Y0 {
-  attr AFF.ZINI = ON
+design demo for "part-1"
+inst ff = SLICEL(SLICE_X2Y0) {
+  AFF.ZINI: ON
 }
-inst "lut" SLICEL at SLICE_X3Y0 {
-  lut ALUT O6 = A1 & A2
+inst lut = SLICEL(SLICE_X3Y0) {
+  ALUT.O6 = A1 & A2
 }
-net "q" {
-  route "ff" AQ -> INT_X0Y0 B -> "lut" AX
+net q {
+  ff.AQ -> INT_X0Y0/B -> lut.AX
 }
 """,
         """\
@@ -794,15 +797,15 @@ INT_X0Y0.C.B
         "source_first",
         """\
 fasmpp 2
-design "demo" part "part-b"
-inst "ff" FF at X0Y0.A.FF {
-  attr ENABLE = ON
+design demo for "part-b"
+inst ff = FF(X0Y0.A.FF) {
+  ENABLE: ON
 }
-inst "lut" LUT4 at X1Y0.A {
-  lut LUT O = I0 & I1 & I2 & I3
+inst lut = LUT4(X1Y0.A) {
+  LUT.O = I0 & I1 & I2 & I3
 }
-net "q" {
-  route "ff" Q -> X0Y0 OUT -> "lut" I0
+net q {
+  ff.Q -> X0Y0/OUT -> lut.I0
 }
 """,
         """\
@@ -851,10 +854,10 @@ def test_occupancy_names_what_is_reserved(
     sites: list[str],
 ) -> None:
     device: Device = request.getfixturevalue(fabric)
-    header = f'fasmpp 2\ndesign "d" part "{part}"\n'
+    header = f'fasmpp 2\ndesign d for "{part}"\n'
     nodes = [device.node(device.wire(tile=device.tile(tile), name=wire))]
     named = [device.site(site) for site in sites]
-    for reserve, expected in [("", False), (f"reserve {tile} to {tile}\n", True)]:
+    for reserve, expected in [("", False), (f"reserve {tile}..{tile}\n", True)]:
         occupancy = occupy(parse_design(header + reserve), device=device)
         assert [occupancy.is_reserved(node) for node in nodes] == [expected]
         assert [occupancy.is_site_reserved(site) for site in named] == [expected]
@@ -998,6 +1001,30 @@ def test_suggestions_would_compile(
     assert found == suggestions
 
 
+@pytest.mark.parametrize(
+    ("text", "statement"),
+    [
+        pytest.param(
+            'net "n" gnd {\n  pip INT_X0Y0 B -> C\n}\n',
+            "pip INT_X0Y0 GND -> B",
+            id="version 1",
+        ),
+        pytest.param(
+            'fasmpp 2\ndesign d for "part-1"\n'
+            "net n = 1'b0 {\n  pip INT_X0Y0/B -> C\n}\n",
+            "pip INT_X0Y0/GND -> B",
+            id="version 2",
+        ),
+    ],
+)
+def test_fault_writes_a_pip_as_the_file_does(
+    device: Device, text: str, statement: str
+) -> None:
+    with pytest.raises(DesignError) as caught:
+        compile_design(parse_design(text), device=device)
+    assert str(caught.value).endswith(f". To connect it, add {statement}")
+
+
 def test_loop_without_a_driver_is_rejected(device: Device) -> None:
     loop = "  pip INT_X0Y0 LONG0 -> LONG1\n  pip INT_X0Y0 LONG1 -> LONG0\n"
     with pytest.raises(DesignError, match="does not reach PIP INT_X0Y0 LONG0"):
@@ -1096,8 +1123,8 @@ def test_cli_compile_without_fasm_names_writes_a_fault_as_json(
 @pytest.mark.parametrize(
     ("direction", "wire", "expected"),
     [
-        ("downhill", "A", "pip INT_X0Y0 A -> B\npip INT_X0Y0 A -> C  # hint\n"),
-        ("uphill", "CLK_IN", "pip INT_X0Y0 LUT_OUT -> CLK_IN  # always\n"),
+        ("downhill", "A", "pip INT_X0Y0/A -> B\npip INT_X0Y0/A -> C  # hint\n"),
+        ("uphill", "CLK_IN", "pip INT_X0Y0/LUT_OUT -> CLK_IN  # always\n"),
     ],
 )
 def test_cli_query(chipdb: Path, direction: str, wire: str, expected: str) -> None:

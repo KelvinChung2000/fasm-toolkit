@@ -8,26 +8,26 @@ use common::names::{CELL, COLUMN, Names, ROW, TWO_TILE, codes};
 
 /// The instance is on line 3 and the route on line 6 of each design.
 const DRIVEN: &str = "\
-inst \"in\" PAD at PAD2 {
+inst in = PAD(PAD2) {
 }
-net \"n\" {
-  route \"in\" Z -> TILE2 TWIN0 -> MEET
+net n {
+  in.Z -> TILE2/TWIN0 -> MEET
 }
 ";
 
 /// A chain of three cells whose first `ci` and all `en` are driven from the first tile.
 const COPIES: &str = "\
-place \"cell\" as \"u\" at MIX2, MIX3, MIX4
-chain \"u\" co -> ci
-inst \"src\" MIX at MIX1 {
+inst u = cell([MIX2, MIX3, MIX4])
+chain u.co -> u.ci
+inst src = MIX(MIX1) {
 }
-inst \"in\" PAD at PAD1 {
+inst in = PAD(PAD1) {
 }
-net \"carry\" {
-  route \"in\" Z -> TILE1 TWIN0 -> MEET -> port \"u[0]\" \"ci\"
+net carry {
+  in.Z -> TILE1/TWIN0 -> MEET -> u[0].ci
 }
-net \"on\" {
-  route \"src\" O -> TILE1 TAP_OUT -> port \"u[*]\" \"en\"
+net on {
+  src.O -> TILE1/TAP_OUT -> u[*].en
 }
 ";
 
@@ -41,29 +41,29 @@ const WAY_OUT: &str = "Choose another path, or change the `reserve`";
     &["reserved-site"]
 )]
 #[case::region(
-    "reserve TILE1 to TILE2 except PAD_OUT, TWIN0, TWIN1, MEET, MIX_I0",
+    "reserve TILE1..TILE2 except [PAD_OUT, TWIN0, TWIN1, MEET, MIX_I0]",
     "line 3: instance 'in' uses site PAD2, which is reserved on line 8. Choose another site, or \
      change the `reserve`",
     &["reserved-site"]
 )]
 #[case::wire_of_a_pip(
-    "reserve TILE2 TWIN1",
-    "line 6: net 'n' uses wire TILE2 TWIN0, which is reserved on line 8. WAY_OUT",
+    "reserve TILE2/TWIN1",
+    "line 6: net 'n' uses wire TILE2/TWIN0, which is reserved on line 8. WAY_OUT",
     &["reserved-wire"]
 )]
 #[case::wire_of_the_driver(
-    "reserve TILE2 PAD_OUT",
-    "line 6: net 'n' uses wire TILE2 PAD_OUT, which is reserved on line 8. WAY_OUT",
+    "reserve TILE2/PAD_OUT",
+    "line 6: net 'n' uses wire TILE2/PAD_OUT, which is reserved on line 8. WAY_OUT",
     &["reserved-wire"]
 )]
 #[case::node_that_ends_in_the_region(
-    "reserve LAST to TILE3",
-    "line 6: net 'n' uses wire TILE3 MIX_I0, which is reserved on line 8. WAY_OUT",
+    "reserve LAST..TILE3",
+    "line 6: net 'n' uses wire TILE3/MIX_I0, which is reserved on line 8. WAY_OUT",
     &["reserved-wire"]
 )]
 #[case::first_of_two(
-    "reserve TILE2 MEET\nreserve TILE3 to TILE4",
-    "line 6: net 'n' uses wire TILE2 MEET, which is reserved on line 8. WAY_OUT",
+    "reserve TILE2/MEET\nreserve TILE3..TILE4",
+    "line 6: net 'n' uses wire TILE2/MEET, which is reserved on line 8. WAY_OUT",
     &["reserved-wire"]
 )]
 fn reserved_part_is_not_for_the_design(
@@ -85,16 +85,16 @@ fn reserved_part_is_not_for_the_design(
 
 #[rstest]
 #[case::tie_off(
-    "reserve TILE GND",
-    "line 5: net 'zero' uses wire TILE GND, which is reserved on line 3. WAY_OUT"
+    "reserve TILE/GND",
+    "line 5: net 'zero' uses wire TILE/GND, which is reserved on line 3. WAY_OUT"
 )]
 #[case::end_of_the_pip(
-    "reserve TILE B",
-    "line 5: net 'zero' uses wire TILE B, which is reserved on line 3. WAY_OUT"
+    "reserve TILE/B",
+    "line 5: net 'zero' uses wire TILE/B, which is reserved on line 3. WAY_OUT"
 )]
 fn constant_net_stays_out_of_the_reserved_part(#[case] reserve: &str, #[case] fault: &str) {
     let fabric = TWO_TILE;
-    let net = "net \"zero\" gnd {\n  route gnd -> TILE B\n}";
+    let net = "net zero {\n  1'b0 -> TILE/B\n}";
     let design = fabric.design(&format!("{reserve}\n{net}\n"));
     let error = compile(&design, &fabric.device()).unwrap_err();
     let fault = fabric.fill(&fault.replace("WAY_OUT", WAY_OUT));
@@ -105,11 +105,11 @@ fn constant_net_stays_out_of_the_reserved_part(#[case] reserve: &str, #[case] fa
 }
 
 #[rstest]
-#[case::region_beside_the_net("reserve TILE4 to LAST")]
-#[case::free_wire("reserve TILE3 to TILE4 except MIX_I0")]
-#[case::other_wire("reserve TILE2 TAP")]
+#[case::region_beside_the_net("reserve TILE4..LAST")]
+#[case::free_wire("reserve TILE3..TILE4 except MIX_I0")]
+#[case::other_wire("reserve TILE2/TAP")]
 #[case::other_site("reserve MIX2")]
-#[case::plain_line("reserve TILE1 to TILE1\nTILE1.TWIN0>TAP")]
+#[case::plain_line("reserve TILE1..TILE1\nTILE1.TWIN0>TAP")]
 fn design_beside_the_reserved_part_compiles(
     #[values(COLUMN, ROW)] fabric: Names,
     #[case] reserve: &str,
@@ -126,18 +126,18 @@ fn design_beside_the_reserved_part_compiles(
 #[rstest]
 #[case::through_a_site(
     "reserve MIX2",
-    "net \"n\" {\n  route \"in\" Z -> TILE2 TWIN0 -> through MIX2 I O\n}",
+    "net n {\n  in.Z -> TILE2/TWIN0 -> MIX2(I -> O)\n}",
     "line 7: PIP TAP_PIP uses site MIX2, which is reserved on line 3. Choose another site, or \
      change the `reserve`",
     &["reserved-site"]
 )]
 #[case::one_fault_for_a_statement(
-    "reserve TILE1 to TILE4",
-    "net \"n\" {\n  route \"in\" Z -> TILE2 TWIN0 -> MEET\n  route TILE2 TWIN0 -> TAP\n}",
+    "reserve TILE1..TILE4",
+    "net n {\n  in.Z -> TILE2/TWIN0 -> MEET\n  TILE2/TWIN0 -> TAP\n}",
     "line 4: instance 'in' uses site PAD2, which is reserved on line 3. Choose another site, or \
      change the `reserve`\n\
-     line 7: net 'n' uses wire TILE2 PAD_OUT, which is reserved on line 3. WAY_OUT\n\
-     line 8: net 'n' uses wire TILE2 TAP, which is reserved on line 3. WAY_OUT",
+     line 7: net 'n' uses wire TILE2/PAD_OUT, which is reserved on line 3. WAY_OUT\n\
+     line 8: net 'n' uses wire TILE2/TAP, which is reserved on line 3. WAY_OUT",
     &["reserved-site", "reserved-wire", "reserved-wire"]
 )]
 fn each_statement_has_its_fault(
@@ -147,7 +147,7 @@ fn each_statement_has_its_fault(
     #[case] fault: &str,
     #[case] expected: &[&str],
 ) {
-    let instance = "inst \"in\" PAD at PAD2 {\n}";
+    let instance = "inst in = PAD(PAD2) {\n}";
     let design = fabric.design(&format!("{reserve}\n{instance}\n{net}\n"));
     let device = fabric.device();
     let wire = |name| {
@@ -171,7 +171,7 @@ fn placed_macro_and_its_ports_may_use_the_reserved_part(
     #[values(COLUMN, ROW)] fabric: Names,
     #[case] is_built_in_code: bool,
 ) {
-    let items = [CELL, COPIES, "reserve TILE2 to LAST\n"].concat();
+    let items = [CELL, COPIES, "reserve TILE2..LAST\n"].concat();
     let mut design = fabric.design(&items);
     if is_built_in_code {
         for item in &mut design.items {
@@ -198,17 +198,17 @@ fn placed_macro_and_its_ports_may_use_the_reserved_part(
 
 #[rstest]
 #[case::copies_in_the_region_of_the_main_file(
-    &[CELL, COPIES, "reserve TILE2 to LAST\n"].concat(),
+    &[CELL, COPIES, "reserve TILE2..LAST\n"].concat(),
     "",
     &[CELL, COPIES].concat()
 )]
 #[case::net_of_the_main_file_in_the_region_of_a_library(
-    &format!("include \"library.fasmpp\"\n{DRIVEN}"),
-    "reserve TILE2 to TILE2\n",
+    &format!("import \"library.fasmpp\"\n{DRIVEN}"),
+    "reserve TILE2..TILE2\n",
     DRIVEN
 )]
 #[case::net_of_a_library_in_the_region_of_the_main_file(
-    "include \"library.fasmpp\"\nreserve TILE2 to TILE2\n",
+    "import \"library.fasmpp\"\nreserve TILE2..TILE2\n",
     DRIVEN,
     DRIVEN
 )]
@@ -236,7 +236,7 @@ fn written_out_design_holds_no_part_to_the_reserve_of_another(
 }
 
 #[rstest]
-#[case::net_in_the_region("->", "reserve TILE1 TWIN0", "reserved-wire")]
+#[case::net_in_the_region("->", "reserve TILE1/TWIN0", "reserved-wire")]
 #[case::gap("~>", "reserve PAD3", "open-gap")]
 fn reserve_is_left_out_only_from_a_design_that_compiles(
     #[values(COLUMN, ROW)] fabric: Names,
@@ -263,7 +263,7 @@ fn reservation_binds_the_file_that_states_it(
 ) {
     let folder = tempfile::tempdir().unwrap();
     let write = |name: &str, items: &str| {
-        let text = format!("fasmpp 2\ndesign \"d\" part \"PART\"\n{items}\n");
+        let text = format!("fasmpp 2\ndesign d for \"PART\"\n{items}\n");
         let path = folder.path().join(name);
         fs::write(&path, fabric.fill(&text)).unwrap();
         path
@@ -271,7 +271,7 @@ fn reservation_binds_the_file_that_states_it(
     write("library.fasmpp", in_library);
     let main = write(
         "top.fasmpp",
-        &format!("include \"library.fasmpp\"\n{DRIVEN}{in_main}"),
+        &format!("import \"library.fasmpp\"\n{DRIVEN}{in_main}"),
     );
     let design = load_design(&main).unwrap();
     let error = compile(&design, &fabric.device()).err();
@@ -289,22 +289,22 @@ fn reservation_binds_the_file_that_states_it(
     "unknown-site"
 )]
 #[case::tile(
-    "reserve ELSEWHERE TAP",
+    "reserve ELSEWHERE/TAP",
     "the device has no tile 'ELSEWHERE'",
     "unknown-tile"
 )]
 #[case::wire(
-    "reserve TILE1 NOWHERE",
+    "reserve TILE1/NOWHERE",
     "tile TILE1 has no wire 'NOWHERE'",
     "unknown-wire"
 )]
 #[case::corner(
-    "reserve TILE1 to ELSEWHERE",
+    "reserve TILE1..ELSEWHERE",
     "the device has no tile 'ELSEWHERE'",
     "unknown-tile"
 )]
 #[case::free_wire(
-    "reserve LAST to LAST except TAP",
+    "reserve LAST..LAST except TAP",
     "no tile between LAST and LAST has the wire 'TAP'. Remove it from the wires after `except`",
     "unknown-except-wire"
 )]
@@ -321,9 +321,9 @@ fn reserved_part_that_is_not_there_is_a_fault(
 
 #[rstest]
 #[case::nothing("", None)]
-#[case::wire_on_the_way("reserve TILE2 TWIN1", Some(Unroutable::TooLong { max_pips: 5 }))]
-#[case::sink("reserve TILE3 MIX_I0", Some(Unroutable::Reserved))]
-#[case::site("reserve TILE2 TAP\nreserve MIX2", None)]
+#[case::wire_on_the_way("reserve TILE2/TWIN1", Some(Unroutable::TooLong { max_pips: 5 }))]
+#[case::sink("reserve TILE3/MIX_I0", Some(Unroutable::Reserved))]
+#[case::site("reserve TILE2/TAP\nreserve MIX2", None)]
 fn search_stays_out_of_the_reserved_part(
     #[values(COLUMN, ROW)] fabric: Names,
     #[case] reserve: &str,

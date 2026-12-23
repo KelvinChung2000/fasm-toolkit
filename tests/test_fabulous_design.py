@@ -1,6 +1,7 @@
 """A routed design on a real fabric, from FASM to FASM++ and back."""
 
 import lzma
+import re
 from collections import Counter
 from collections.abc import Iterable
 from contextlib import suppress
@@ -14,6 +15,7 @@ from typer.testing import CliRunner
 
 from fasm_toolkit import (
     Address,
+    Constant,
     Design,
     DesignError,
     Device,
@@ -44,7 +46,6 @@ from fasm_toolkit.design import (
     NetStatement,
     Outpin,
     Pin,
-    Placement,
     Route,
     Setting,
 )
@@ -98,16 +99,18 @@ def test_version_2_has_the_pips_of_version_1(
 ) -> None:
     first = lift_design(routed, device=device, name="counter", version=Version.V1)
     assert upgrade_design(first, device=device) == lifted
-    expected = occupy(first, device=device).drivers
+    pip, outpin = r"^PIP (\S+) ", r'^outpin "(.+)" '
+    expected = {
+        node: re.sub(pip, r"PIP \1/", re.sub(outpin, r"pin \1.", driver))
+        for node, driver in occupy(first, device=device).drivers.items()
+    }
     assert occupy(lifted, device=device).drivers == expected
     assert sum(driver.startswith("PIP ") for driver in expected.values()) == 432
 
 
 def test_lifted_design_has_the_nets_and_sites_of_the_counter(lifted: Design) -> None:
     nets = [item for item in lifted.items if isinstance(item, Net)]
-    sites = Counter(
-        item.site_type for item in lifted.items if isinstance(item, Instance)
-    )
+    sites = Counter(item.kind for item in lifted.items if isinstance(item, Instance))
     assert len(nets) == 43
     assert {f"'top_i.ctr[{bit}]'" for bit in range(16)} <= {net.name for net in nets}
     assert sites == {"FABULOUS_LC": 39, "IO_1_bidirectional_frame_config_pass": 28}
@@ -117,7 +120,7 @@ def test_logic_cells_have_typed_settings(lifted: Design) -> None:
     statements = [
         statement
         for item in lifted.items
-        if isinstance(item, Instance) and item.site_type == "FABULOUS_LC"
+        if isinstance(item, Instance) and item.kind == "FABULOUS_LC"
         for statement in item.statements
     ]
     assert all(isinstance(statement, Setting) for statement in statements)
@@ -128,10 +131,10 @@ def test_lut_equation_gives_the_init_of_a_logic_cell(device: Device) -> None:
     design = parse_design(
         """\
 fasmpp 2
-design "and" part "eFPGA"
+design and for "eFPGA"
 
-inst "and" FABULOUS_LC at X1Y1.A {
-  lut LUT O = I0 & I3
+inst and = FABULOUS_LC(X1Y1.A) {
+  LUT.O = I0 & I3
 }
 """
     )
@@ -151,7 +154,7 @@ def test_query_finds_a_pip_of_the_design(
         app, ["query", command, tile, wire, "--chipdb", str(chipdb)]
     )
     assert result.exit_code == 0, result.output
-    assert "pip X1Y1 LF_O -> JW2BEG7" in result.output.splitlines()
+    assert "pip X1Y1/LF_O -> JW2BEG7" in result.output.splitlines()
 
 
 def _pins(statement: NetStatement) -> list[Pin]:
@@ -168,7 +171,12 @@ def _pins(statement: NetStatement) -> list[Pin]:
 def _opened(net: Net) -> Net:
     """Put one gap from the driver to each sink in the place of the routes."""
     pins = [pin for statement in net.statements for pin in _pins(statement)]
-    constants = [] if net.constant is None else [net.constant]
+    constants = [
+        statement.kind.start
+        for statement in net.statements
+        if isinstance(statement.kind, Route)
+        and isinstance(statement.kind.start, Constant)
+    ]
     driver, *sinks = dict.fromkeys([*constants, *pins])
     routes = [
         Route(start=driver, hops=(Hop(link=Link.GAP, step=sink),)) for sink in sinks
@@ -230,8 +238,8 @@ def test_copy_has_the_features_of_its_macro(
     source = _macro_of(lifted, "X1Y8")
     assert Counter(type(item) for item in source.items) == {Instance: 8, Net: 4}
     parts = Design(header=lifted.header, items=source.items)
-    place = Placement(macro_name="cells", name="u", sites=(f"{tile}.A",))
-    copied = Design(header=lifted.header, items=(source, place))
+    copy = Instance(name="u", kind="cells", place=f"{tile}.A")
+    copied = Design(header=lifted.header, items=(source, copy))
     expected = {
         (name.replace("X1Y8.", f"{tile}."), address, value): count
         for (name, address, value), count in _settings(
@@ -248,11 +256,10 @@ def test_gap_in_a_macro_is_filled_for_every_copy(
     source = _macro_of(lifted, "X1Y8")
     items = [_opened(item) if isinstance(item, Net) else item for item in source.items]
     tiles = ["X1Y8", "X1Y9", "X2Y8"]
-    place = Placement(
-        macro_name="cells", name="u", sites=tuple(f"{tile}.A" for tile in tiles)
-    )
+    array = tuple(f"{tile}.A" for tile in tiles)
+    copy = Instance(name="u", kind="cells", place=array)
     opened = Design(
-        header=lifted.header, items=(replace(source, items=tuple(items)), place)
+        header=lifted.header, items=(replace(source, items=tuple(items)), copy)
     )
     routed = route_design(parse_design(opened.to_string()), device=device)
     assert " ~> " not in routed.to_string()
@@ -281,10 +288,10 @@ def _sites(device: Device) -> list[SiteId]:
 
 
 def _fits(source: Macro, site: str, *, lifted: Design, device: Device) -> bool:
-    place = Placement(macro_name="cells", name="u", sites=(site,))
+    copy = Instance(name="u", kind="cells", place=site)
     try:
         elaborate_design(
-            Design(header=lifted.header, items=(source, place)), device=device
+            Design(header=lifted.header, items=(source, copy)), device=device
         )
     except DesignError:
         return False
@@ -313,12 +320,12 @@ def test_footprint_is_what_a_copy_occupies(
 ) -> None:
     source = _macro_of(lifted, "X1Y8")
     design = Design(header=lifted.header, items=(source,))
-    place = Placement(macro_name="cells", name="u", sites=(f"{tile}.A",))
-    copied = Design(header=lifted.header, items=(source, place))
+    copy = Instance(name="u", kind="cells", place=f"{tile}.A")
+    copied = Design(header=lifted.header, items=(source, copy))
     used = occupy(copied, device=device)
     found = footprint("cells", design, anchor=device.site(f"{tile}.A"), device=device)
     assert sorted(found.sites) == sorted(used.sites)
-    assert {f"PIP {device.pip_name(pip)}" for pip in found.pips} == {
+    assert {f"PIP {device.pip_name(pip).path}" for pip in found.pips} == {
         driver.split(" of net ")[0]
         for driver in used.drivers.values()
         if driver.startswith("PIP ")

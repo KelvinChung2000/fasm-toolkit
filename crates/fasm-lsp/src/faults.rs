@@ -72,7 +72,7 @@ impl Client<'_> {
                 uri(path, self.open),
                 text.range(&bytes, self.encoding),
             ),
-            message: format!("this copy, \"{}\", has the fault", via.copy),
+            message: format!("this copy, `{}`, has the fault", via.copy),
         }
     }
 
@@ -96,15 +96,15 @@ impl Client<'_> {
     }
 
     pub(crate) fn load_fault(self, reader: &Reader<'_>, error: &LoadError) -> Found {
-        let (file, bytes, code) = match (&error.fault, &error.included_by) {
-            (LoadFault::Read(_) | LoadFault::Cycle(_), Some(include)) => {
-                (&include.file, Some(&include.bytes), "load")
+        let (file, bytes, code) = match (&error.fault, &error.imported_by) {
+            (LoadFault::Read(_) | LoadFault::Cycle(_), Some(import)) => {
+                (&import.file, Some(&import.bytes), "load")
             }
             (LoadFault::Parse(ParseError::Syntax { .. }), _) => (&error.file, None, "syntax"),
             (LoadFault::Parse(ParseError::Invalid { .. }), _) => {
                 (&error.file, None, "invalid-text")
             }
-            (LoadFault::IncludedVersion { .. } | LoadFault::Read(_) | LoadFault::Cycle(_), _) => {
+            (LoadFault::ImportedVersion { .. } | LoadFault::Read(_) | LoadFault::Cycle(_), _) => {
                 (&error.file, None, "load")
             }
         };

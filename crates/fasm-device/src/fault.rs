@@ -1,9 +1,20 @@
 use crate::{DeviceError, Repr};
-use fasm::{Design, FileId, PipName, PlacedCopy, PortRef, SettingValue, Span, Version, WireName};
+use fasm::{
+    Design, Direction, FileId, Pin, PipName, PlacedCopy, SettingValue, Span, Step, Version,
+    WireName,
+};
 use std::fmt::{self, Display, Formatter};
 use std::ops::Range;
 use std::path::PathBuf;
 use thiserror::Error;
+
+/// `pin` as a design of `version` writes it.
+fn pin_text(pin: &Pin, version: Version) -> String {
+    match version {
+        Version::V1 => format!("\"{}\" {}", pin.instance, pin.name),
+        Version::V2 => pin.to_string(),
+    }
+}
 
 /// What drives a wire in a design.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -11,12 +22,13 @@ pub enum WireDriver {
     /// A plain FASM line that switches on a PIP.
     Feature(String),
     Outpin {
-        instance: String,
-        pin: String,
+        pin: Pin,
+        version: Version,
     },
     Pip {
         pip: PipName,
         net: String,
+        version: Version,
     },
     /// The nets outside a macro, through its port.
     Port(String),
@@ -26,8 +38,13 @@ impl Display for WireDriver {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {
             Self::Feature(feature) => f.write_str(feature),
-            Self::Outpin { instance, pin } => write!(f, "outpin \"{instance}\" {pin}"),
-            Self::Pip { pip, net } => write!(f, "PIP {pip} of net {}", Repr(net)),
+            Self::Outpin { pin, version } => match version {
+                Version::V1 => write!(f, "outpin {}", pin_text(pin, *version)),
+                Version::V2 => write!(f, "pin {pin}"),
+            },
+            Self::Pip { pip, net, version } => {
+                write!(f, "PIP {} of net {}", pip.text(*version), Repr(net))
+            }
             Self::Port(port) => write!(f, "port {}", Repr(port)),
         }
     }
@@ -94,12 +111,17 @@ impl Display for Obstacle {
                 write!(f, "site {site} is reserved{}", located(place))
             }
             Self::OtherBits { pip } => {
+                let pip = pip.text(Version::V2);
                 write!(f, "PIP {pip} disagrees with a bit that is already set")
             }
-            Self::Missing { pip } => write!(f, "the device has nothing like PIP {pip}"),
+            Self::Missing { pip } => {
+                let pip = pip.text(Version::V2);
+                write!(f, "the device has nothing like PIP {pip}")
+            }
             Self::Unsearched { pip } => write!(
                 f,
-                "PIP {pip} is undocumented or needs features in other tiles"
+                "PIP {} is undocumented or needs features in other tiles",
+                pip.text(Version::V2)
             ),
             Self::Apart => f.write_str("the wires do not join"),
             Self::Shared => f.write_str("two parts need the same wire or bit"),
@@ -136,11 +158,16 @@ fn listed<T: Display>(parts: &[T]) -> String {
     parts.join(", ")
 }
 
+fn listed_pips(pips: &[PipName]) -> String {
+    let pips: Vec<_> = (pips.iter()).map(|pip| pip.text(Version::V2)).collect();
+    pips.join(", ")
+}
+
 fn no_way(to: &str, drivers: &[PipName]) -> String {
     if drivers.is_empty() {
         return format!("The device has no PIP that drives {to}. Choose another wire");
     }
-    let drivers = listed(drivers);
+    let drivers = listed_pips(drivers);
     format!("Write the steps to one of the PIPs that drive {to}: {drivers}")
 }
 
@@ -164,9 +191,9 @@ fn write_place(f: &mut Formatter<'_>, file: &Option<PathBuf>, line: Option<u32>)
     }
 }
 
-/// The `place` statement of a copy that a statement is part of. It prints as
-/// `place "u" on line 9`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The `inst` statement of a copy that a statement is part of. It prints as
+/// `inst u on line 9`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Via {
     pub copy: String,
     pub file: Option<PathBuf>,
@@ -175,7 +202,7 @@ pub struct Via {
 
 impl Display for Via {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        write!(f, "place \"{}\"", self.copy)?;
+        write!(f, "inst {}", self.copy)?;
         if self.line.is_some() {
             f.write_str(" on ")?;
             write_place(f, &self.file, self.line)?;
@@ -185,9 +212,9 @@ impl Display for Via {
 }
 
 /// Where a statement is. `file` is `None` for the main file, and `line` for the header of
-/// an included one that is built in code. `via` has the copies that the statement is part of, the inner one first.
-/// It prints as `line 7 (via place "u" on line 9)`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// an imported one that is built in code. `via` has the copies that the statement is part of,
+/// the inner one first. It prints as `line 7 (via inst u on line 9)`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Location {
     pub file: Option<PathBuf>,
     pub line: Option<u32>,
@@ -268,6 +295,7 @@ fn known_names(kind: &str, known: &[String]) -> String {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Named {
     Macro,
+    Instance,
     Copy,
     Port,
 }
@@ -276,9 +304,20 @@ impl Display for Named {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Macro => "macro",
+            Self::Instance => "instance",
             Self::Copy => "copy",
             Self::Port => "port",
         })
+    }
+}
+
+fn start_hint(start: &str, copies: usize) -> String {
+    match copies {
+        0 => "Correct the name, or move this line below the instance".to_owned(),
+        count => format!(
+            "Name one of its copies, {start}[0] to {start}[{}]",
+            count - 1
+        ),
     }
 }
 
@@ -298,7 +337,7 @@ pub struct Through {
 
 impl Display for Through {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        write!(f, "through {} {} {}", self.site, self.entry, self.exit)
+        write!(f, "{}({} -> {})", self.site, self.entry, self.exit)
     }
 }
 
@@ -334,27 +373,27 @@ pub enum Fault {
          out what it stands for"
     )]
     NeedsElaboration { statement: &'static str },
-    #[error("the route from {from} to {to} is open. Run `route` to fill it, or write its steps")]
+    #[error("the path from {from} to {to} is open. Run `route` to fill it, or write its steps")]
     OpenGap { from: String, to: String },
     #[error(
         "`route` changes the main file only, so what is open here stays open. Run `route` on \
          this file first"
     )]
-    OpenInInclude,
+    OpenInImport,
     #[error(
-        "the route from `{from}` to `{to}` belongs in net {}{}, but `route` changes the main \
+        "the path from `{from}` to `{to}` belongs in net {}{}, but `route` changes the main \
          file only. Move the `chain` to that file",
         Repr(.net),
         located(.place)
     )]
-    ChainIntoInclude {
-        from: PortRef,
-        to: PortRef,
+    ChainIntoImport {
+        from: Pin,
+        to: Pin,
         net: String,
         place: Option<Location>,
     },
     #[error("the file {} is not read. Read the design with `load_design`", Repr(.path))]
-    UnreadInclude { path: String },
+    UnreadImport { path: String },
     #[error("{kind} {} is there twice. The other one is{}. Rename one of them", Repr(.name), located(.other))]
     DeclaredTwice {
         kind: Named,
@@ -363,6 +402,50 @@ pub enum Fault {
     },
     #[error("no macro is called {}. {}", Repr(.name), known_names("macros", .known))]
     UnknownMacro { name: String, known: Vec<String> },
+    #[error(
+        "{} is neither a site type of the device nor a macro. {}",
+        Repr(.name),
+        known_names("macros", .known)
+    )]
+    UnknownKind { name: String, known: Vec<String> },
+    #[error("macro {} has the name of a site type of the device. Rename it", Repr(.0))]
+    MacroIsSiteType(String),
+    #[error(
+        "only a macro can have several copies, but {kind} is a site type. Write one `inst` for \
+         each site of {}",
+        Repr(.name)
+    )]
+    ArrayOfSites { name: String, kind: String },
+    #[error(
+        "{} is a copy of macro {}, which has its own statements. Remove the block, or change the \
+         macro",
+        Repr(.name),
+        Repr(.kind)
+    )]
+    CopyWithBody { name: String, kind: String },
+    #[error("{} is neither a site nor an instance above this line. {}", Repr(.start), start_hint(.start, *.copies))]
+    UnknownStart {
+        start: String,
+        /// The number of copies if `start` is an array.
+        copies: usize,
+    },
+    #[error(
+        "{} is a site and also an instance at site {site}. Rename the instance, or write the \
+         site where the steps start",
+        Repr(.start)
+    )]
+    AmbiguousStart { start: String, site: String },
+    #[error(
+        "the steps {direction} from {start} need a {site_type} at step {needed}, but the last one \
+         is at step {found}. Choose another start or fewer steps"
+    )]
+    TooFewSites {
+        start: String,
+        site_type: String,
+        direction: Direction,
+        found: u64,
+        needed: u64,
+    },
     #[error("no copy is called {}. {}", Repr(.name), known_names("copies", .known))]
     UnknownCopy { name: String, known: Vec<String> },
     #[error("copy {} has no port {}. {}", Repr(.copy), Repr(.name), known_names("ports", .known))]
@@ -383,7 +466,7 @@ pub enum Fault {
         known: Vec<String>,
     },
     #[error(
-        "macro {} places itself, as {}. Remove one of these `place` statements",
+        "macro {} places itself, as {}. Remove one of these `inst` statements",
         Repr(.0[0].as_str()),
         .0.join(" -> ")
     )]
@@ -465,17 +548,17 @@ pub enum Fault {
         net: String,
         other: String,
     },
-    #[error("input port {} of copy {} is not connected. End a route at it", Repr(.port), Repr(.copy))]
+    #[error("input port {} of copy {} is not connected. End a path at it", Repr(.port), Repr(.copy))]
     UnconnectedPort { copy: String, port: String },
-    #[error(
-        "`{0}` stands for every copy, so it can only be the last step of a route. Name one copy"
-    )]
-    PortsInsideRoute(PortRef),
+    #[error("`{0}` has several ends, so it can only be the last step of a path. Name one of them")]
+    EndsInsidePath(Step),
+    #[error("`{0}` is a port of a copy, not a pin of an instance. Write a path that has it")]
+    PortAsPin(Pin),
     #[error(
         "neither a net nor PIPs without bits join `{from}` and `{to}`. Run `route` to add a net, \
          or write one"
     )]
-    OpenChain { from: PortRef, to: PortRef },
+    OpenChain { from: Pin, to: Pin },
     #[error("`chain` joins each copy to the next one, but {} is one copy. Remove the line", Repr(.0))]
     ShortChain(String),
     #[error("`chain` joins {from} ports to {to}. Give both sides the same number")]
@@ -532,10 +615,12 @@ pub enum Fault {
     #[error("site {site} already holds {}", Repr(.holder))]
     SiteTaken { site: String, holder: String },
     #[error(
-        "net {} has {drivers} drivers. Give it one outpin, or make it a gnd or vcc net",
+        "net {} has {drivers} drivers. Give it one outpin, or make it a constant net",
         Repr(.net)
     )]
     NotOneDriver { net: String, drivers: usize },
+    #[error("net {} is both `1'b0` and `1'b1`. Make two nets of it", Repr(.0))]
+    TwoConstants(String),
     #[error(
         "{user} uses site {site}, which is reserved{}. Choose another site, or change the \
          `reserve`",
@@ -595,19 +680,24 @@ pub enum Fault {
     },
     #[error("no instance is called {}", Repr(.name))]
     UnknownInstance { name: String },
-    #[error("PIP {pip} passes through the site of {}", Repr(.holder))]
-    ThroughUsedSite { pip: PipName, holder: String },
-    #[error("net {} does not reach PIP {pip}", Repr(.net))]
+    #[error("PIP {} passes through the site of {}", .pip.text(*.version), Repr(.holder))]
+    ThroughUsedSite {
+        pip: PipName,
+        holder: String,
+        version: Version,
+    },
+    #[error("net {} does not reach PIP {}", Repr(.net), .pip.text(*.version))]
     UnreachedPip {
         net: String,
         pip: PipName,
+        version: Version,
         suggestions: Vec<PipName>,
     },
-    #[error("net {} does not reach inpin \"{instance}\" {pin}", Repr(.net))]
+    #[error("net {} does not reach inpin {}", Repr(.net), pin_text(.pin, *.version))]
     UnreachedSink {
         net: String,
-        instance: String,
-        pin: String,
+        pin: Pin,
+        version: Version,
         suggestions: Vec<PipName>,
     },
     #[error("net {} does not reach wire {wire}", Repr(.net))]
@@ -616,7 +706,7 @@ pub enum Fault {
         wire: WireName,
         suggestions: Vec<PipName>,
     },
-    #[error("wire {wire} of the route has no tile. Write its tile before it")]
+    #[error("wire {wire} of the path has no tile. Write it as `TILE/{wire}`")]
     StepWithoutTile { wire: String },
     #[error("no PIP leads from {from} to {to}. {}", no_way(.to, .drivers))]
     NoPipForStep {
@@ -629,14 +719,17 @@ pub enum Fault {
         "{} PIPs lead from {from} to {to}: {}. Write the source wire of one of them as a step \
          before it",
         .candidates.len(),
-        listed(.candidates)
+        listed_pips(.candidates)
     )]
     SeveralPipsForStep {
         from: String,
         to: String,
         candidates: Vec<PipName>,
     },
-    #[error("PIP {pip} passes through a site. Write it in a route as the step `{through}`")]
+    #[error(
+        "PIP {} passes through a site. Write it in a path as the step `{through}`",
+        .pip.text(Version::V2)
+    )]
     HiddenThrough { pip: PipName, through: Through },
     #[error("site {} has no path from {} to {}. {}", .through.site, .through.entry, .through.exit, paths(.known))]
     NoPathThrough {
@@ -699,7 +792,7 @@ pub enum Fault {
     },
     #[error(
         "output {output} of LUT {lut} of site {site} is right only while input {input} is high, \
-         but net {} uses that pin. Tie {input} to a `vcc` net, or write {input} in the \
+         but net {} uses that pin. Tie {input} to a `1'b1` net, or write {input} in the \
          equation, such as `{input} & f | ~{input} & g`",
         Repr(.net)
     )]
@@ -744,11 +837,18 @@ impl Fault {
             Self::NeedsVersion2 { .. } => "needs-version-2",
             Self::NeedsElaboration { .. } => "needs-elaboration",
             Self::OpenGap { .. } => "open-gap",
-            Self::OpenInInclude => "open-in-include",
-            Self::ChainIntoInclude { .. } => "chain-into-include",
-            Self::UnreadInclude { .. } => "unread-include",
+            Self::OpenInImport => "open-in-import",
+            Self::ChainIntoImport { .. } => "chain-into-import",
+            Self::UnreadImport { .. } => "unread-import",
             Self::DeclaredTwice { .. } => "declared-twice",
             Self::UnknownMacro { .. } => "unknown-macro",
+            Self::UnknownKind { .. } => "unknown-kind",
+            Self::MacroIsSiteType(_) => "macro-is-site-type",
+            Self::ArrayOfSites { .. } => "array-of-sites",
+            Self::CopyWithBody { .. } => "copy-with-body",
+            Self::UnknownStart { .. } => "unknown-start",
+            Self::AmbiguousStart { .. } => "ambiguous-start",
+            Self::TooFewSites { .. } => "too-few-sites",
             Self::UnknownCopy { .. } => "unknown-copy",
             Self::UnknownPort { .. } => "unknown-port",
             Self::UnknownAnchor { .. } => "unknown-anchor",
@@ -761,7 +861,8 @@ impl Fault {
             Self::MovedWireMissing { .. } => "moved-wire-missing",
             Self::PortInTwoNets { .. } => "port-in-two-nets",
             Self::UnconnectedPort { .. } => "unconnected-port",
-            Self::PortsInsideRoute(_) => "ports-inside-route",
+            Self::EndsInsidePath(_) => "ends-inside-path",
+            Self::PortAsPin(_) => "port-as-pin",
             Self::OpenChain { .. } => "open-chain",
             Self::ShortChain(_) => "short-chain",
             Self::UnevenChain { .. } => "uneven-chain",
@@ -777,6 +878,7 @@ impl Fault {
             Self::PlacedTwice { .. } => "placed-twice",
             Self::SiteTaken { .. } => "site-taken",
             Self::NotOneDriver { .. } => "not-one-driver",
+            Self::TwoConstants(_) => "two-constants",
             Self::ReservedSite { .. } => "reserved-site",
             Self::ReservedWire { .. } => "reserved-wire",
             Self::UnknownExceptWire { .. } => "unknown-except-wire",
@@ -815,6 +917,21 @@ impl Fault {
             _ => &[],
         }
     }
+
+    /// The version whose form [`suggestions`](Self::suggestions) have in the text.
+    pub fn version(&self) -> Version {
+        match self {
+            Self::UnreachedPip { version, .. } | Self::UnreachedSink { version, .. } => *version,
+            _ => Version::V2,
+        }
+    }
+
+    /// The statements for [`suggestions`](Self::suggestions).
+    fn missing_statements(&self) -> Vec<String> {
+        (self.suggestions().iter())
+            .map(|pip| format!("pip {}", pip.text(self.version())))
+            .collect()
+    }
 }
 
 /// A fault and the place of the statement it is about. `location` is `None` when only a
@@ -840,13 +957,10 @@ impl Diagnostic {
 impl Display for Diagnostic {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.fault)?;
-        if let Some((first, rest)) = self.fault.suggestions().split_first() {
-            write!(f, ". To connect it, add pip {first}")?;
-            for pip in rest {
-                write!(f, " or pip {pip}")?;
-            }
+        match self.fault.missing_statements().as_slice() {
+            [] => Ok(()),
+            pips => write!(f, ". To connect it, add {}", pips.join(" or ")),
         }
-        Ok(())
     }
 }
 
@@ -880,6 +994,20 @@ impl From<Box<Fault>> for Fault {
 impl From<DeviceError> for Box<Fault> {
     fn from(error: DeviceError) -> Self {
         Box::new(error.into())
+    }
+}
+
+/// Why a statement is left out.
+#[derive(Debug, Clone)]
+pub(crate) enum Stop {
+    Fault(Box<Fault>),
+    /// It needs a part that is already a fault.
+    Reported,
+}
+
+impl<T: Into<Fault>> From<T> for Stop {
+    fn from(fault: T) -> Self {
+        Self::Fault(Box::new(fault.into()))
     }
 }
 

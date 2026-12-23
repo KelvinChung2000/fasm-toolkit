@@ -6,16 +6,16 @@ mod common;
 use common::names::{COLUMN, Names, ROW, SOURCE_FIRST, TWO_TILE, anchored, mix, net};
 
 #[rstest]
-#[case::nothing(mix("attr CLOCK = RISING"), &[])]
-#[case::gap(net("route \"pad\" Z ~> TILE MEET"), &["open-gap"])]
+#[case::nothing(mix("CLOCK: RISING"), &[])]
+#[case::gap(net("pad.Z ~> TILE/MEET"), &["open-gap"])]
 #[case::gap_and_fault(
-    mix("attr CLOCK = BLUE") + &net("route \"pad\" Z ~> TILE MEET"),
+    mix("CLOCK: BLUE") + &net("pad.Z ~> TILE/MEET"),
     &["unknown-option", "open-gap"]
 )]
-#[case::fault_in_the_body(net("outpin \"pad\" Z\ninpin \"pad\" D\npip TILE PAD_OUT -> TWIN0"), &["unreached-sink"])]
-#[case::pin_without_a_path(net("outpin \"pad\" Z\ninpin \"pad\" D"), &["open-gap"])]
-#[case::unknown_driver(net("inpin \"pad\" D\noutpin \"typo\" Z"), &["unknown-instance"])]
-#[case::unknown_pin(net("outpin \"pad\" Z\ninpin \"typo\" D"), &["unknown-instance"])]
+#[case::fault_in_the_body(net("outpin pad.Z\ninpin pad.D\npip TILE/PAD_OUT -> TWIN0"), &["unreached-sink"])]
+#[case::pin_without_a_path(net("outpin pad.Z\ninpin pad.D"), &["open-gap"])]
+#[case::unknown_driver(net("inpin pad.D\noutpin typo.Z"), &["unknown-instance"])]
+#[case::unknown_pin(net("outpin pad.Z\ninpin typo.D"), &["unknown-instance"])]
 fn every_fault_is_found(
     #[values(TWO_TILE, SOURCE_FIRST)] fabric: Names,
     #[case] statements: String,
@@ -29,11 +29,11 @@ fn every_fault_is_found(
 /// `compile` has to close the chain first, so it does not get to the other fault.
 #[rstest]
 fn a_fault_behind_an_open_chain_is_found(#[values(COLUMN, ROW)] fabric: Names) {
-    let ends = "net \"i\" port \"i\" at \"a\" I0 {\n}\nnet \"o\" port \"o\" at \"a\" O {\n}";
+    let ends = "port i = a.I0 {\n}\nport o = a.O {\n}";
     let statements = anchored(ends)
-        + "place \"m\" as \"u\" at MIX2, MIX4\nchain \"u\" o -> i\n\
-           inst \"p\" PAD at PAD1 {\nattr CLOCK = BLUE\n}\n\
-           net \"in\" {\nroute \"p\" Z ~> port \"u[0]\" \"i\"\n}\n";
+        + "inst u = m([MIX2, MIX4])\nchain u.o -> u.i\n\
+           inst p = PAD(PAD1) {\nCLOCK: BLUE\n}\n\
+           net in {\np.Z ~> u[0].i\n}\n";
     let found = diagnose(&fabric.design(&statements), &fabric.device());
     let codes: Vec<_> = found.iter().map(|found| found.fault.code()).collect();
     assert_eq!(codes, ["open-chain", "unknown-option", "open-gap"]);
@@ -54,15 +54,15 @@ fn a_text_without_a_header_is_plain_fasm(
 }
 
 #[rstest]
-#[case::after_a_pin("\"pad\" Z -> TILE TWIN0", 0, &["TILE TWIN0", "TILE TAP", "\"mix\" I"])]
+#[case::after_a_pin("pad.Z -> TILE/TWIN0", 0, &["TILE/TWIN0", "TILE/TAP", "mix.I"])]
 #[case::after_a_wire(
-    "\"pad\" Z -> TILE TWIN0 -> TAP",
+    "pad.Z -> TILE/TWIN0 -> TAP",
     1,
-    &["MEET", "TAP", "\"pad\" D", "\"mix\" I"]
+    &["MEET", "TAP", "pad.D", "mix.I"]
 )]
-#[case::through_a_site("\"pad\" Z -> TILE TAP -> through MIX_SITE I O", 1, &["through MIX_SITE I O", "\"mix\" I"])]
-#[case::after_a_constant("vcc -> TILE MEET", 0, &[])]
-#[case::after_a_fault("\"none\" Z -> TILE TWIN0", 0, &[])]
+#[case::through_a_site("pad.Z -> TILE/TAP -> MIX_SITE(I -> O)", 1, &["MIX_SITE(I -> O)", "mix.I"])]
+#[case::after_a_constant("1'b1 -> TILE/MEET", 0, &[])]
+#[case::after_a_fault("none.Z -> TILE/TWIN0", 0, &[])]
 fn next_steps_are_those_that_compile_takes(
     #[values(TWO_TILE, SOURCE_FIRST)] fabric: Names,
     #[case] route: &str,
@@ -70,11 +70,11 @@ fn next_steps_are_those_that_compile_takes(
     #[case] expected: &[&str],
 ) {
     let device = fabric.device();
-    let statements = mix("") + &net(&format!("route {route}"));
+    let statements = mix("") + &net(route);
     let design = fabric.design(&statements);
     let instances = || {
         design.items.iter().filter_map(|item| match item {
-            Item::Instance(instance) => Some(instance),
+            Item::Instance(instance) => Some(("", instance)),
             _ => None,
         })
     };

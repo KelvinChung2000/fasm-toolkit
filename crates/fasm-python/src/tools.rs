@@ -41,6 +41,7 @@ fn design_error(py: Python<'_>, error: &DesignError) -> PyResult<PyErr> {
     let diagnostic = compiler.getattr(intern!(py, "Diagnostic"))?;
     let via_type = compiler.getattr(intern!(py, "Via"))?;
     let types = DeviceTypes::load(py)?;
+    let designs = DesignTypes::load(py)?;
     let diagnostics: Vec<_> = (error.diagnostics.iter())
         .map(|found| {
             let suggestions: Vec<_> = (found.fault.suggestions().iter())
@@ -56,7 +57,8 @@ fn design_error(py: Python<'_>, error: &DesignError) -> PyResult<PyErr> {
                 .collect::<PyResult<_>>()?;
             let via = PyTuple::new(py, via)?;
             let code = found.fault.code();
-            diagnostic.call1((message, found.line(), code, suggestions, file, via))
+            let version = designs.version(found.fault.version());
+            diagnostic.call1((message, found.line(), code, suggestions, file, via, version))
         })
         .collect::<PyResult<_>>()?;
     let error = compiler.getattr(intern!(py, "DesignError"))?;

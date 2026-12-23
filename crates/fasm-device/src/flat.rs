@@ -5,8 +5,8 @@ use crate::words::{Claim, Words, table};
 use crate::{Constant, Device, DeviceError, Fault, PipId, SettingKind, SiteId, WireId};
 use fasm::{
     Annotation, Design, Instance, InstanceStatement, Item, Line, Link, Lut, Net, NetStatement,
-    NetStatementKind, Pin, PipName, Port, PortPlace, Route, RouteStart, Setting, SettingValue,
-    Span, Step, Version, WireName,
+    NetStatementKind, Pin, PipName, Place, Port, PortPlace, Route, RouteStart, Setting,
+    SettingValue, Span, Step, Version, WireName,
 };
 use num_bigint::BigUint;
 use rustc_hash::FxHashMap;
@@ -182,7 +182,16 @@ impl<'a> NetParts<'a> {
 }
 
 const CHECKED: &str = "the names of a route without faults are known";
-const ELABORATED: &str = "an elaborated design has no macros and no ports of copies";
+pub(crate) const ELABORATED: &str =
+    "an elaborated design has no macros, and each instance has one site and each path one end";
+
+/// The site of an instance of an elaborated design.
+pub(crate) fn site_of(instance: &Instance) -> &str {
+    match &instance.place {
+        Place::Site(site) => site,
+        Place::Sites(_) | Place::Steps(_) => unreachable!("{ELABORATED}"),
+    }
+}
 
 fn wire(device: &Device, tile: &str, wire: &str) -> Result<WireId, DeviceError> {
     device.wire(device.tile(tile)?, wire)
@@ -196,7 +205,7 @@ pub(crate) fn read_hop<'a>(
     tile: &mut Option<&'a str>,
 ) -> Result<Hop, Box<Fault>> {
     Ok(match step {
-        Step::Port(_) => unreachable!("{ELABORATED}"),
+        Step::Ends(_) => unreachable!("{ELABORATED}"),
         Step::Pin(pin) => Hop::Pin(placement.pin(pin, device)?),
         Step::Wire { tile: named, wire } => {
             *tile = named.as_deref().or(*tile);
@@ -240,7 +249,6 @@ pub(crate) fn way_points(
             let wire = wire(device, &name.tile, &name.wire).expect(CHECKED);
             (Position::Wire(wire), Some(name.tile.as_str()))
         }
-        RouteStart::Port(_) => unreachable!("{ELABORATED}"),
     };
     let hops = (route.hops.iter())
         .map(|hop| read_hop(device, placement, &hop.step, &mut tile).expect(CHECKED));
@@ -253,7 +261,6 @@ pub(crate) fn start_name(start: &RouteStart) -> String {
         RouteStart::Pin(pin) => pin.to_string(),
         RouteStart::Wire(wire) => wire.to_string(),
         RouteStart::Constant(constant) => constant.to_string(),
-        RouteStart::Port(port) => port.to_string(),
     }
 }
 
@@ -261,9 +268,9 @@ pub(crate) fn start_name(start: &RouteStart) -> String {
 pub(crate) fn step_name(step: &Step, tile: Option<&str>) -> String {
     match step {
         Step::Pin(pin) => pin.to_string(),
-        Step::Wire { wire, .. } => format!("{} {wire}", tile.unwrap_or_default()),
+        Step::Wire { wire, .. } => format!("{}/{wire}", tile.unwrap_or_default()),
         Step::Through { site, entry, .. } => format!("{site} {entry}"),
-        Step::Port(port) => port.to_string(),
+        Step::Ends(_) => step.to_string(),
     }
 }
 
@@ -288,7 +295,7 @@ impl<'a> Flattener<'a, '_> {
                 self.has("reserve", reserve.span.as_ref());
                 None
             }
-            Item::Include(_) | Item::Macro(_) | Item::Place(_) | Item::Chain(_) => {
+            Item::Import(_) | Item::Macro(_) | Item::Chain(_) => {
                 unreachable!("{ELABORATED}")
             }
         }
@@ -319,7 +326,7 @@ impl<'a> Flattener<'a, '_> {
                 }
                 InstanceStatement::Setting(setting) => {
                     let span = setting.span.as_ref();
-                    if !self.has("attr", span) {
+                    if !self.has("SETTING: VALUE", span) {
                         continue;
                     }
                     let other = settings.entry(&setting.name).or_insert(setting);
@@ -482,7 +489,7 @@ impl<'a> Flattener<'a, '_> {
     fn equation(&mut self, lut: &'a Lut, site: SiteId) -> Option<Equation<'a>> {
         let device = self.device;
         let span = lut.span.as_ref();
-        if !self.has("lut", span) {
+        if !self.has("LUT.OUTPUT = FUNCTION", span) {
             return None;
         }
         let found = self.faults.reporting(span, device.lut(site, &lut.name))?;
@@ -523,7 +530,7 @@ impl<'a> Flattener<'a, '_> {
         for statement in &net.statements {
             if let Some(NetStatementKind::Route(_)) = &statement.kind {
                 let span = statement.span.as_ref();
-                self.has("route", span);
+                self.has("START -> STEP", span);
             }
         }
         let driver = self.driver(net)?;
@@ -600,7 +607,6 @@ impl<'a> Flattener<'a, '_> {
                         RouteStart::Pin(pin) => DriverName::Pin(pin),
                         RouteStart::Constant(constant) => DriverName::Constant(*constant),
                         RouteStart::Wire(_) => return None,
-                        RouteStart::Port(_) => unreachable!("{ELABORATED}"),
                     }
                 }
                 _ => return None,
@@ -626,9 +632,15 @@ impl<'a> Flattener<'a, '_> {
             return Some(Placed { part, span });
         }
         let &[(name, driver_span)] = drivers.as_slice() else {
-            let fault = Fault::NotOneDriver {
-                net: net.name.clone(),
-                drivers: drivers.len(),
+            let has = |constant| {
+                (drivers.iter()).any(|(name, _)| *name == DriverName::Constant(constant))
+            };
+            let fault = match has(Constant::Gnd) && has(Constant::Vcc) {
+                true => Fault::TwoConstants(net.name.clone()),
+                false => Fault::NotOneDriver {
+                    net: net.name.clone(),
+                    drivers: drivers.len(),
+                },
             };
             self.faults.report(fault, span);
             return None;
@@ -683,7 +695,6 @@ impl<'a> Flattener<'a, '_> {
                 let part = (wire(self.device, &name.tile, &name.wire)?, name);
                 (Some(Placed { part, span }), Some(name.tile.as_str()))
             }
-            RouteStart::Port(_) => unreachable!("{ELABORATED}"),
         };
         net.starts.extend(start);
         let position = start.map(|start| Position::Wire(start.part.0));
@@ -695,7 +706,7 @@ impl<'a> Flattener<'a, '_> {
         for fasm::Hop { link, step } in &route.hops {
             let hop = read_hop(self.device, self.placement, step, &mut tile)?;
             let before = from.replace((step, tile));
-            if *link == Link::Gap {
+            if *link == Link::Gap && !position.is_at(hop.entry(self.device), self.device) {
                 let from = before.map_or_else(
                     || start_name(&route.start),
                     |(step, tile)| exit_name(step, tile),

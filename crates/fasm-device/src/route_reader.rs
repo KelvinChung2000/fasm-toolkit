@@ -10,7 +10,7 @@ pub(crate) enum Position {
 
 impl Position {
     /// Whether `wire` is on the node of the position.
-    fn is_at(self, wire: WireId, device: &Device) -> bool {
+    pub(crate) fn is_at(self, wire: WireId, device: &Device) -> bool {
         match self {
             Self::Wire(current) => device.node(current) == device.node(wire),
             Self::Constant(constant) => device.tie_off(wire) == Some(constant),
@@ -61,7 +61,7 @@ pub(crate) enum Blocked {
     NoPip { drivers: Vec<PipId> },
     /// Each of these PIPs can end the step.
     SeveralPips(Vec<PipId>),
-    /// The step needs this PIP, which only a `through` step may use.
+    /// The step needs this PIP, which only a step through a site may use.
     HiddenThrough(PipId),
 }
 

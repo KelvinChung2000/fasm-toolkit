@@ -1,4 +1,5 @@
 use crate::flat::{Placement, read_hop};
+use crate::layout::Layout;
 use crate::route_reader::{Hop, Position, read_step};
 use crate::route_writer::through_step;
 use crate::{Device, PinDirection, PipId, PipKind, SiteId, WireId};
@@ -13,10 +14,11 @@ pub struct NextStep {
     pub pips: Vec<PipId>,
 }
 
-/// The routes between some instances, each where the text puts it. A route through a port of a
-/// copy has no answer from that port on.
+/// The instances that see each other, each at its site, and the routes between their pins. A
+/// route through a port of a copy has no answer from that port on.
 pub struct Routing<'a> {
     device: &'a Device,
+    layout: Layout,
     placement: Placement<'a>,
     instances: HashMap<SiteId, &'a str>,
 }
@@ -28,20 +30,38 @@ struct Place<'r> {
 }
 
 impl<'a> Routing<'a> {
-    /// An instance at a site that the device does not have is left out.
-    pub fn new(device: &'a Device, instances: impl IntoIterator<Item = &'a Instance>) -> Self {
+    /// Each instance has the prefix of its file before it. A fault leaves out its instance.
+    pub fn new(
+        device: &'a Device,
+        instances: impl IntoIterator<Item = (&'a str, &'a Instance)>,
+    ) -> Self {
         let mut routing = Self {
             device,
+            layout: Layout::default(),
             placement: Placement::default(),
             instances: HashMap::new(),
         };
-        for instance in instances {
-            if let Ok(site) = device.site(&instance.site) {
-                routing.placement.add(instance, site);
-                routing.instances.insert(site, &instance.name);
+        for (prefix, instance) in instances {
+            let sites = routing.layout.add(instance, prefix, device);
+            if let ([Ok(site)], true) = (&*sites, device.has_site_type(&instance.kind)) {
+                routing.placement.add(instance, *site);
+                routing.instances.insert(*site, &instance.name);
             }
         }
         routing
+    }
+
+    /// The site of the instance or the copy `name`.
+    pub fn site_of(&self, name: &str) -> Option<SiteId> {
+        self.layout.site_of(name)
+    }
+
+    /// The site of one more instance at `place`, unless it is an array or a fault.
+    pub fn site_at(&self, place: &fasm::Place) -> Option<SiteId> {
+        match &*self.layout.sites(place, "", self.device) {
+            [Ok(site)] => Some(*site),
+            _ => None,
+        }
     }
 
     fn start<'r>(&self, start: &'r RouteStart) -> Option<Place<'r>> {
@@ -56,14 +76,13 @@ impl<'a> Routing<'a> {
                 (Position::Wire(wire), Some(name.tile.as_str()))
             }
             RouteStart::Constant(constant) => (Position::Constant(*constant), None),
-            RouteStart::Port(_) => return None,
         };
         Some(Place { position, tile })
     }
 
     /// Takes `hop` from `place`. Returns its PIPs, or `None` if it is a fault.
     fn take<'r>(&self, place: &mut Place<'r>, hop: &'r fasm::Hop) -> Option<Vec<PipId>> {
-        if matches!(hop.step, Step::Port(_)) {
+        if matches!(hop.step, Step::Ends(_)) {
             return None;
         }
         let end = read_hop(self.device, &self.placement, &hop.step, &mut place.tile).ok()?;

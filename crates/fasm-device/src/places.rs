@@ -7,7 +7,7 @@ use crate::reserve::Bound;
 use crate::route::{Direction, Search, Space};
 use crate::route_reader::{Hop, Position};
 use crate::{Constant, Device, NodeId, Obstacle, Occupancy, PipId, PipKind, WireDriver, WireId};
-use fasm::Link;
+use fasm::{Link, Version};
 use num_bigint::BigUint;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cmp::Reverse;
@@ -230,6 +230,7 @@ impl<'a> Context<'a> {
         let driver = WireDriver::Pip {
             pip: device.pip_name(pip),
             net: self.nets[net].net.to_owned(),
+            version: Version::V2,
         };
         self.occupancy.drivers.insert(destination, driver);
         self.users.insert(destination, net);

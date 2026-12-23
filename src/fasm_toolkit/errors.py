@@ -17,9 +17,9 @@ class FasmValidationError(FasmError, ValueError):
 
 
 class FasmLoadError(FasmError):
-    """Raised when a FASM++ file, or one that it includes, cannot be loaded.
+    """Raised when a FASM++ file, or one that it imports, cannot be loaded.
 
-    The file cannot be read, includes itself, or is included and is not version 2.
+    The file cannot be read, imports itself, or is imported and is not version 2.
     """
 
 

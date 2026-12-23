@@ -165,11 +165,14 @@ def parse(file: FileArg) -> None:
 
 
 def _fault_keys(items: list[tuple[str, object]]) -> dict[str, object]:
-    """Leave out ``file`` for the main file, and ``via`` for a fault in no copy."""
+    """Leave out ``file`` for the main file, and ``via`` for a fault in no copy.
+
+    ``version`` is only for the text of a fault.
+    """
     return {
         key: str(value) if isinstance(value, Path) else value
         for key, value in items
-        if key not in {"file", "via"} or value
+        if key != "version" and (key not in {"file", "via"} or value)
     }
 
 
@@ -216,9 +219,9 @@ def compile_command(
 
 @app.command()
 def elaborate(file: DesignArg, chipdb: ChipdbOpt) -> None:
-    """Write out the macros of a FASM++ design, and the files that it includes.
+    """Write out the macros of a FASM++ design, and the files that it imports.
 
-    If the design has a place or an include outside a macro, each reserve is left out,
+    If the design has a copy or an import outside a macro, each reserve is left out,
     because it would bind more parts than before. If one is left out, the design
     must compile.
     """
@@ -245,7 +248,7 @@ def route_command(
     Each gap gets a free path with the fewest PIPs, in the order of the text. No net
     moves to make room, so the order can decide which gaps have a path. A path in a
     macro is free in every copy. The rest of the text stays as it is. Run route on an
-    included file first if it has gaps.
+    imported file first if it has gaps.
     """
     with _exit_on_faults(file, as_json=False):
         device = Device.open(chipdb)
@@ -276,7 +279,7 @@ def stub_command(
 def upgrade(file: DesignArg, chipdb: ChipdbOpt) -> None:
     """Rewrite a FASM++ design as version 2, with routes and settings.
 
-    An included file stays as it is.
+    An imported file stays as it is.
     """
     with _exit_on_faults(file, as_json=False):
         device = Device.open(chipdb)
@@ -320,11 +323,11 @@ def lift(
 
 
 def _print_pips(device: Device, pips: tuple[PipId, ...]) -> None:
-    """Print each PIP as a FASM++ statement. A comment marks one without bits."""
+    """Print each PIP as a FASM++ 2 statement. A comment marks one without bits."""
     for pip in pips:
         kind = device.kind(pip)
         note = "" if kind is PipKind.PROGRAMMABLE else f"  # {kind.name.lower()}"
-        typer.echo(f"pip {device.pip_name(pip)}{note}")
+        typer.echo(f"pip {device.pip_name(pip).path}{note}")
 
 
 def _open_node(chipdb: Path, *, tile: str, wire: str) -> tuple[Device, NodeId]:

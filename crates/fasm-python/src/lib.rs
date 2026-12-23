@@ -35,9 +35,9 @@ fn parse_error_with(error: &ParseError, text: &str) -> PyErr {
 fn load_error(error: LoadError) -> PyErr {
     let text = error.to_string();
     match error.fault {
-        LoadFault::Parse(fault) if error.included_by.is_none() => parse_error(fault),
+        LoadFault::Parse(fault) if error.imported_by.is_none() => parse_error(fault),
         LoadFault::Parse(fault) => parse_error_with(&fault, &text),
-        LoadFault::Read(_) | LoadFault::Cycle(_) | LoadFault::IncludedVersion { .. } => {
+        LoadFault::Read(_) | LoadFault::Cycle(_) | LoadFault::ImportedVersion { .. } => {
             FasmLoadError::new_err(text)
         }
     }
@@ -120,7 +120,7 @@ fn parse_design<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyAny>>
     DesignTypes::load(py)?.design(&design)
 }
 
-/// Read a FASM++ file and the files that it includes.
+/// Read a FASM++ file and the files that it imports.
 #[pyfunction]
 fn load_design(py: Python<'_>, path: PathBuf) -> PyResult<Bound<'_, PyAny>> {
     let design = py.detach(|| fasm::load_design(&path)).map_err(load_error)?;

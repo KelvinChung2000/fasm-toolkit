@@ -41,15 +41,15 @@ _CASES = {
         chipdb="chipdb",
         text="""\
 fasmpp 2
-design "d" part "part-1"
+design d for "part-1"
 
-macro "m" anchor "pad" {
-  inst "pad" PAD at PAD_X0Y0 {
+macro m<pad> {
+  inst pad = PAD(PAD_X0Y0) {
   }
-  net "i" port "in" at INT_X0Y0 MIX_I0 {
+  port in = INT_X0Y0/MIX_I0 as i {
   }
-  net "o" port "out" at INT_X0Y0 MEET {
-    route "pad" Z -> INT_X0Y0 TWIN0 -> MEET
+  port out = INT_X0Y0/MEET as o {
+    pad.Z -> INT_X0Y0/TWIN0 -> MEET
   }
 }
 """,
@@ -68,14 +68,14 @@ macro "m" anchor "pad" {
         chipdb="source_first_chipdb",
         text="""\
 fasmpp 2
-design "d" part "part-b"
+design d for "part-b"
 
-macro "m" anchor "lut" {
-  inst "lut" LUT4 at X0Y0.A {
+macro m<lut> {
+  inst lut = LUT4(X0Y0.A) {
   }
-  net "i" port "in" at "lut" I0 {
+  port in = lut.I0 as i {
   }
-  net "o" port "out" at "lut" O {
+  port out = lut.O as o {
   }
 }
 """,

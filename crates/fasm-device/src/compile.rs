@@ -3,7 +3,7 @@ use crate::elaborate::{Elaborated, expand};
 use crate::fault::{Faults, Sources, settled, settled_but_open, sorted};
 use crate::flat::{
     Annotations, Driver, FlatItem, FlatNet, HighInput, InstancePart, Placed, Placement, StartWire,
-    flatten,
+    flatten, site_of,
 };
 use crate::reserve::{Bound, Reservations, file_of};
 use crate::words::{Claim, Words};
@@ -92,7 +92,7 @@ pub(crate) struct Checked<'a> {
     pub(crate) occupancy: Occupancy<'a>,
     /// `None` in version 1.
     pub(crate) bits: Option<Bits<'a>>,
-    open: Vec<Diagnostic>,
+    pub(crate) open: Vec<Diagnostic>,
 }
 
 impl Checked<'_> {
@@ -182,6 +182,7 @@ pub(crate) fn pip_bits(pip: PipId, device: &Device) -> impl Iterator<Item = ((u3
 
 struct Compiler<'a, 'd> {
     device: &'d Device,
+    version: Version,
     faults: Faults<'a>,
     placement: Placement<'a>,
     words: Words<'a>,
@@ -199,13 +200,13 @@ pub(crate) fn check_site_type(
     device: &Device,
 ) -> Result<(), Box<Fault>> {
     let actual = device.site_type(site);
-    if actual == instance.site_type {
+    if actual == instance.kind {
         return Ok(());
     }
     Err(Fault::WrongSiteType {
         site: device.site_name(site).to_owned(),
         actual: actual.to_owned(),
-        expected: instance.site_type.clone(),
+        expected: instance.kind.clone(),
     }
     .into())
 }
@@ -248,7 +249,7 @@ fn reachable(roots: &HashSet<NodeId>, arcs: &[Arc<'_>]) -> HashSet<NodeId> {
 impl<'a, 'd: 'a> Compiler<'a, 'd> {
     fn place(&mut self, instance: &'a Instance) {
         let span = instance.span.as_ref();
-        let found = self.device.site(&instance.site);
+        let found = self.device.site(site_of(instance));
         let Some(site) = self.faults.reporting(span, found) else {
             return;
         };
@@ -262,7 +263,7 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
         }
         if let Some(holder) = self.occupancy.sites.get(&site) {
             let fault = Fault::SiteTaken {
-                site: instance.site.clone(),
+                site: site_of(instance).to_owned(),
                 holder: holder.clone(),
             };
             self.faults.report(fault, span);
@@ -450,8 +451,8 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
             let root = self.device.node(wire);
             roots.insert(root);
             let driver = WireDriver::Outpin {
-                instance: pin.instance.clone(),
-                pin: pin.name.clone(),
+                pin: pin.clone(),
+                version: self.version,
             };
             self.drive(root, driver, span);
         }
@@ -484,6 +485,7 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
             let driver = WireDriver::Pip {
                 pip: self.device.pip_name(pip),
                 net: net.name.to_owned(),
+                version: self.version,
             };
             let is_only_driver = self.drive(destination, driver, span);
             if let Some(through) = self.device.site_through(pip)
@@ -492,6 +494,7 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
                 let fault = Fault::ThroughUsedSite {
                     pip: self.device.pip_name(pip),
                     holder: holder.clone(),
+                    version: self.version,
                 };
                 self.faults.report(fault, span);
             }
@@ -561,6 +564,7 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
             let fault = Fault::UnreachedPip {
                 net: route.net.to_owned(),
                 pip: self.device.pip_name(arc.pip.part),
+                version: self.version,
                 suggestions: self.joining(arc.source, route.driver, &reached),
             };
             self.faults.report(fault, arc.pip.span);
@@ -574,8 +578,8 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
             {
                 let fault = Fault::UnreachedSink {
                     net: route.net.to_owned(),
-                    instance: sink.part.instance.clone(),
-                    pin: sink.part.name.clone(),
+                    pin: sink.part.clone(),
+                    version: self.version,
                     suggestions: self.joining(node, route.driver, &reached),
                 };
                 self.faults.report(fault, sink.span);
@@ -610,6 +614,7 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
         let sources = Sources::of(design);
         let mut compiler = Self {
             device,
+            version: design.version(),
             faults: Faults::new(sources),
             placement: Placement::default(),
             words: Words::new(sources),
@@ -638,7 +643,7 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
         compiler
     }
 
-    /// Reports a net that uses one of `inputs`, unless it is a `vcc` net. The net of a port may
+    /// Reports a net that uses one of `inputs`, unless it is a net of `1'b1`. The net of a port may
     /// be part of one.
     fn check_high_inputs(&mut self, inputs: &[HighInput<'_>]) {
         let device = self.device;

@@ -1,5 +1,5 @@
 use crate::text::{Encoding, Text};
-use fasm::{Role, Token, tokens};
+use fasm::{Role, Token, Tokenizer, Version};
 use ls_types::{
     SemanticToken, SemanticTokenType, SemanticTokens, SemanticTokensFullOptions,
     SemanticTokensLegend, SemanticTokensOptions,
@@ -25,13 +25,13 @@ fn token_type(role: Role) -> SemanticTokenType {
     match role {
         Role::Keyword => SemanticTokenType::KEYWORD,
         Role::Comment => SemanticTokenType::COMMENT,
-        Role::String | Role::Instance | Role::Net | Role::Macro | Role::Copy | Role::Port => {
+        Role::String | Role::Instance | Role::Net | Role::Macro | Role::Port => {
             SemanticTokenType::STRING
         }
         Role::Number => SemanticTokenType::NUMBER,
         Role::Operator => SemanticTokenType::OPERATOR,
-        Role::SiteType => SemanticTokenType::TYPE,
-        Role::Site => SemanticTokenType::VARIABLE,
+        Role::Kind => SemanticTokenType::TYPE,
+        Role::Site | Role::Start => SemanticTokenType::VARIABLE,
         Role::Tile => SemanticTokenType::NAMESPACE,
         Role::Wire | Role::Lut => SemanticTokenType::FUNCTION,
         Role::Pin | Role::LutOutput | Role::Setting | Role::Feature => SemanticTokenType::PROPERTY,
@@ -56,9 +56,10 @@ pub(crate) fn options() -> SemanticTokensOptions {
 pub(crate) fn highlight(text: &Text, encoding: Encoding) -> SemanticTokens {
     let mut data = Vec::new();
     let mut last_line = 0;
+    let mut tokenizer = Tokenizer::new(Version::V1);
     for (line, content) in text.as_ref().split('\n').enumerate() {
         let mut last_start = 0;
-        for Token { role, bytes } in tokens(content) {
+        for Token { role, bytes } in tokenizer.line(content) {
             let token_type = token_type(role);
             let index = TYPES.iter().position(|known| *known == token_type);
             data.push(SemanticToken {

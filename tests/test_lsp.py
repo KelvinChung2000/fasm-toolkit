@@ -52,13 +52,13 @@ def serve(*args: str) -> Generator[Server]:
 
 
 @pytest.mark.parametrize(
-    ("database", "part"),
-    [("two-tile.bin", "part-1"), ("source-first.bin", "part-b")],
+    ("database", "part", "site_type"),
+    [("two-tile.bin", "part-1", "MIX"), ("source-first.bin", "part-b", "LUT4")],
 )
 def test_process_reports_a_fault_and_stops(
-    tmp_path: Path, database: str, part: str
+    tmp_path: Path, database: str, part: str, site_type: str
 ) -> None:
-    text = f'fasmpp 2\ndesign "d" part "{part}"\ninst "a" MIX at NONE {{\n}}\n'
+    text = f'fasmpp 2\ndesign d for "{part}"\ninst a = {site_type}(NONE) {{\n}}\n'
     document = {
         "uri": (tmp_path / "new.fasmpp").as_uri(),
         "languageId": "fasmpp",

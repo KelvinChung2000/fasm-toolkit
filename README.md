@@ -83,22 +83,20 @@ nets. It compiles to plain FASM.
 
 ```
 fasmpp 2
-design "demo" part "xc7a35tcsg324-1"
+design demo for "xc7a35tcsg324-1"
 
-inst "l0" SLICEM at SLICE_X64Y56 {
-  attr AFFMUX = O6
-  attr ALUT.INIT = 64'hF0F0
-  lut BLUT O6 = B1 & ~B2 | B3 ^ (B4 | 0)
+inst l0 = SLICEM(SLICE_X64Y56) {
+  AFFMUX: O6
+  ALUT.INIT: 64'hF0F0
+  BLUT.O6 = B1 & ~B2 | B3 ^ (B4 | 1'b0)
   AFF.ZINI
 }
+inst io = IOB33S(IOB_X1Y51)
 
-inst "io" IOB33S at IOB_X1Y51 {
-}
-
-net "n" {
-  route "l0" AQ -> INT_R_X41Y56 IMUX1 -> "l0" A3
-  route INT_R_X41Y56 LOGIC_OUTS4 -> SE6BEG0 -> INT_R_X43Y52 EL1BEG_N3
-  route INT_R_X43Y52 EL1BEG_N3 -> INT_R_X43Y51 SR1BEG_S0 -> IMUX34 -> through OLOGIC_X1Y51 D1 OQ -> "io" O
+net n {
+  l0.AQ -> INT_R_X41Y56/IMUX1 -> l0.A3
+  INT_R_X41Y56/LOGIC_OUTS4 -> SE6BEG0 -> INT_R_X43Y52/EL1BEG_N3
+  INT_R_X43Y52/EL1BEG_N3 -> INT_R_X43Y51/SR1BEG_S0 -> IMUX34 -> OLOGIC_X1Y51(D1 -> OQ) -> io.O
 }
 ```
 
@@ -130,7 +128,7 @@ driver, called `net@site.pin`. `lift` adds the PIPs without bits that nextpnr le
 out between a net and its driver. Instances take the names of their sites.
 
 `query` lists the PIPs that a wire can drive, or that can drive it, in every tile its
-node crosses. Each result is a statement that a net can hold:
+node crosses. Each result is a statement that a net of version 2 can hold:
 
 ```
 fasm-toolkit query downhill INT_R_X41Y50 LOGIC_OUTS4 --chipdb chipdb.bin
@@ -150,116 +148,147 @@ an empty device. Fewest PIPs does not mean lowest delay. Routes through LUTs are
 searched, nor are PIPs that need features in other tiles, such as those of a clock
 network.
 
+### Names
+
+- `l0.AQ` is a pin of the instance `l0`, or a port of a copy of a macro. The last dot divides the
+  two names. A dot after a slash, as in `seg[0]/l0.AQ`, is of a pin too.
+- `INT_R_X41Y56/IMUX1` is a wire with its tile. A single word in a path is a wire in the tile of
+  the last wire before it.
+- `OLOGIC_X1Y51(D1 -> OQ)` is a path through a site.
+- The name of an instance, net, macro, port, design or prefix needs quotes only if it has other
+  characters than letters, digits, `_ $ . /` and pairs of `[ ]`, or if it would read as something
+  else. Quote each name by itself: `"it's".A1`, `ff."odd port"`.
+- `1'b0` and `1'b1` are the constants, in a path and in a LUT equation.
+
 ### Instances
 
-- `attr NAME = VALUE` is a setting of the site. The value is an option or a number. Put
-  quotes around an option that is not a name, such as `"1.0"`.
-- `lut LUT OUTPUT = FUNCTION` is the equation of one LUT output. `~` binds tightest, then
+- `inst NAME = TYPE(SITE)` puts a site type or a [macro](#macros-and-other-files) at a site. A site
+  name may have dots, such as `X1Y2.A`.
+- `NAME: VALUE` is a setting of the site. The value is an option or a number. Put quotes around
+  an option that is not a name, such as `"1.0"`.
+- `LUT.OUTPUT = FUNCTION` is the equation of one LUT output. `~` binds tightest, then
   `&`, `^` and `|`. A function has at most 256 levels of `~` and parentheses.
 - LUT equations and the number of the same LUT may stand side by side. `compile` rejects
   them if they disagree on an entry of the table, and otherwise writes one line.
-- A LUT may give two functions, such as `lut ALUT O5 = A1 & A2` beside `lut ALUT O6 = A3`. The
+- A LUT may give two functions, such as `ALUT.O5 = A1 & A2` beside `ALUT.O6 = A3`. The
   output with fewer inputs has the entries where the other inputs are low, if the other equation
   does not depend on those inputs. That equation holds while they are high, so `compile` rejects
-  a net at such an input unless it is a `vcc` net.
-- An `attr` or `lut` may have annotations before its comment, such as
-  `attr AFFMUX = O6 { cell = "u/ff" }`. `compile` writes them on each FASM line that the statement
+  a net at such an input unless its constant is `1'b1`.
+- A setting or an equation may have annotations before its comment, such as
+  `AFFMUX: O6 { cell = "u/ff" }`. `compile` writes them on each FASM line that the statement
   gives. A line that several statements give has the annotations of all of them, each once.
   An option without features gives no line, so its annotations are not written.
-- Any other line is FASM. Its feature name leaves out the tile and site prefix.
-- A site name may have dots, such as `X1Y2.A`.
+- Any other line is FASM. Its feature name leaves out the tile and site prefix. A FASM line with a
+  value needs a bit range, such as `INIT[63:0] = 64'hF0`, because `=` after a name without one is an
+  equation.
 - Plain FASM lines are allowed anywhere outside a net.
 
 ### Nets
 
-- `route` is a path. It starts at a pin, a wire or the constant `gnd` or `vcc`. Each step
-  is a pin, a wire, or `through SITE ENTRY EXIT` for a path through a site.
-- A wire without a tile is in the tile of the last wire before it.
-- A pin or a constant at the start of a route is the driver of the net. A net without such a
-  route names its driver with `outpin "l0" AQ`.
-- `inpin "l0" A3` is a pin that the net must reach, and `pip TILE SOURCE -> DESTINATION` is one
-  PIP. The end of a route and its steps say the same.
-- A net with a driver and `inpin` lines, but no `pip` and no `route`, is not routed yet. A pin on
+- A path starts at a pin, a wire or a constant. Each step after a `->` is a pin, a wire or a path
+  through a site.
+- `net NAME = PATH` is a net with one path. A net with more has a block, with one path on each line.
+- The end of a path may be a list, such as `-> [io.O, l0.A3]`, which is a path to each end. A list
+  may use several lines, with a comma after the last end.
+- A pin or a constant at the start of a path is the driver of the net. A net without such a
+  path names its driver with `outpin l0.AQ`.
+- `inpin l0.A3` is a pin that the net must reach, and `pip TILE/SOURCE -> DESTINATION` is one
+  PIP. The end of a path and its steps say the same.
+- A net with a driver and `inpin` lines, but no path and no `pip`, is not routed yet. A pin on
   the node of the driver needs no path. `compile` reports the others as open, and `route` finds
   their paths.
-- A `gnd` or `vcc` net, such as `net "zero" gnd {`, starts at tie-off sites.
+- `net ties = 1'b1 {` gives the constant of a net whose paths all start at a wire. A net has
+  one constant.
 - `compile` adds the features that the chip database lists for a path through a site, and
   rejects a path without them.
 
-A wire step stands for the one PIP in its tile that drives the wire from where the route
+A wire step stands for the one PIP in its tile that drives the wire from where the path
 is. A step to another wire of the same node adds no PIP. You may leave out a PIP that is
 always on if it is the only way in, and the default PIP of a wire. `compile` adds it. If
 several PIPs fit a step, `compile` lists them, and you write the source wire of one of them as
-a step before it. A `pip` may not pass through a site. Write a `through` step instead.
+a step before it. A `pip` may not pass through a site. Write a step `SITE(ENTRY -> EXIT)` instead.
 
 ### Macros and other files
 
-A macro is a part of a design that you place as often as you need. `compile` and
+A macro is a part of a design that you copy as often as you need. `compile` and
 `query route --design` write out its copies first.
 
 ```
 fasmpp 2
-design "bus" part "xc7a35tcsg324-1"
+design bus for "xc7a35tcsg324-1"
 
-include "adder.fasmpp"
-include "cpu.fasmpp" as "cpu"
+import "adder.fasmpp"
+import "cpu.fasmpp" as cpu
 
-macro "segment" anchor "l0" {
-  inst "l0" SLICEL at SLICE_X10Y20 {
+macro segment<l0> {
+  inst l0 = SLICEL(SLICE_X10Y20)
+  inst add = adder(SLICE_X12Y20)
+  port en = INT_L_X8Y20/BYP_ALT0 {
+    INT_L_X8Y20/BYP_ALT0 -> l0.A1
   }
-  net "en" port "en" at INT_L_X8Y20 BYP_ALT0 {
-    route INT_L_X8Y20 BYP_ALT0 -> "l0" A1
-  }
-  net "q" port "q[0]" at "l0" AQ {
-  }
-  place "adder" as "add" at SLICE_X12Y20
+  port q[0] = l0.AQ as q
 }
 
-place "segment" as "seg" at SLICE_X33Y82, SLICE_X29Y82
-chain "seg" count_out[3:1] -> count_in[2:0]
-reserve INT_L_X2Y80 to INT_R_X17Y90 except LH0, LV0
+inst seg = segment([SLICE_X33Y82, SLICE_X29Y82])
 
-net "clk" {
-  route "src" AQ -> INT_L_X8Y20 SE2BEG0 ~> port "seg[*]" "en"
-}
+chain seg.count_out[3:1] -> seg.count_in[2:0]
+
+reserve INT_L_X2Y80..INT_R_X17Y90 except [LH0, LV0]
+
+net clk = src.AQ -> INT_L_X8Y20/SE2BEG0 ~> seg[*].en
 ```
 
-- `include` adds the items of another version 2 file. The path is relative to the file with
-  the statement. `as "cpu"` puts `cpu/` before the names of the instances, nets,
-  macros and copies of that file, but not before those inside a macro. A file that is included
-  again with the same prefix adds nothing.
-- `macro` holds instances and nets as they are at one place of the device, and may place and
-  chain other macros. A copy moves by the distance in tiles from the site of the `anchor`
-  instance. The new tiles must have the same sites and wires.
-- `port NAME at` a wire or a pin lets a net outside join a net of the macro. The two become
-  one net. A net outside must reach every input port. A port at an output pin drives its net.
-- `place` makes one copy for each site. Two or more copies are called `seg[0]`, `seg[1]` and
-  so on. The instance `l0` of the first one is `seg[0]/l0`. A route names a port of a copy
-  with `port "seg[0]" "en"`, and ends at the port of every copy with `port "seg[*]" "en"`.
+- `import` adds the items of another version 2 file. The path is relative to the file with
+  the statement. `as cpu` puts `cpu/` before the names of the instances, nets and macros of that
+  file, but not before those inside a macro. A file that is imported again with the same prefix
+  adds nothing.
+- `macro` holds instances and nets as they are at one place of the device, and may copy and
+  chain other macros. A copy moves by the distance in tiles from the site of the instance in
+  `<l0>`. Leave the name out if the macro has only one `inst`. The new tiles must have the same
+  sites and wires.
+- `port NAME = PLACE`, where the place is a wire or a pin, lets a net outside join a net of the
+  macro. The two become one net. `as q` gives the net of the macro a name of its own. A net outside
+  must reach every input port. A port at an output pin drives its net.
+- `inst` makes the copies, and a copy has no block. A list of sites is an array, with the copies
+  `seg[0]`, `seg[1]` and so on. The instance `l0` of the first one is `seg[0]/l0`. A path names a
+  port of a copy with `seg[0].en`, and ends at the port of every copy with `seg[*].en`.
 - `chain` joins ports of each copy to ports of the next copy. Both sides have the same number
   of ports. The two ports are on one node, PIPs without bits join them, or a net outside does.
   `route` adds a net where nothing joins them.
-- `~>` in a route is a gap, a part whose path is not known yet. `route` fills it, and
-  `compile` reports it.
+- `~>` in a path is a gap, a part that is not known yet. `route` fills it, and `compile` reports
+  it. A gap between two wires or pins of one node needs no path.
 - `reserve` keeps nets and instances out of a site, a wire, or the tiles between two corners.
   A wire that is on one node with a reserved wire is reserved too. The wires after `except` stay
   free. `compile` holds the nets and instances of the same file to it, but not plain FASM lines.
-  The parts of a placed macro may be in a reserved place, and a net may go to its ports there.
+  The parts of a copy may be in a reserved place, and a net may go to its ports there.
+
+Steps place a copy from another one, so that you do not have to look up its site:
+
+```
+inst sr = stage<4, up: 1>(SLICE_X0Y124)
+inst extra = stage<right: 1>(sr[3])
+```
+
+`stage<4, up: 1>(START)` makes 4 copies. The first is at the start, and each next one is one step
+further. `stage<right: 1>(START)` makes one copy, one step from the start. A step is `up`, `down`,
+`left` or `right` with a number. The start is a site, or an instance or copy above this line in the
+same file or macro. A step counts the sites with the same type and the same place in their tile,
+so it skips the tiles without one.
 
 `elaborate` writes one file without these statements. It has the parts of every copy and the
-items of every included file in their place:
+items of every imported file in their place:
 
 ```
 fasm-toolkit elaborate counter.fasmpp --chipdb chipdb.bin
 ```
 
 In one file, a `reserve` would also bind the copies and the items of other files. If the design
-has a `place` or an `include` outside a macro, `elaborate` therefore leaves out every `reserve`.
+has a copy or an `import` outside a macro, `elaborate` therefore leaves out every `reserve`.
 If it leaves one out, it first checks the design as `compile` does, so that nothing is lost.
 
-A fault in a copy names the line in the macro and the `place` line, such as
-`lib.fasmpp:7 (via place "u2" on line 16)`. With `--json`, it has the key `via`, and the key
-`file` if the line is in an included file. A macro that nothing places is checked where it is
+A fault in a copy names the line in the macro and the line of the copy, such as
+`lib.fasmpp:7 (via inst u2 on line 16)`. With `--json`, it has the key `via`, and the key
+`file` if the line is in an imported file. A macro without copies is checked where it is
 written. `upgrade` does not take macros in the main file, so run `elaborate` first.
 
 ### Gaps
@@ -272,10 +301,10 @@ fasm-toolkit route bus.fasmpp --chipdb chipdb.bin --net clk --net "seg*" > route
 ```
 
 `--net` picks the nets by name, where `*` is any text. Without it, `route` fills every net.
-The rest of the text stays as it is, comments and `include` lines too. Keep the output in the
-same folder, because the paths after `include` are relative. A second `route` changes nothing.
+The rest of the text stays as it is, comments and `import` lines too. Keep the output in the
+same folder, because the paths after `import` are relative. A second `route` changes nothing.
 
-`route` changes the main file only. It avoids what the included files use, but an open gap or
+`route` changes the main file only. It avoids what the imported files use, but an open gap or
 chain in one of them is a fault. Run `route` on that file first. It fills each gap where the
 file puts it, and `compile` finds a copy where that path does not hold.
 
@@ -285,9 +314,10 @@ file puts it, and `compile` finds a copy where that path does not hold.
   or write some of the steps.
 - A gap in a macro is filled where the macro is written, with a path that is free in every
   copy. A `reserve` holds for that path too.
-- A gap to `port "seg[*]" "en"` becomes one route for each copy.
-- In a net that has `inpin` lines but no `pip` and no `route`, each `inpin` that is not on the
-  node of the driver is a gap too. `route` writes a route in its place.
+- A gap to a list or to `seg[*].en` becomes one path for each end, and a net on one line gets a block
+  for them.
+- In a net that has `inpin` lines but no path and no `pip`, each `inpin` that is not on the
+  node of the driver is a gap too. `route` writes a path in its place.
 - PIPs that need features in other tiles, such as those of a clock network, are not searched.
 
 A gap without a path is a fault that names both ends and what is in the way. `route` then
@@ -343,8 +373,8 @@ open pair of a `chain` has no path yet, so it does not leave a site out.
 
 ### Version 1
 
-A file that starts with `fasmpp 1` has no `attr`, `lut` and `route`, and none of the statements
-for macros. Its nets list each PIP:
+A file that starts with `fasmpp 1` has another form. It has only instances with FASM lines, and nets
+that list each PIP:
 
 ```
 fasmpp 1
@@ -370,10 +400,10 @@ such a file as version 2, with the same bits and PIPs:
 fasm-toolkit upgrade blinky.fasmpp --chipdb chipdb.bin > blinky2.fasmpp
 ```
 
-It writes one `route` for each sink. A line of an instance becomes an `attr` if exactly one
+It writes one path for each sink. A line of an instance becomes a setting if exactly one
 setting says the same. LUT numbers do not become equations. Comments and annotations stay. `upgrade`
 fails if the design has a fault, also one that version 1 does not look for, such as two features that
-disagree on a bit. A file of version 2 gets the same form. An `include` line stays, and the
+disagree on a bit. A file of version 2 gets the same form. An `import` line stays, and the
 file that it names does not change.
 
 `lift --fasmpp 1` writes version 1.

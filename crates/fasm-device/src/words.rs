@@ -31,8 +31,8 @@ pub(crate) enum Giver<'a> {
 impl Display for Giver<'_> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Setting(name) => write!(f, "attr {name}"),
-            Self::Equation { lut, output } => write!(f, "lut {lut} {}", output.name),
+            Self::Setting(name) => f.write_str(name),
+            Self::Equation { lut, output } => write!(f, "{lut}.{}", output.name),
             Self::Line(feature) => {
                 f.write_str(feature.feature())?;
                 feature.address().map_or(Ok(()), |address| address.fmt(f))

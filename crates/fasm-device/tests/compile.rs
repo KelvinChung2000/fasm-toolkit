@@ -249,20 +249,25 @@ fn source_first_device() -> Device {
 }
 
 #[rstest]
-#[case::two_tile(device(FormatVersion::V6), "SLICEL at SLICE_X2Y0")]
-#[case::source_first(source_first_device(), "FF at X0Y0.A.FF")]
+#[case::two_tile(device(FormatVersion::V6), "SLICEL(SLICE_X2Y0)")]
+#[case::source_first(source_first_device(), "FF(X0Y0.A.FF)")]
 fn version_2_statement_in_a_version_1_design_is_a_fault(
     #[case] device: Device,
     #[case] site: &str,
 ) {
     let mut design = fasm::parse_design(&format!(
-        "fasmpp 2\ndesign \"d\" part \"p\"\ninst \"i\" {site} {{\n  attr A = B\n  \
-         lut A O = A1\n}}\nnet \"n\" gnd {{\n  route gnd -> T A\n}}\n"
+        "fasmpp 2\ndesign d for \"p\"\ninst i = {site} {{\n  A: B\n  \
+         A.O = A1\n}}\nnet n = 1'b0 {{\n  1'b0 -> T/A\n}}\n"
     ))
     .unwrap();
     design.header = None;
     let error = compile(&design, &device).unwrap_err();
-    let expected = [(4, "attr"), (5, "lut"), (8, "route")].map(|(line, statement)| {
+    let expected = [
+        (4, "SETTING: VALUE"),
+        (5, "LUT.OUTPUT = FUNCTION"),
+        (8, "START -> STEP"),
+    ]
+    .map(|(line, statement)| {
         format!(
             "line {line}: `{statement}` needs FASM++ 2. Give the design a header with that version"
         )
@@ -297,7 +302,7 @@ fn net_without_exactly_one_driver_is_a_fault(
     };
     edit(net);
     let expected = format!(
-        "line 3: net 'n' has {drivers} drivers. Give it one outpin, or make it a gnd or vcc net"
+        "line 3: net 'n' has {drivers} drivers. Give it one outpin, or make it a constant net"
     );
     assert_eq!(compile(&design, &device).unwrap_err().to_string(), expected);
     assert!(occupy(&design, &device).is_err());

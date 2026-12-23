@@ -2,12 +2,12 @@ use crate::compile::{Checked, RoutedNet, check};
 use crate::device::FeatureId;
 use crate::elaborate::{ByAddress, expand};
 use crate::fault::{Faults, Sources, settled};
-use crate::flat::{Driver, Placement, same_value};
+use crate::flat::{Driver, ELABORATED, Placement, same_value, site_of};
 use crate::macros::macro_statement;
 use crate::route_writer::{Written, routes};
 use crate::{DesignError, Device, Fault, NodeId, SettingKind, SiteId, WireId};
 use fasm::{
-    Address, Design, Header, Include, Instance, InstanceStatement, Item, Line, LineStatement, Lut,
+    Address, Design, Header, Import, Instance, InstanceStatement, Item, Line, LineStatement, Lut,
     Net, NetStatement, NetStatementKind, Number, Pin, RouteStart, SetFeature, Setting,
     SettingValue, Step, Value, ValueFormat, Version,
 };
@@ -17,17 +17,18 @@ use std::collections::{HashMap, HashSet};
 use std::iter;
 
 /// The FASM++ 2 form of `design`, which compiles to the same bits. Each path of a net becomes
-/// a `route`, and a line of an instance becomes an `attr` if one setting says the same.
+/// one statement, and a line of an instance becomes a setting if one says the same.
 ///
-/// Comments stay, and an included file stays as it is. Fails with every fault that `design` has
-/// by the rules of version 2, and for macros and copies outside an included file.
+/// Comments stay, and an imported file stays as it is. Fails with every fault that `design` has
+/// by the rules of version 2, and for macros and copies outside an imported file.
 pub fn upgrade(design: &Design, device: &Device) -> Result<Design, DesignError> {
     let Some(header) = &design.header else {
         return Err(Fault::NoHeader.into());
     };
     let mut faults = Faults::new(Sources::of(design));
-    let own = (design.items.iter()).filter(|item| !matches!(item, Item::Include(_)));
-    for (statement, span) in own.filter_map(macro_statement) {
+    let own = (design.items.iter()).filter(|item| !matches!(item, Item::Import(_)));
+    let version = design.version();
+    for (statement, span) in own.filter_map(|item| macro_statement(item, version, device)) {
         faults.report(Fault::NeedsElaboration { statement }, span);
     }
     settled(faults.found)?;
@@ -53,11 +54,11 @@ pub fn upgrade(design: &Design, device: &Device) -> Result<Design, DesignError> 
                 Item::Net(upgrader.net(net, routed))
             }
             Item::Reserve(reserve) => Item::Reserve(reserve.clone()),
-            Item::Include(include) => Item::Include(Include {
+            Item::Import(import) => Item::Import(Import {
                 span: None,
-                ..include.clone()
+                ..import.clone()
             }),
-            Item::Macro(_) | Item::Place(_) | Item::Chain(_) => {
+            Item::Macro(_) | Item::Chain(_) => {
                 unreachable!("macros are faults")
             }
         })
@@ -105,17 +106,13 @@ fn uses(design: &Design, device: &Device) -> FxHashMap<FeatureId, usize> {
                 statement.line.set_feature.iter().for_each(&mut count);
             }
             Item::Instance(instance) => {
-                let site = device.site(&instance.site).expect(CHECKED);
+                let site = device.site(site_of(instance)).expect(CHECKED);
                 for feature in features(instance) {
                     count(&full(feature, site, device));
                 }
             }
-            Item::Net(_)
-            | Item::Include(_)
-            | Item::Macro(_)
-            | Item::Place(_)
-            | Item::Chain(_)
-            | Item::Reserve(_) => {}
+            Item::Net(_) | Item::Import(_) | Item::Macro(_) | Item::Chain(_) | Item::Reserve(_) => {
+            }
         }
     }
     uses
@@ -141,7 +138,7 @@ fn sets_whole_word(feature: &SetFeature, width: u32) -> bool {
 
 impl Upgrader<'_> {
     fn instance(&self, instance: &Instance) -> Instance {
-        let site = self.device.site(&instance.site).expect(CHECKED);
+        let site = self.device.site(site_of(instance)).expect(CHECKED);
         let candidates: Vec<_> = (instance.statements.iter())
             .map(|statement| match statement {
                 InstanceStatement::Line(statement) => self.setting(&statement.line, site),
@@ -165,7 +162,7 @@ impl Upgrader<'_> {
             .map(|(statement, candidate)| match statement {
                 InstanceStatement::Line(statement) => match candidate.as_ref().filter(is_agreed) {
                     Some(setting) => InstanceStatement::Setting(setting.clone()),
-                    None => InstanceStatement::Line(unplaced(statement)),
+                    None => InstanceStatement::Line(statement.line.addressed().into_owned().into()),
                 },
                 InstanceStatement::Setting(setting) => InstanceStatement::Setting(Setting {
                     span: None,
@@ -179,8 +176,8 @@ impl Upgrader<'_> {
             .collect();
         Instance {
             name: instance.name.clone(),
-            site_type: instance.site_type.clone(),
-            site: instance.site.clone(),
+            kind: instance.kind.clone(),
+            place: instance.place.clone(),
             comment: instance.comment.clone(),
             statements,
             closing_comment: instance.closing_comment.clone(),
@@ -238,6 +235,8 @@ impl Upgrader<'_> {
     fn net(&self, net: &Net, routed: &RoutedNet<'_>) -> Net {
         let sinks = (routed.sinks.iter()).map(|sink| (sink.part, self.pin(sink.part)));
         let written = routes(self.device, routed, sinks);
+        let starts_at_constant =
+            (written.iter()).any(|written| matches!(written.route.start, RouteStart::Constant(_)));
         let has_comments = (net.statements.iter()).any(|statement| statement.comment.is_some());
         let (mut comments, last) = match has_comments {
             true => self.comments(net, &written),
@@ -268,8 +267,8 @@ impl Upgrader<'_> {
         Net {
             name: net.name.clone(),
             constant: match routed.driver {
-                Driver::Constant(constant) => Some(constant),
-                Driver::Pin { .. } | Driver::Port { .. } => None,
+                Driver::Constant(constant) if !starts_at_constant => Some(constant),
+                Driver::Constant(_) | Driver::Pin { .. } | Driver::Port { .. } => None,
             },
             port: None,
             comment: net.comment.clone(),
@@ -339,7 +338,7 @@ impl Upgrader<'_> {
             NetStatementKind::Route(route) => route,
         };
         Some(match &route.hops.last()?.step {
-            Step::Port(_) => unreachable!("`check` refuses a port"),
+            Step::Ends(_) => unreachable!("{ELABORATED}"),
             Step::Pin(pin) => at_pin(pin),
             Step::Through { site, exit, .. } => End {
                 wire: (device.site(site).and_then(|site| device.pin(site, exit))).expect(CHECKED),
@@ -348,11 +347,11 @@ impl Upgrader<'_> {
             Step::Wire { wire, .. } => {
                 let first = match &route.start {
                     RouteStart::Wire(start) => Some(&start.tile),
-                    RouteStart::Pin(_) | RouteStart::Constant(_) | RouteStart::Port(_) => None,
+                    RouteStart::Pin(_) | RouteStart::Constant(_) => None,
                 };
                 let named = route.hops.iter().rev().find_map(|hop| match &hop.step {
                     Step::Wire { tile, .. } => tile.as_ref(),
-                    Step::Pin(_) | Step::Through { .. } | Step::Port(_) => None,
+                    Step::Pin(_) | Step::Through { .. } | Step::Ends(_) => None,
                 });
                 at_wire(named.or(first).expect(CHECKED), wire)
             }

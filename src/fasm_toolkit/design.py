@@ -51,7 +51,7 @@ class Number:
 
 @dataclass(frozen=True, slots=True)
 class Setting:
-    """``attr NAME = VALUE``, a setting of a site. An option is a ``str``.
+    """``NAME: VALUE``, a setting of a site. An option is a ``str``.
 
     ``comment``, here and below, is the text after a ``#`` on the same line. ``line`` is
     the place in ``Design.files[file]``. Equality ignores both.
@@ -108,7 +108,7 @@ Expression: TypeAlias = bool | Input | Not | And | Xor | Or
 
 @dataclass(frozen=True, slots=True)
 class Lut:
-    """``lut NAME OUTPUT = FUNCTION``, the equation of one LUT output."""
+    """``NAME.OUTPUT = FUNCTION``, the equation of one LUT output."""
 
     name: str
     output: str
@@ -119,17 +119,41 @@ class Lut:
     file: int = field(default=0, compare=False)
 
 
+class Direction(Enum):
+    """The side of its start that a copy is on. The grid row 0 is at the top."""
+
+    UP = "up"
+    DOWN = "down"
+    LEFT = "left"
+    RIGHT = "right"
+
+
+@dataclass(frozen=True, slots=True)
+class Steps:
+    """``<COUNT, DIRECTION: DISTANCE>(START)``, the places of the copies of a macro.
+
+    ``distance`` counts the sites like the one of ``start``, a site or the name of an
+    instance above. A ``count`` of None is one copy, ``distance`` away from ``start``.
+    """
+
+    start: str
+    direction: Direction
+    distance: int = 1
+    count: int | None = None
+
+
 @dataclass(frozen=True, slots=True)
 class Instance:
-    """A site in use. Version 1 has only lines as ``statements``.
+    """``inst NAME = KIND(PLACE)``, a site in use or the copies of a macro.
 
-    ``closing_comment`` is the comment after the ``}``.
+    ``kind`` is a site type or a macro. A tuple of sites is an array of copies. Version
+    1 has only site types and lines. ``closing_comment`` is the comment after the ``}``.
     """
 
     name: str
-    site_type: str
-    site: str
-    statements: tuple[FasmLine | Setting | Lut, ...]
+    kind: str
+    place: str | tuple[str, ...] | Steps
+    statements: tuple[FasmLine | Setting | Lut, ...] = ()
     comment: str | None = None
     closing_comment: str | None = None
     line: int | None = field(default=None, compare=False)
@@ -143,7 +167,7 @@ class Instance:
 
 @dataclass(frozen=True, slots=True)
 class Pin:
-    """A pin of an instance."""
+    """``INSTANCE.NAME``, a pin of an instance or a port of a copy of a macro."""
 
     instance: str
     name: str
@@ -175,17 +199,10 @@ class Through:
 
 
 @dataclass(frozen=True, slots=True)
-class AllCopies:
-    """``"NAME[*]"``, all the copies of the array ``array``."""
+class EveryCopy:
+    """``ARRAY[*].PORT``, the port of each copy of an array."""
 
     array: str
-
-
-@dataclass(frozen=True, slots=True)
-class PortRef:
-    """``port COPY PORT``, a port of a placed macro."""
-
-    placement: str | AllCopies
     port: str
 
 
@@ -198,17 +215,20 @@ class Link(Enum):
 
 @dataclass(frozen=True, slots=True)
 class Hop:
-    """A step of a route and the link before it."""
+    """A step of a route and the link before it.
 
-    step: Pin | WireStep | Through | PortRef
+    A tuple of ends is ``[END, END]``, a path to each of them. It is the last step.
+    """
+
+    step: Pin | WireStep | Through | tuple[Pin | EveryCopy, ...]
     link: Link = Link.PATH
 
 
 @dataclass(frozen=True, slots=True)
 class Route:
-    """``route START -> STEP ~> STEP``, a path through the fabric."""
+    """``START -> STEP ~> STEP``, a path through the fabric."""
 
-    start: Pin | WireName | Constant | PortRef
+    start: Pin | WireName | Constant
     hops: tuple[Hop, ...]
 
 
@@ -241,7 +261,7 @@ class NetStatement:
 
 @dataclass(frozen=True, slots=True)
 class Port:
-    """``port NAME at PLACE``, where nets outside a macro join a net of the macro."""
+    """``port NAME = PLACE``, where nets outside a macro join a net of the macro."""
 
     name: str
     at: WireName | Pin
@@ -249,10 +269,10 @@ class Port:
 
 @dataclass(frozen=True, slots=True)
 class Net:
-    """A routed net. ``constant`` is set when tie-off sites drive it.
+    """A routed net. ``constant`` is the one that its first line names.
 
-    Only a net of a macro has a ``port``. ``closing_comment`` is the comment after
-    the ``}``.
+    A path can start at a constant too. Only a net of a macro has a ``port``.
+    ``closing_comment`` is the comment after the ``}``.
     """
 
     name: str
@@ -269,8 +289,13 @@ class Net:
         """The constant or the first ``outpin``, or None without both."""
         if self.constant is not None:
             return self.constant
-        outpins = (s.kind.pin for s in self.statements if isinstance(s.kind, Outpin))
-        return next(outpins, None)
+        for statement in self.statements:
+            match statement.kind:
+                case Outpin(pin=pin):
+                    return pin
+                case Route(start=Constant() as constant):
+                    return constant
+        return None
 
     @property
     def sinks(self) -> tuple[Pin, ...]:
@@ -284,41 +309,30 @@ class Net:
 
 
 @dataclass(frozen=True, slots=True)
-class Included:
-    """What an ``include`` adds to a design. The names in ``items`` have the prefix.
+class Imported:
+    """What an ``import`` adds to a design. The names in ``items`` have ``prefix``.
 
-    The file is at ``Design.files[file]``. ``items`` is empty if the file is already
-    there with the same prefix.
+    ``prefix`` has the prefixes of the imports around it too. ``items`` is empty if the
+    file, ``Design.files[file]``, is already there with the same prefix.
     """
 
     header: Header
     items: tuple["Item", ...]
+    prefix: str
     file: int = field(compare=False)
 
 
 @dataclass(frozen=True, slots=True)
-class Include:
-    """``include PATH as PREFIX``. ``path`` is relative to the file that has it.
+class Import:
+    """``import PATH as PREFIX``. ``path`` is relative to the file that has it.
 
-    ``included`` is None until :func:`load_design` reads that file.
+    ``imported`` is None until :func:`load_design` reads that file.
     """
 
     path: str
     prefix: str | None = None
     comment: str | None = None
-    included: Included | None = None
-    line: int | None = field(default=None, compare=False)
-    file: int = field(default=0, compare=False)
-
-
-@dataclass(frozen=True, slots=True)
-class Placement:
-    """``place MACRO as NAME at SITE, SITE``, one copy of a macro for each site."""
-
-    macro_name: str
-    name: str
-    sites: tuple[str, ...]
-    comment: str | None = None
+    imported: Imported | None = None
     line: int | None = field(default=None, compare=False)
     file: int = field(default=0, compare=False)
 
@@ -336,7 +350,7 @@ class PortSlice:
 
 @dataclass(frozen=True, slots=True)
 class Chain:
-    """``chain ARRAY SOURCE -> DESTINATION``.
+    """``chain ARRAY.SOURCE -> ARRAY.DESTINATION``.
 
     Joins the ports ``source`` of each copy to the ports ``destination`` of the next.
     """
@@ -385,7 +399,7 @@ class Comment:
 
 @dataclass(frozen=True, slots=True)
 class Macro:
-    """Instances and nets that ``place`` copies.
+    """``macro NAME<ANCHOR>``, instances and nets that an ``inst`` copies.
 
     A copy moves by the distance between the site of the instance ``anchor`` and its
     new site. ``closing_comment`` is the comment after the ``}``.
@@ -393,24 +407,22 @@ class Macro:
 
     name: str
     anchor: str
-    items: tuple[Instance | Net | Placement | Chain | Comment, ...]
+    items: tuple[Instance | Net | Chain | Comment, ...]
     comment: str | None = None
     closing_comment: str | None = None
     line: int | None = field(default=None, compare=False)
     file: int = field(default=0, compare=False)
 
 
-Item: TypeAlias = (
-    FasmLine | Instance | Net | Include | Macro | Placement | Chain | Reserve
-)
+Item: TypeAlias = FasmLine | Instance | Net | Import | Macro | Chain | Reserve
 
 
 @dataclass(frozen=True, slots=True)
 class Design:
     """A FASM++ file. A plain FASM file has no header and holds only lines.
 
-    ``files`` has the path of the file and of each file that it includes. It is empty
-    for a text. Equality ignores it. An item of an included file is in its ``Include``.
+    ``files`` has the path of the file and of each file that it imports. It is empty
+    for a text. Equality ignores it. An item of an imported file is in its ``Import``.
     """
 
     header: Header | None
@@ -418,7 +430,7 @@ class Design:
     files: tuple[Path, ...] = field(default=(), compare=False)
 
     def to_string(self) -> str:
-        """Return the FASM++ text of the file, with its ``include`` statements.
+        """Return the FASM++ text of the file, with its ``import`` statements.
 
         Version 1 writes the ``inpin`` statements of a net before its ``pip``
         statements. A route leaves out a tile that does not change.
@@ -439,13 +451,13 @@ def parse_design(text: str) -> Design:
 def parse_design_file(path: Path) -> Design:
     """Parse one UTF-8 FASM++ file. Raises as :func:`parse_design` does.
 
-    Its ``include`` statements stay. :func:`load_design` reads those files too.
+    Its ``import`` statements stay. :func:`load_design` reads those files too.
     """
     return parse_design(path.read_text(encoding="utf-8"))
 
 
 def load_design(path: Path) -> Design:
-    """Read a FASM++ file, and each file that it includes into its ``Include``.
+    """Read a FASM++ file, and each file that it imports into its ``Import``.
 
     Raises :class:`FasmLoadError`, or as :func:`parse_design` does. ``as "cpu"`` puts
     ``cpu/`` before the names of instances, nets, macros and copies of that file, but

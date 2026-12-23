@@ -21,6 +21,17 @@ _INSTANCES = 'inst "a" SLICEL at SLICE_X2Y0 {\n}\ninst "b" SLICEL at SLICE_X3Y0 
 _HEADER = 'fasmpp 1\ndesign "top" part "part-1"\n'
 _BUFFER = 'inst "buffer" BUFHCE at BUFHCE_X1Y13 {\n}\n'
 _NET = 'net "q" {\n  outpin "a" AQ\n  pip INT_X0Y0 A -> B\n}\n'
+_VERSION_1 = f"{_HEADER}{_INSTANCES}{_NET}"
+_VERSION_2 = """\
+fasmpp 2
+design top for "part-1"
+inst a = SLICEL(SLICE_X2Y0)
+inst b = SLICEL(SLICE_X3Y0)
+net q {
+  outpin a.AQ
+  pip INT_X0Y0/A -> B
+}
+"""
 _THROUGH_BUFFER = [
     "INT_X0Y0 LUT_OUT -> CLK_IN",
     "INT_X0Y0 CLK_IN -> CLK_OUT",
@@ -108,7 +119,7 @@ def test_design_with_a_wrong_name_is_not_searched(device: Device) -> None:
             ["SLICE_X2Y0", "AQ", "SLICE_X3Y0", "AX"],
             [],
             0,
-            "# route 1, 1 PIP(s)\npip INT_X0Y0 A -> C  # hint\n",
+            "# route 1, 1 PIP(s)\npip INT_X0Y0/A -> C  # hint\n",
         ),
         (
             ["SLICE_X2Y0", "AQ", "SLICE_X3Y0", "AX"],
@@ -130,7 +141,7 @@ def test_design_with_a_wrong_name_is_not_searched(device: Device) -> None:
         ),
     ],
 )
-@pytest.mark.parametrize("version", [1, 2])
+@pytest.mark.parametrize("text", [_VERSION_1, _VERSION_2], ids=["1", "2"])
 def test_cli_route(
     chipdb: Path,
     tmp_path: Path,
@@ -138,10 +149,9 @@ def test_cli_route(
     options: list[str],
     exit_code: int,
     output: str,
-    version: int,
+    text: str,
 ) -> None:
     path = tmp_path / "top.fasmpp"
-    text = f"{_HEADER}{_INSTANCES}{_NET}".replace("fasmpp 1", f"fasmpp {version}")
     path.write_text(text, encoding="utf-8")
     command = ["query", "route", *pins, "--chipdb", str(chipdb)]
     command += [str(path) if option == "FILE" else option for option in options]

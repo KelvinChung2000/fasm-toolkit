@@ -5,7 +5,7 @@ use crate::{
 };
 use fasm::{
     Annotation, Constant, Design, Header, Instance, InstanceStatement, Item, Line, Net,
-    NetStatement, NetStatementKind, Pin, SetFeature, Version,
+    NetStatement, NetStatementKind, Pin, Place, SetFeature, Version,
 };
 use indexmap::IndexMap;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -398,8 +398,8 @@ pub fn lift(
             let name = device.site_name(site).to_owned();
             let lines = lifter.features.remove(&site).unwrap_or_default();
             Item::Instance(Instance {
-                site_type: device.site_type(site).to_owned(),
-                site: name.clone(),
+                kind: device.site_type(site).to_owned(),
+                place: Place::Site(name.clone()),
                 name,
                 comment: None,
                 statements: (lines.into_iter())

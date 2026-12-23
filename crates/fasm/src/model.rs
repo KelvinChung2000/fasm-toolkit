@@ -1,5 +1,6 @@
 use crate::error::ValidationError;
 use num_bigint::BigUint;
+use std::borrow::Cow;
 
 /// How a value is written in the text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -211,6 +212,22 @@ pub struct Line {
 }
 
 impl Line {
+    /// The same line with the address `[0]` if it has a value and no address. An instance of
+    /// FASM++ 2 needs it, because `NAME = VALUE` is an equation there.
+    pub fn addressed(&self) -> Cow<'_, Self> {
+        let bare = (self.set_feature.as_ref()).filter(|feature| feature.address.is_none());
+        let Some((feature, value)) = bare.and_then(|feature| Some((feature, feature.value()?)))
+        else {
+            return Cow::Borrowed(self);
+        };
+        let address = Some(Address::bit(0));
+        let feature = SetFeature::assigned(feature.feature(), address, value.clone());
+        Cow::Owned(Self {
+            set_feature: Some(feature.expect("a value of one bit fits one bit")),
+            ..self.clone()
+        })
+    }
+
     pub fn is_blank(&self) -> bool {
         self.set_feature.is_none() && self.annotations.is_empty() && self.comment.is_none()
     }

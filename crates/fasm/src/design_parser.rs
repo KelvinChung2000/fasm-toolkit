@@ -1,10 +1,10 @@
 use crate::design::{
-    Chain, Comment, Constant, CopyRef, Design, Expression, FileId, Header, Hop, Include, Instance,
-    InstanceStatement, Item, LineStatement, Link, Lut, Macro, MacroItem, Net, NetStatement,
-    NetStatementKind, Number, Pin, PipName, Placement, Port, PortPlace, PortRef, PortSlice,
-    Reserve, ReserveKind, Route, RouteStart, Setting, SettingValue, Span, Step, Version, WireName,
+    Chain, Comment, Constant, Design, Expression, FileId, Header, Import, Instance,
+    InstanceStatement, Item, LineStatement, Lut, Macro, MacroItem, Net, NetStatement,
+    NetStatementKind, Number, Pin, PipName, Place, Reserve, Setting, SettingValue, Span, Version,
 };
 use crate::error::{ParseError, ValidationError};
+use crate::grammar::{self, NetLine};
 use crate::model::Annotation;
 use crate::parser::{
     ValueText, annotations, expected, identifier, is_word, number, parse_line, syntax_error,
@@ -13,24 +13,18 @@ use crate::parser::{
 use std::ops::Range;
 use winnow::ascii::{digit1, line_ending, space0, space1};
 use winnow::combinator::{
-    alt, cut_err, delimited, dispatch, eof, fail, not, opt, peek, preceded, repeat, separated_pair,
-    terminated,
+    alt, cut_err, delimited, eof, fail, not, opt, peek, preceded, repeat, terminated,
 };
 use winnow::error::ContextError;
 use winnow::prelude::*;
 use winnow::token::{one_of, take_till, take_while};
 
-pub(crate) const SETTING: &str = "attr";
-pub(crate) const LUT: &str = "lut";
-pub(crate) const INCLUDE: &str = "include";
-pub(crate) const MACRO: &str = "macro";
-pub(crate) const PLACE: &str = "place";
-pub(crate) const CHAIN: &str = "chain";
-pub(crate) const RESERVE: &str = "reserve";
 const MOST_LEVELS: usize = 256;
 
 struct SourceLine<'s> {
     text: &'s str,
+    /// The text of the file from this line on.
+    tail: &'s str,
     start: usize,
     number: usize,
     file: FileId,
@@ -52,12 +46,14 @@ impl<'s> Source<'s> {
             .rest
             .find('\n')
             .map_or(self.rest.len(), |index| index + 1);
-        let (text, rest) = self.rest.split_at(length);
+        let tail = self.rest;
+        let (text, rest) = tail.split_at(length);
         let start = self.length - self.rest.len();
         self.rest = rest;
         self.number += 1;
         Some(SourceLine {
             text,
+            tail,
             start,
             number: self.number,
             file: self.file,
@@ -80,6 +76,23 @@ impl<'s> Source<'s> {
                 return Ok(line);
             }
         }
+    }
+}
+
+impl<'s> Source<'s> {
+    /// The statement of version 2 that starts on `line`. It can go on over the lines after it.
+    fn statement<T>(
+        &mut self,
+        line: &SourceLine<'s>,
+        body: impl FnMut(&mut &'s str) -> ModalResult<T>,
+    ) -> Result<Statement<T>, ParseError> {
+        let (statement, rest) = line.statement_in(line.tail, body)?;
+        if rest.len() < self.rest.len() {
+            let more = &self.rest[..self.rest.len() - rest.len()];
+            self.number += more.matches('\n').count();
+            self.rest = rest;
+        }
+        Ok(statement)
     }
 }
 
@@ -110,24 +123,45 @@ impl<'s> SourceLine<'s> {
 
     fn statement<T>(
         &self,
-        mut body: impl FnMut(&mut &'s str) -> ModalResult<T>,
+        body: impl FnMut(&mut &'s str) -> ModalResult<T>,
     ) -> Result<Statement<T>, ParseError> {
-        let mut rest = self.text;
-        let offset = |rest: &str| self.text.len() - rest.len();
-        let fail = |rest: &str, error| syntax_error(self.text, rest, self.number, error);
+        let (statement, _) = self.statement_in(self.text, body)?;
+        Ok(statement)
+    }
+
+    /// The statement at the start of `text`, and what is after its line.
+    fn statement_in<T>(
+        &self,
+        text: &'s str,
+        mut body: impl FnMut(&mut &'s str) -> ModalResult<T>,
+    ) -> Result<(Statement<T>, &'s str), ParseError> {
+        let mut rest = text;
+        let offset = |rest: &str| text.len() - rest.len();
+        let fail = |rest: &str, error| {
+            let read = &text[..offset(rest)];
+            let start = read.rfind('\n').map_or(0, |end| end + 1);
+            let number = self.number + read.matches('\n').count();
+            syntax_error(&text[start..], rest, number, error)
+        };
         spaces(&mut rest).map_err(|error| fail(rest, error))?;
         let start = offset(rest);
         let value = body(&mut rest).map_err(|error| fail(rest, error))?;
-        let end = self.text[..offset(rest)].trim_end().len();
+        let end = text[..offset(rest)].trim_end().len();
         let comment = end_of_statement
             .parse_next(&mut rest)
             .map_err(|error| fail(rest, error))?;
-        let span = self.span(self.start + start..self.start + end);
-        Ok(Statement {
+        let statement = Statement {
             value,
             comment: comment.map(str::to_owned),
-            span,
-        })
+            span: self.span(self.start + start..self.start + end),
+        };
+        Ok((statement, rest))
+    }
+
+    /// The place of the text between two ends, each given as the rest of the file from there.
+    fn span_between(&self, [start, end]: [&str; 2]) -> Span {
+        let offset = |rest: &str| self.start + self.tail.len() - rest.len();
+        self.span(offset(start)..offset(end))
     }
 
     /// The FASM on the line, or `None` when it is blank.
@@ -192,7 +226,7 @@ fn through_closing(opening: Span, closing: Span) -> Span {
     }
 }
 
-fn spaces(input: &mut &str) -> ModalResult<()> {
+pub(crate) fn spaces(input: &mut &str) -> ModalResult<()> {
     space0.void().parse_next(input)
 }
 
@@ -254,19 +288,6 @@ pub fn is_site_name(text: &str) -> bool {
     site_name.parse(text).is_ok()
 }
 
-/// One or more of `item`, with commas between them.
-fn list<'s, T>(
-    item: fn(&mut &'s str) -> ModalResult<T>,
-) -> impl FnMut(&mut &'s str) -> ModalResult<Vec<T>> {
-    move |input| {
-        let mut items = vec![item(input)?];
-        while opt((space0, ',', space0)).parse_next(input)?.is_some() {
-            items.push(cut_err(item).parse_next(input)?);
-        }
-        Ok(items)
-    }
-}
-
 pub(crate) fn dotted_name(
     description: &'static str,
 ) -> impl FnMut(&mut &str) -> ModalResult<String> {
@@ -282,7 +303,7 @@ pub(crate) fn dotted_name(
     }
 }
 
-fn site_name(input: &mut &str) -> ModalResult<String> {
+pub(crate) fn site_name(input: &mut &str) -> ModalResult<String> {
     dotted_name("a site name").parse_next(input)
 }
 
@@ -329,125 +350,6 @@ fn pip(input: &mut &str) -> ModalResult<NetStatementKind> {
     }))
 }
 
-fn wire_name(input: &mut &str) -> ModalResult<WireName> {
-    let wire = identifier.context(expected(
-        "a wire name, because the first wire of a route needs its tile, as in `TILE WIRE`",
-    ));
-    let tile = identifier.context(expected("a pin or a tile"));
-    let (tile, wire) = (tile, preceded(space0, wire)).parse_next(input)?;
-    Ok(WireName {
-        tile: tile.to_owned(),
-        wire: wire.to_owned(),
-    })
-}
-
-/// `port COPY PORT`. A name after `port` makes it a tile called `port`.
-fn port_ref(input: &mut &str) -> ModalResult<PortRef> {
-    let names = (string, preceded(space0, string));
-    let (copy, port) =
-        preceded((reserved("port"), space0, peek('"')), cut_err(names)).parse_next(input)?;
-    let placement = match copy.strip_suffix("[*]") {
-        Some(array) => CopyRef::All(array.to_owned()),
-        None => CopyRef::One(copy),
-    };
-    Ok(PortRef { placement, port })
-}
-
-/// `gnd` or `vcc`. A name after it makes it a tile.
-pub(crate) fn lone_constant(input: &mut &str) -> ModalResult<Constant> {
-    terminated(constant, not((space0, one_of(is_word)))).parse_next(input)
-}
-
-pub(crate) fn route_start(input: &mut &str) -> ModalResult<RouteStart> {
-    alt((
-        preceded(peek('"'), cut_err(pin)).map(RouteStart::Pin),
-        port_ref.map(RouteStart::Port),
-        lone_constant.map(RouteStart::Constant),
-        wire_name.map(RouteStart::Wire),
-    ))
-    .parse_next(input)
-}
-
-pub(crate) fn link(input: &mut &str) -> ModalResult<Link> {
-    alt(("->".value(Link::Path), "~>".value(Link::Gap))).parse_next(input)
-}
-
-/// The `through` of `through SITE ENTRY EXIT`. `through WIRE` is a wire of a tile called
-/// `through`.
-pub(crate) fn through_word<'s>(input: &mut &'s str) -> ModalResult<&'s str> {
-    let wire_alone = (
-        identifier,
-        space0,
-        alt((link.void(), '#'.void(), end_of_line)),
-    );
-    terminated(
-        reserved("through"),
-        (space1, peek(identifier), not(wire_alone)),
-    )
-    .parse_next(input)
-}
-
-fn through(input: &mut &str) -> ModalResult<Step> {
-    let names = (site_name, preceded(space0, name), preceded(space0, name));
-    preceded(through_word, cut_err(names))
-        .map(|(site, entry, exit)| Step::Through { site, entry, exit })
-        .parse_next(input)
-}
-
-fn wire_step(input: &mut &str) -> ModalResult<Step> {
-    let first = identifier.context(expected("a pin, a wire or `through`"));
-    let names = (first, opt(preceded(space0, identifier))).parse_next(input)?;
-    let (tile, wire) = match names {
-        (tile, Some(wire)) => (Some(tile.to_owned()), wire),
-        (wire, None) => (None, wire),
-    };
-    Ok(Step::Wire {
-        tile,
-        wire: wire.to_owned(),
-    })
-}
-
-pub(crate) fn step(after_wire: bool) -> impl FnMut(&mut &str) -> ModalResult<Step> {
-    move |input| {
-        let pin = preceded(peek('"'), cut_err(pin)).map(Step::Pin);
-        let port = port_ref.map(Step::Port);
-        if after_wire {
-            return alt((pin, port, through, wire_step)).parse_next(input);
-        }
-        let first_wire = wire_name.map(|WireName { tile, wire }| Step::Wire {
-            tile: Some(tile),
-            wire,
-        });
-        alt((pin, port, through, first_wire)).parse_next(input)
-    }
-}
-
-fn route(input: &mut &str) -> ModalResult<NetStatementKind> {
-    let start = preceded((reserved("route"), space0), route_start).parse_next(input)?;
-    let mut after_wire = matches!(start, RouteStart::Wire(_));
-    let next_step = |input: &mut &str| {
-        let next = step(after_wire).parse_next(input)?;
-        after_wire |= matches!(next, Step::Wire { .. });
-        Ok(next)
-    };
-    let arrow = delimited(space0, link.context(expected("->")), space0);
-    let hop = (arrow, cut_err(next_step)).map(|(link, step)| Hop { link, step });
-    let hops = repeat(1.., hop).parse_next(input)?;
-    Ok(NetStatementKind::Route(Route { start, hops }))
-}
-
-fn net_statement_kind(input: &mut &str) -> ModalResult<NetStatementKind> {
-    dispatch! {
-        peek(take_while(0.., is_word));
-        "outpin" => outpin,
-        "inpin" => inpin,
-        "pip" => pip,
-        "route" => route,
-        _ => fail.context(expected("`outpin`, `inpin`, `pip`, `route` or `}`")),
-    }
-    .parse_next(input)
-}
-
 enum SettingText<'s> {
     Option(String),
     Number(ValueText<'s>),
@@ -481,15 +383,13 @@ fn setting_value<'s>(input: &mut &'s str) -> ModalResult<SettingText<'s>> {
     .parse_next(input)
 }
 
+pub(crate) fn setting_name(input: &mut &str) -> ModalResult<String> {
+    dotted_name("a setting name").parse_next(input)
+}
+
 fn setting<'s>(input: &mut &'s str) -> ModalResult<(String, SettingText<'s>)> {
-    preceded(
-        (reserved(SETTING), space0),
-        (
-            dotted_name("a setting name"),
-            preceded((space0, keyword("="), space0), setting_value),
-        ),
-    )
-    .parse_next(input)
+    let value = preceded((space0, keyword(":"), space0), setting_value);
+    (setting_name, value).parse_next(input)
 }
 
 /// An operator that waits for its right operand. A later one binds tighter.
@@ -532,11 +432,10 @@ fn infix(input: &mut &str) -> ModalResult<Operator> {
 }
 
 fn atom(input: &mut &str) -> ModalResult<Expression> {
-    let constant = terminated(one_of(['0', '1']), not(one_of(is_word)));
     cut_err(alt((
-        constant.map(|digit| Expression::Constant(digit == '1')),
+        grammar::constant.map(|constant| Expression::Constant(constant == Constant::Vcc)),
         identifier.map(|input| Expression::Input(input.to_owned())),
-        fail.context(expected("a LUT input, `0`, `1`, `~` or `(`")),
+        fail.context(expected("a LUT input, `1'b0`, `1'b1`, `~` or `(`")),
     )))
     .parse_next(input)
 }
@@ -575,15 +474,13 @@ fn function(input: &mut &str) -> ModalResult<Expression> {
 }
 
 fn lut(input: &mut &str) -> ModalResult<(String, String, Expression)> {
-    preceded(
-        (reserved(LUT), space0),
-        (
-            name,
-            preceded(space0, name),
-            preceded((space0, keyword("="), space0), function),
-        ),
+    let dot = '.'.context(expected("`.` and an output, as in `LUT.OUTPUT = FUNCTION`"));
+    (
+        name,
+        preceded(dot, name),
+        preceded((space0, keyword("="), space0), function),
     )
-    .parse_next(input)
+        .parse_next(input)
 }
 
 fn version<'s>(input: &mut &'s str) -> ModalResult<&'s str> {
@@ -598,7 +495,7 @@ fn design_statement(input: &mut &str) -> ModalResult<(String, String)> {
     .parse_next(input)
 }
 
-pub(crate) fn instance_statement(input: &mut &str) -> ModalResult<(String, String, String)> {
+pub(crate) fn v1_instance_line(input: &mut &str) -> ModalResult<(String, String, String)> {
     let (name, site_type, _, site, _) = preceded(
         ("inst", space1),
         (
@@ -613,161 +510,13 @@ pub(crate) fn instance_statement(input: &mut &str) -> ModalResult<(String, Strin
     Ok((name, site_type, site))
 }
 
-pub(crate) fn constant(input: &mut &str) -> ModalResult<Constant> {
+pub(crate) fn v1_constant(input: &mut &str) -> ModalResult<Constant> {
     alt(("gnd".value(Constant::Gnd), "vcc".value(Constant::Vcc))).parse_next(input)
 }
 
-/// Where a net is. Version 1 has no ports.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Scope {
-    Design(Version),
-    Macro,
-}
-
-impl Scope {
-    fn version(self) -> Version {
-        match self {
-            Self::Design(version) => version,
-            Self::Macro => Version::V2,
-        }
-    }
-}
-
-struct NetHead {
-    name: String,
-    constant: Option<Constant>,
-    port: Option<Port>,
-}
-
-fn port(input: &mut &str) -> ModalResult<Port> {
-    let wire = (
-        identifier.context(expected("a pin or a tile")),
-        preceded(space0, name),
-    );
-    let place = alt((
-        preceded(peek('"'), cut_err(pin)).map(PortPlace::Pin),
-        wire.map(|(tile, wire)| {
-            PortPlace::Wire(WireName {
-                tile: tile.to_owned(),
-                wire,
-            })
-        }),
-    ));
-    let at = (space0, keyword("at"), space0);
-    preceded(
-        (reserved("port"), space0),
-        cut_err(separated_pair(string, at, place)),
-    )
-    .map(|(name, at)| Port { name, at })
-    .parse_next(input)
-}
-
-fn net_statement(scope: Scope) -> impl FnMut(&mut &str) -> ModalResult<NetHead> {
-    move |input| {
-        let (name, constant) = preceded(("net", space1), (string, preceded(space0, opt(constant))))
-            .parse_next(input)?;
-        spaces(input)?;
-        let port = match scope {
-            Scope::Design(Version::V1) => None,
-            Scope::Macro => opt(port).parse_next(input)?,
-            Scope::Design(Version::V2) => {
-                cut_err(not(reserved("port")))
-                    .context(expected("{, because only a net in a macro has a port"))
-                    .parse_next(input)?;
-                None
-            }
-        };
-        preceded(space0, keyword("{")).parse_next(input)?;
-        Ok(NetHead {
-            name,
-            constant,
-            port,
-        })
-    }
-}
-
-fn include(input: &mut &str) -> ModalResult<(String, Option<String>)> {
-    let prefix = preceded((space0, reserved("as"), space0), cut_err(string));
-    preceded((INCLUDE, space1), (string, opt(prefix))).parse_next(input)
-}
-
-fn macro_statement(input: &mut &str) -> ModalResult<(String, String)> {
-    let anchor = preceded((space0, keyword("anchor"), space0), string);
-    let brace = preceded(space0, keyword("{"));
-    preceded((MACRO, space1), terminated((string, anchor), brace)).parse_next(input)
-}
-
-fn placement(input: &mut &str) -> ModalResult<Placement> {
-    let (macro_name, name, sites) = preceded(
-        (PLACE, space1),
-        (
-            string,
-            preceded((space0, keyword("as"), space0), string),
-            preceded((space0, keyword("at"), space0), list(site_name)),
-        ),
-    )
-    .parse_next(input)?;
-    Ok(Placement {
-        macro_name,
-        name,
-        sites,
-        comment: None,
-        span: None,
-    })
-}
-
-fn port_slice(input: &mut &str) -> ModalResult<PortSlice> {
-    let index = |input: &mut &str| {
-        delimited(space0, digit1.parse_to::<u32>(), space0)
-            .context(expected("the number of a port, up to 4294967295"))
-            .parse_next(input)
-    };
-    let range = (index, opt(preceded(':', cut_err(index))))
-        .map(|(first, last)| (first, last.unwrap_or(first)));
-    let closing = ']'.context(expected("`:` or `]`"));
-    (name, opt(delimited('[', cut_err(range), cut_err(closing))))
-        .map(|(name, range)| PortSlice { name, range })
-        .parse_next(input)
-}
-
-fn chain(input: &mut &str) -> ModalResult<Chain> {
-    let (array, from) =
-        preceded((CHAIN, space1), (string, preceded(space0, port_slice))).parse_next(input)?;
-    (space0, keyword("->"), space0).parse_next(input)?;
-    let right_side = *input;
-    let to = port_slice.parse_next(input)?;
-    if to.port_count() != from.port_count() {
-        *input = right_side;
-        return fail
-            .context(expected("as many ports as there are before the `->`"))
-            .parse_next(input);
-    }
-    Ok(Chain {
-        array,
-        from,
-        to,
-        comment: None,
-        span: None,
-    })
-}
-
-/// `reserve TILE to` without a second tile is a wire called `to`.
-fn reserve(input: &mut &str) -> ModalResult<ReserveKind> {
-    let tile = || identifier.map(str::to_owned);
-    let except = preceded((space0, reserved("except"), space0), cut_err(list(name)));
-    let region = (
-        separated_pair(tile(), (space1, "to", space1), tile()),
-        opt(except),
-    )
-        .map(|((from, to), except)| ReserveKind::Region {
-            from,
-            to,
-            except: except.unwrap_or_default(),
-        });
-    let wire = separated_pair(tile(), space1, tile())
-        .map(|(tile, wire)| ReserveKind::Wire(WireName { tile, wire }));
-    let site = site_name.map(ReserveKind::Site);
-    preceded((RESERVE, space1), alt((region, wire, site))).parse_next(input)
+fn net_statement(input: &mut &str) -> ModalResult<(String, Option<Constant>)> {
+    let head = (string, preceded(space0, opt(v1_constant)));
+    delimited(("net", space1), head, (space0, keyword("{"))).parse_next(input)
 }
 
 fn close(input: &mut &str) -> ModalResult<()> {
@@ -777,21 +526,23 @@ fn close(input: &mut &str) -> ModalResult<()> {
 fn parse_header(source: &mut Source<'_>, first: &SourceLine<'_>) -> Result<Header, ParseError> {
     let first_line = first.statement(version)?;
     let digits = first_line.value;
-    let line = source.next_filled_or("`design`")?;
-    let design_line = line.statement(design_statement)?;
-    let (name, part) = design_line.value;
     let version = match digits.trim_start_matches('0') {
-        "1" => Version::V1,
-        "2" => Version::V2,
-        _ => {
-            return Err(ParseError::Invalid {
-                line: first.number,
-                error: ValidationError::UnsupportedVersion {
-                    version: digits.to_owned(),
-                },
-            });
-        }
+        "1" => Some(Version::V1),
+        "2" => Some(Version::V2),
+        _ => None,
     };
+    let line = source.next_filled_or("`design`")?;
+    let design_line = match version {
+        Some(Version::V2) => line.statement(grammar::design_line)?,
+        Some(Version::V1) | None => line.statement(design_statement)?,
+    };
+    let (name, part) = design_line.value;
+    let version = version.ok_or_else(|| ParseError::Invalid {
+        line: first.number,
+        error: ValidationError::UnsupportedVersion {
+            version: digits.to_owned(),
+        },
+    })?;
     Ok(Header {
         version,
         name,
@@ -840,79 +591,127 @@ fn parse_lut(line: &SourceLine<'_>) -> Result<Lut, ParseError> {
     })
 }
 
-fn parse_instance(
+/// What a line of an instance states.
+pub(crate) enum InstanceLineKind {
+    Setting,
+    Equation,
+    Fasm,
+}
+
+/// Decides by the first character after the name on a line with `content`.
+pub(crate) fn instance_line_kind(content: &str) -> InstanceLineKind {
+    let after = content.trim_start_matches(|c| is_word(c) || c == '.');
+    match after.trim_start_matches([' ', '\t']).chars().next() {
+        Some(':') => InstanceLineKind::Setting,
+        Some('=') => InstanceLineKind::Equation,
+        _ => InstanceLineKind::Fasm,
+    }
+}
+
+fn parse_instance_statement(
+    line: &SourceLine<'_>,
+) -> Result<Option<InstanceStatement>, ParseError> {
+    Ok(match instance_line_kind(line.content()) {
+        InstanceLineKind::Setting => Some(InstanceStatement::Setting(parse_setting(line)?)),
+        InstanceLineKind::Equation => Some(InstanceStatement::Lut(parse_lut(line)?)),
+        InstanceLineKind::Fasm => line.fasm()?.map(InstanceStatement::Line),
+    })
+}
+
+/// Adds the statements up to the `}` to `instance`, whose span is that of its first line.
+fn parse_body(
     source: &mut Source<'_>,
-    opening: &SourceLine<'_>,
-    version: Version,
+    instance: Instance,
+    opening: Span,
+    statement: fn(&SourceLine<'_>) -> Result<Option<InstanceStatement>, ParseError>,
 ) -> Result<Instance, ParseError> {
-    let opened = opening.statement(instance_statement)?;
-    let (name, site_type, site) = opened.value;
     let mut statements = Vec::new();
     loop {
         let line = source.next_or("`}`")?;
         if line.closes() {
             let closed = line.statement(close)?;
             return Ok(Instance {
-                name,
-                site_type,
-                site,
-                comment: opened.comment,
                 statements,
                 closing_comment: closed.comment,
-                span: Some(through_closing(opened.span, closed.span)),
+                span: Some(through_closing(opening, closed.span)),
+                ..instance
             });
         }
-        if version == Version::V2 && line.states(SETTING) {
-            statements.push(InstanceStatement::Setting(parse_setting(&line)?));
-        } else if version == Version::V2 && line.states(LUT) {
-            statements.push(InstanceStatement::Lut(parse_lut(&line)?));
-        } else {
-            statements.extend(line.fasm()?.map(InstanceStatement::Line));
-        }
+        statements.extend(statement(&line)?);
     }
 }
 
-fn parse_net_statement(
-    line: &SourceLine<'_>,
-    kind: impl FnMut(&mut &str) -> ModalResult<NetStatementKind>,
-) -> Result<NetStatement, ParseError> {
-    let statement = line.statement(kind)?;
-    Ok(NetStatement {
-        kind: Some(statement.value),
-        comment: statement.comment,
-        span: Some(statement.span),
+fn parse_instance(
+    source: &mut Source<'_>,
+    opening: &SourceLine<'_>,
+) -> Result<Instance, ParseError> {
+    let opened = opening.statement(v1_instance_line)?;
+    let (name, kind, site) = opened.value;
+    let instance = Instance {
+        name,
+        kind,
+        place: Place::Site(site),
+        comment: opened.comment,
+        statements: Vec::new(),
+        closing_comment: None,
+        span: None,
+    };
+    parse_body(source, instance, opened.span, |line| {
+        Ok(line.fasm()?.map(InstanceStatement::Line))
     })
 }
 
-fn parse_net(
-    source: &mut Source<'_>,
-    opening: &SourceLine<'_>,
-    scope: Scope,
-) -> Result<Net, ParseError> {
-    let version = scope.version();
-    let opened = opening.statement(net_statement(scope))?;
-    let NetHead {
-        name,
-        constant,
-        port,
-    } = opened.value;
-    let mut statements = Vec::new();
-    if version == Version::V1 && constant.is_none() {
-        let line = source.next_filled_or("`outpin`")?;
-        statements.push(parse_net_statement(&line, outpin)?);
+fn parse_new_instance<'s>(
+    source: &mut Source<'s>,
+    opening: &SourceLine<'s>,
+) -> Result<Instance, ParseError> {
+    let opened = source.statement(opening, grammar::instance_line)?;
+    let instance = Instance {
+        name: opened.value.name,
+        kind: opened.value.kind,
+        place: opened.value.place,
+        comment: opened.comment,
+        statements: Vec::new(),
+        closing_comment: None,
+        span: None,
+    };
+    if !opened.value.is_open {
+        return Ok(Instance {
+            span: Some(opened.span),
+            ..instance
+        });
     }
+    parse_body(source, instance, opened.span, parse_instance_statement)
+}
+
+fn net_statement_of(statement: Statement<NetStatementKind>) -> NetStatement {
+    NetStatement {
+        kind: Some(statement.value),
+        comment: statement.comment,
+        span: Some(statement.span),
+    }
+}
+
+/// Adds the statements up to the `}` to `net`, whose span is that of its first line.
+fn parse_statements<'s>(
+    source: &mut Source<'s>,
+    net: Net,
+    opening: Span,
+    mut statement: impl FnMut(
+        &mut Source<'s>,
+        &SourceLine<'s>,
+    ) -> Result<Statement<NetStatementKind>, ParseError>,
+) -> Result<Net, ParseError> {
+    let mut statements = net.statements;
     loop {
         let line = source.next_filled_or("`}`")?;
         if line.closes() {
             let closed = line.statement(close)?;
             return Ok(Net {
-                name,
-                constant,
-                port,
-                comment: opened.comment,
                 statements,
                 closing_comment: closed.comment,
-                span: Some(through_closing(opened.span, closed.span)),
+                span: Some(through_closing(opening, closed.span)),
+                ..net
             });
         }
         statements.push(if line.is_comment() {
@@ -922,63 +721,134 @@ fn parse_net(
                 comment: Some(text),
                 span,
             }
-        } else if version == Version::V2 {
-            parse_net_statement(&line, net_statement_kind)?
-        } else if line.content().starts_with("inpin") {
-            parse_net_statement(&line, inpin)?
         } else {
-            parse_net_statement(&line, pip)?
+            net_statement_of(statement(source, &line)?)
         });
     }
 }
 
-fn parse_placement(line: &SourceLine<'_>) -> Result<Placement, ParseError> {
-    let statement = line.statement(placement)?;
-    Ok(Placement {
-        comment: statement.comment,
-        span: Some(statement.span),
-        ..statement.value
+fn parse_net(source: &mut Source<'_>, opening: &SourceLine<'_>) -> Result<Net, ParseError> {
+    let opened = opening.statement(net_statement)?;
+    let (name, constant) = opened.value;
+    let mut statements = Vec::new();
+    if constant.is_none() {
+        let line = source.next_filled_or("`outpin`")?;
+        statements.push(net_statement_of(line.statement(outpin)?));
+    }
+    let net = Net {
+        name,
+        constant,
+        port: None,
+        comment: opened.comment,
+        statements,
+        closing_comment: None,
+        span: None,
+    };
+    parse_statements(source, net, opened.span, |_, line| {
+        if line.content().starts_with("inpin") {
+            line.statement(inpin)
+        } else {
+            line.statement(pip)
+        }
     })
 }
 
-fn parse_chain(line: &SourceLine<'_>) -> Result<Chain, ParseError> {
-    let statement = line.statement(chain)?;
-    Ok(Chain {
-        comment: statement.comment,
-        span: Some(statement.span),
-        ..statement.value
+/// A `net` or a `port` of version 2.
+fn parse_new_net<'s>(
+    source: &mut Source<'s>,
+    opening: &SourceLine<'s>,
+    first_line: fn(&mut &'s str) -> ModalResult<NetLine<'s>>,
+) -> Result<Net, ParseError> {
+    let opened = source.statement(opening, first_line)?;
+    let NetLine {
+        name,
+        constant,
+        port,
+        route,
+        is_open,
+    } = opened.value;
+    let statements = route.into_iter().map(|(route, ends)| NetStatement {
+        kind: Some(NetStatementKind::Route(route)),
+        comment: None,
+        span: Some(opening.span_between(ends)),
+    });
+    let net = Net {
+        name,
+        constant,
+        port,
+        comment: opened.comment,
+        statements: statements.collect(),
+        closing_comment: None,
+        span: None,
+    };
+    if !is_open {
+        return Ok(Net {
+            span: Some(opened.span),
+            ..net
+        });
+    }
+    parse_statements(source, net, opened.span, |source, line| {
+        source.statement(line, grammar::net_statement_kind)
     })
 }
 
-fn parse_macro_item(
-    source: &mut Source<'_>,
-    line: &SourceLine<'_>,
+fn parse_macro_item<'s>(
+    source: &mut Source<'s>,
+    line: &SourceLine<'s>,
 ) -> Result<MacroItem, ParseError> {
     Ok(if line.is_comment() {
         MacroItem::Comment(line.comment()?)
-    } else if line.states("inst") {
-        MacroItem::Instance(parse_instance(source, line, Version::V2)?)
-    } else if line.states("net") {
-        MacroItem::Net(parse_net(source, line, Scope::Macro)?)
-    } else if line.states(PLACE) {
-        MacroItem::Place(parse_placement(line)?)
-    } else if line.states(CHAIN) {
+    } else if line.states(grammar::INSTANCE) {
+        MacroItem::Instance(parse_new_instance(source, line)?)
+    } else if line.states(grammar::NET) {
+        MacroItem::Net(parse_new_net(source, line, grammar::net_line)?)
+    } else if line.states(grammar::PORT) {
+        MacroItem::Net(parse_new_net(source, line, grammar::port_line)?)
+    } else if line.states(grammar::CHAIN) {
         MacroItem::Chain(parse_chain(line)?)
     } else {
-        let expected = "`inst`, `net`, `place`, `chain` or `}`, because a macro has nothing else";
+        let expected = "`inst`, `net`, `port`, `chain` or `}`, because a macro has nothing else";
         let rest = line.content();
         return Err(unexpected(line.text, rest, line.number, expected.into()));
     })
 }
 
-fn parse_macro(source: &mut Source<'_>, opening: &SourceLine<'_>) -> Result<Macro, ParseError> {
-    let opened = opening.statement(macro_statement)?;
+/// The instance that a macro without a stated anchor is placed by.
+fn only_instance(name: &str, items: &[MacroItem]) -> Result<String, ValidationError> {
+    let mut instances = items.iter().filter_map(|item| match item {
+        MacroItem::Instance(instance) => Some(&instance.name),
+        _ => None,
+    });
+    let first = instances
+        .next()
+        .ok_or_else(|| ValidationError::NoInstance {
+            name: name.to_owned(),
+        })?;
+    match instances.count() {
+        0 => Ok(first.clone()),
+        others => Err(ValidationError::SeveralInstances {
+            name: name.to_owned(),
+            count: others + 1,
+            first: first.clone(),
+        }),
+    }
+}
+
+fn parse_macro<'s>(source: &mut Source<'s>, opening: &SourceLine<'s>) -> Result<Macro, ParseError> {
+    let opened = opening.statement(grammar::macro_line)?;
     let (name, anchor) = opened.value;
     let mut items = Vec::new();
     loop {
         let line = source.next_filled_or("`}`")?;
         if line.closes() {
             let closed = line.statement(close)?;
+            let anchor = match anchor {
+                Some(anchor) => anchor,
+                None => only_instance(&name, &items).map_err(|error| ParseError::Invalid {
+                    line: opening.number,
+                    error,
+                })?,
+            };
             return Ok(Macro {
                 name,
                 anchor,
@@ -992,34 +862,46 @@ fn parse_macro(source: &mut Source<'_>, opening: &SourceLine<'_>) -> Result<Macr
     }
 }
 
-/// The item of version 2 that starts on `line`, or `None` if version 1 has it too.
-fn parse_new_item(
-    source: &mut Source<'_>,
-    line: &SourceLine<'_>,
+fn parse_chain(line: &SourceLine<'_>) -> Result<Chain, ParseError> {
+    let statement = line.statement(grammar::chain)?;
+    Ok(Chain {
+        comment: statement.comment,
+        span: Some(statement.span),
+        ..statement.value
+    })
+}
+
+/// The item of version 2 that starts on `line`, or `None` if it is plain FASM.
+fn parse_new_item<'s>(
+    source: &mut Source<'s>,
+    line: &SourceLine<'s>,
 ) -> Result<Option<Item>, ParseError> {
-    Ok(Some(if line.states(INCLUDE) {
-        let statement = line.statement(include)?;
-        let (path, prefix) = statement.value;
-        Item::Include(Include {
-            path,
-            prefix,
+    Ok(Some(if line.states(grammar::INSTANCE) {
+        Item::Instance(parse_new_instance(source, line)?)
+    } else if line.states(grammar::NET) {
+        Item::Net(parse_new_net(source, line, grammar::net_line)?)
+    } else if line.states(grammar::IMPORT) {
+        let statement = line.statement(grammar::import)?;
+        Item::Import(Import {
             comment: statement.comment,
-            included: None,
             span: Some(statement.span),
+            ..statement.value
         })
-    } else if line.states(MACRO) {
+    } else if line.states(grammar::MACRO) {
         Item::Macro(parse_macro(source, line)?)
-    } else if line.states(PLACE) {
-        Item::Place(parse_placement(line)?)
-    } else if line.states(CHAIN) {
+    } else if line.states(grammar::CHAIN) {
         Item::Chain(parse_chain(line)?)
-    } else if line.states(RESERVE) {
-        let statement = line.statement(reserve)?;
+    } else if line.states(grammar::RESERVE) {
+        let statement = source.statement(line, grammar::reserve)?;
         Item::Reserve(Reserve {
             kind: statement.value,
             comment: statement.comment,
             span: Some(statement.span),
         })
+    } else if line.states(grammar::PORT) {
+        let expected = "another statement, because only a macro has a port";
+        let rest = line.content();
+        return Err(unexpected(line.text, rest, line.number, expected.into()));
     } else {
         return Ok(None);
     }))
@@ -1050,19 +932,22 @@ pub(crate) fn parse_file(text: &str, file: FileId) -> Result<Design, ParseError>
         let version = design.version();
         if line.number == 1 && line.opens("fasmpp", |c| c.is_ascii_digit()) {
             design.header = Some(parse_header(&mut source, &line)?);
-        } else if line.opens("inst", |c| c == '"') {
-            let instance = parse_instance(&mut source, &line, version)?;
-            design.items.push(Item::Instance(instance));
-        } else if line.opens("net", |c| c == '"') {
-            let net = parse_net(&mut source, &line, Scope::Design(version))?;
-            design.items.push(Item::Net(net));
-        } else if version == Version::V2
-            && let Some(item) = parse_new_item(&mut source, &line)?
-        {
-            design.items.push(item);
-        } else {
-            design.items.extend(line.fasm()?.map(Item::Line));
+            continue;
         }
+        let statement = match version {
+            Version::V2 => parse_new_item(&mut source, &line)?,
+            Version::V1 if line.opens("inst", |c| c == '"') => {
+                Some(Item::Instance(parse_instance(&mut source, &line)?))
+            }
+            Version::V1 if line.opens("net", |c| c == '"') => {
+                Some(Item::Net(parse_net(&mut source, &line)?))
+            }
+            Version::V1 => None,
+        };
+        design.items.extend(match statement {
+            Some(item) => Some(item),
+            None => line.fasm()?.map(Item::Line),
+        });
     }
     Ok(design)
 }

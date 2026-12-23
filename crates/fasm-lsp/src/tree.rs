@@ -1,11 +1,11 @@
 use crate::files::Source;
 use fasm::{
-    Chain, CopyRef, Design, FileId, Include, Instance, InstanceStatement, Item, Macro, MacroItem,
-    Net, NetStatementKind, Pin, PipName, Placement, PortPlace, PortRef, Reserve, ReserveKind,
-    Route, RouteStart, Setting, Span, Step,
+    Chain, Design, FileId, Import, Instance, InstanceStatement, Item, Macro, MacroItem, Net,
+    NetStatementKind, PipName, Role, Route, RouteEnd, Setting, Span, Step, Token, Tokenizer,
+    unquoted,
 };
+use std::borrow::Cow;
 use std::collections::HashMap;
-use std::iter;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
@@ -14,147 +14,46 @@ use std::path::{Path, PathBuf};
 pub(crate) enum Name<'t> {
     /// A keyword, or a name without more to say about it.
     Plain,
-    /// The name that the statement gives to its instance, net, macro, copy or port.
+    /// The name that the statement gives to its instance, net, macro or port.
     Own,
-    Instance(&'t str),
-    Macro(&'t str),
-    Copy(&'t str),
-    Port {
-        copy: &'t str,
-        port: String,
+    /// An instance or a copy.
+    Instance(String),
+    /// A site type or a macro.
+    Kind(String),
+    /// A pin of an instance, or a port of a copy.
+    Pin {
+        owner: String,
+        name: String,
     },
-    Site(&'t str),
+    Site(String),
     Setting {
-        site: &'t str,
+        instance: &'t Instance,
         setting: &'t Setting,
     },
     Pip(&'t PipName),
-    Hop {
-        route: &'t Route,
-        index: usize,
-    },
-    File(&'t Include),
+    File(&'t Import),
 }
 
+/// A step of a path.
+#[derive(Debug, Clone)]
+pub(crate) struct Hop<'t> {
+    pub(crate) route: Cow<'t, Route>,
+    pub(crate) index: usize,
+}
+
+/// What a statement says besides its words.
 #[derive(Debug, Clone, Copy)]
 enum Statement<'t> {
-    Instance(&'t Instance),
     Setting(&'t Instance, &'t Setting),
-    Net(&'t Net),
-    InNet(&'t NetStatementKind),
-    Include(&'t Include),
-    Macro(&'t Macro),
-    Place(&'t Placement),
+    Pip(&'t PipName),
+    /// A net or a port on one line has its path in its first line.
+    Path(&'t Route),
+    Import(&'t Import),
     Chain(&'t Chain),
-    Reserve(&'t Reserve),
-}
-
-fn of_pin(pin: &Pin) -> [Name<'_>; 2] {
-    [Name::Instance(&pin.instance), Name::Plain]
-}
-
-fn of_port(port: &PortRef) -> [Name<'_>; 3] {
-    let (CopyRef::One(copy) | CopyRef::All(copy)) = &port.placement;
-    let port = port.port.clone();
-    [Name::Plain, Name::Copy(copy), Name::Port { copy, port }]
-}
-
-fn of_route(route: &Route) -> Vec<Name<'_>> {
-    let mut names = vec![Name::Plain];
-    match &route.start {
-        RouteStart::Pin(pin) => names.extend(of_pin(pin)),
-        RouteStart::Wire(_) => names.extend([Name::Plain, Name::Plain]),
-        RouteStart::Constant(_) => names.push(Name::Plain),
-        RouteStart::Port(port) => names.extend(of_port(port)),
-    }
-    for (index, hop) in route.hops.iter().enumerate() {
-        let hop_name = Name::Hop { route, index };
-        match &hop.step {
-            Step::Pin(pin) => names.extend([Name::Instance(&pin.instance), hop_name]),
-            Step::Wire { tile, .. } => {
-                names.extend(tile.is_some().then(|| hop_name.clone()));
-                names.push(hop_name);
-            }
-            Step::Through { site, .. } => names.extend([
-                hop_name.clone(),
-                Name::Site(site),
-                hop_name.clone(),
-                hop_name,
-            ]),
-            Step::Port(port) => names.extend(of_port(port)),
-        }
-    }
-    names
-}
-
-impl<'t> Statement<'t> {
-    /// What the statement stands for as a whole, whatever its words are.
-    fn whole(self) -> Option<Name<'t>> {
-        match self {
-            Self::Setting(instance, setting) => {
-                let site = &instance.site;
-                Some(Name::Setting { site, setting })
-            }
-            Self::InNet(NetStatementKind::Pip(pip)) => Some(Name::Pip(pip)),
-            _ => None,
-        }
-    }
-
-    /// The names in the order of [`fasm::names`], without the last ones that are plain.
-    fn names(self) -> Vec<Name<'t>> {
-        match self {
-            Self::Instance(instance) => vec![
-                Name::Plain,
-                Name::Own,
-                Name::Plain,
-                Name::Plain,
-                Name::Site(&instance.site),
-            ],
-            Self::Net(net) => {
-                let mut names = vec![Name::Plain, Name::Own];
-                names.extend(net.constant.map(|_| Name::Plain));
-                if let Some(port) = &net.port {
-                    names.extend([Name::Plain, Name::Own, Name::Plain]);
-                    if let PortPlace::Pin(pin) = &port.at {
-                        names.extend(of_pin(pin));
-                    }
-                }
-                names
-            }
-            Self::InNet(NetStatementKind::Outpin(pin) | NetStatementKind::Inpin(pin)) => {
-                let [instance, name] = of_pin(pin);
-                vec![Name::Plain, instance, name]
-            }
-            Self::InNet(NetStatementKind::Route(route)) => of_route(route),
-            Self::Include(include) => vec![Name::Plain, Name::File(include)],
-            Self::Macro(source) => vec![
-                Name::Plain,
-                Name::Own,
-                Name::Plain,
-                Name::Instance(&source.anchor),
-            ],
-            Self::Place(place) => {
-                let mut names = vec![Name::Plain, Name::Macro(&place.macro_name)];
-                names.extend([Name::Plain, Name::Own, Name::Plain]);
-                names.extend(place.sites.iter().map(|site| Name::Site(site)));
-                names
-            }
-            Self::Chain(chain) => {
-                let copy = chain.array.as_str();
-                let mut names = vec![Name::Plain, Name::Copy(copy)];
-                names.extend([&chain.from, &chain.to].map(|slice| {
-                    let port = slice.ports().next().expect("a slice has a port");
-                    Name::Port { copy, port }
-                }));
-                names
-            }
-            Self::Setting(..) | Self::InNet(NetStatementKind::Pip(_)) => Vec::new(),
-            Self::Reserve(reserve) => match &reserve.kind {
-                ReserveKind::Site(site) => vec![Name::Plain, Name::Plain, Name::Site(site)],
-                ReserveKind::Wire(_) | ReserveKind::Region { .. } => Vec::new(),
-            },
-        }
-    }
+    /// Its words say everything.
+    Words,
+    /// Nothing is known about its words.
+    Plain,
 }
 
 fn item_span(item: &Item) -> &Option<Span> {
@@ -162,9 +61,8 @@ fn item_span(item: &Item) -> &Option<Span> {
         Item::Line(line) => &line.span,
         Item::Instance(instance) => &instance.span,
         Item::Net(net) => &net.span,
-        Item::Include(include) => &include.span,
+        Item::Import(import) => &import.span,
         Item::Macro(source) => &source.span,
-        Item::Place(place) => &place.span,
         Item::Chain(chain) => &chain.span,
         Item::Reserve(reserve) => &reserve.span,
     }
@@ -174,7 +72,6 @@ fn macro_item_span(item: &MacroItem) -> &Option<Span> {
     match item {
         MacroItem::Instance(instance) => &instance.span,
         MacroItem::Net(net) => &net.span,
-        MacroItem::Place(place) => &place.span,
         MacroItem::Chain(chain) => &chain.span,
         MacroItem::Comment(comment) => &comment.span,
     }
@@ -201,57 +98,44 @@ fn find<T>(items: &[T], span: impl Fn(&T) -> &Option<Span>, byte: usize) -> Opti
     (byte <= bytes(span(item)).end).then_some(item)
 }
 
-/// The instances, nets and copies that see each other: those of a macro, or those outside.
+/// The instances and nets that see each other: those of a macro, or those outside.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Scope<'t> {
     Macro(&'t Macro),
     Outside(&'t Design),
 }
 
+/// Whether `name` is `array` or one of its copies, as in `u[0]`.
+fn is_of_array(name: &str, array: &str) -> bool {
+    name.strip_prefix(array).is_some_and(|index| {
+        let number = (index.strip_prefix('[')).and_then(|index| index.strip_suffix(']'));
+        index.is_empty() || number.is_some_and(|number| number.parse::<u32>().is_ok())
+    })
+}
+
 impl<'t> Scope<'t> {
-    pub(crate) fn instances(self) -> Box<dyn Iterator<Item = &'t Instance> + 't> {
+    /// The instances, each with the prefix of the names in its file.
+    pub(crate) fn instances(self) -> Box<dyn Iterator<Item = (&'t str, &'t Instance)> + 't> {
         match self {
             Self::Macro(source) => Box::new(source.items.iter().filter_map(|item| match item {
-                MacroItem::Instance(instance) => Some(instance),
+                MacroItem::Instance(instance) => Some(("", instance)),
                 _ => None,
             })),
-            Self::Outside(design) => Box::new(design.all_items().filter_map(|item| match item {
-                Item::Instance(instance) => Some(instance),
-                _ => None,
-            })),
+            Self::Outside(design) => Box::new((design.items_by_file()).filter_map(
+                |(file, item)| match item {
+                    Item::Instance(instance) => {
+                        Some((file.map_or("", |file| &file.prefix), instance))
+                    }
+                    _ => None,
+                },
+            )),
         }
     }
 
-    pub(crate) fn instance(self, name: &str) -> Option<&'t Instance> {
-        self.instances().find(|instance| instance.name == name)
-    }
-
-    /// The `place` of the copy `name`, which is one of an array if it is `NAME[INDEX]`.
-    fn place(self, name: &str) -> Option<&'t Placement> {
-        let is_named = |place: &&Placement| {
-            let index = name.strip_prefix(place.name.as_str());
-            index.is_some_and(|index| {
-                let number = index
-                    .strip_prefix('[')
-                    .and_then(|index| index.strip_suffix(']'));
-                index.is_empty() || number.is_some_and(|number| number.parse::<u32>().is_ok())
-            })
-        };
-        match self {
-            Self::Macro(source) => (source.items.iter())
-                .filter_map(|item| match item {
-                    MacroItem::Place(place) => Some(place),
-                    _ => None,
-                })
-                .find(is_named),
-            Self::Outside(design) => design
-                .all_items()
-                .filter_map(|item| match item {
-                    Item::Place(place) => Some(place),
-                    _ => None,
-                })
-                .find(is_named),
-        }
+    /// The instance, the copy or the array `name`, with the prefix of the names in its file.
+    pub(crate) fn instance(self, name: &str) -> Option<(&'t str, &'t Instance)> {
+        (self.instances().find(|(_, instance)| instance.name == name))
+            .or_else(|| (self.instances()).find(|(_, instance)| is_of_array(name, &instance.name)))
     }
 }
 
@@ -266,8 +150,38 @@ pub(crate) struct Part<'t> {
 #[derive(Debug, Clone)]
 pub(crate) struct Word<'t> {
     pub(crate) name: Name<'t>,
+    /// The step that the word belongs to, unless it names an instance.
+    pub(crate) hop: Option<Hop<'t>>,
     pub(crate) bytes: Range<usize>,
     pub(crate) scope: Scope<'t>,
+}
+
+/// The step of `route` that the last of `words` is in, if it is after the start.
+fn hop<'t>(route: &'t Route, words: &[Token], text: &str) -> Option<Hop<'t>> {
+    let mut links = 0_usize;
+    let mut ends = 0;
+    let mut is_through = false;
+    for Token { role, bytes } in words {
+        match role {
+            Role::Site => is_through = true,
+            Role::Operator if is_through => is_through = false,
+            Role::Operator if text[bytes.clone()].ends_with('>') => (links, ends) = (links + 1, 0),
+            Role::Instance => ends += 1,
+            _ => {}
+        }
+    }
+    let index = links.checked_sub(1)?;
+    let Step::Ends(list) = &route.hops[index].step else {
+        let route = Cow::Borrowed(route);
+        return Some(Hop { route, index });
+    };
+    let RouteEnd::Pin(pin) = &list[ends - 1] else {
+        return None;
+    };
+    let mut route = route.clone();
+    route.hops[index].step = Step::Pin(pin.clone());
+    let route = Cow::Owned(route);
+    Some(Hop { route, index })
 }
 
 /// A design that was read, with the texts that it came from.
@@ -306,10 +220,6 @@ impl Tree {
         &self.sources[place.expect("a fault is in a file of the design")]
     }
 
-    fn main_text(&self) -> &str {
-        self.sources[FileId::MAIN.0 as usize].text.as_ref()
-    }
-
     pub(crate) fn scope(&self, byte: usize) -> Scope<'_> {
         match find(&self.design.items, item_span, byte) {
             Some(Item::Macro(source)) => Scope::Macro(source),
@@ -317,98 +227,144 @@ impl Tree {
         }
     }
 
-    /// Whether `byte` is on the line that opens the block.
-    fn is_opening(&self, block: &Option<Span>, byte: usize) -> bool {
-        !self.main_text()[bytes(block).start..byte].contains('\n')
-    }
-
     fn in_instance<'t>(
         &self,
         instance: &'t Instance,
         byte: usize,
-    ) -> Option<(Statement<'t>, &'t Option<Span>)> {
-        if self.is_opening(&instance.span, byte) {
-            return Some((Statement::Instance(instance), &instance.span));
-        }
-        match find(&instance.statements, setting_span, byte)? {
-            InstanceStatement::Setting(setting) => {
-                Some((Statement::Setting(instance, setting), &setting.span))
+    ) -> (Statement<'t>, &'t Option<Span>) {
+        match find(&instance.statements, setting_span, byte) {
+            Some(InstanceStatement::Setting(setting)) => {
+                (Statement::Setting(instance, setting), &setting.span)
             }
-            InstanceStatement::Line(_) | InstanceStatement::Lut(_) => None,
+            Some(InstanceStatement::Line(line)) => (Statement::Plain, &line.span),
+            Some(InstanceStatement::Lut(lut)) => (Statement::Plain, &lut.span),
+            None => (Statement::Words, &instance.span),
         }
     }
 
-    fn in_net<'t>(&self, net: &'t Net, byte: usize) -> Option<(Statement<'t>, &'t Option<Span>)> {
-        if self.is_opening(&net.span, byte) {
-            return Some((Statement::Net(net), &net.span));
-        }
-        let statement = find(&net.statements, |statement| &statement.span, byte)?;
-        let kind = statement.kind.as_ref()?;
-        Some((Statement::InNet(kind), &statement.span))
+    fn in_net<'t>(&self, net: &'t Net, byte: usize) -> (Statement<'t>, &'t Option<Span>) {
+        let Some(statement) = find(&net.statements, |statement| &statement.span, byte) else {
+            return (Statement::Words, &net.span);
+        };
+        let kind = match &statement.kind {
+            Some(NetStatementKind::Pip(pip)) => Statement::Pip(pip),
+            Some(NetStatementKind::Route(route)) => Statement::Path(route),
+            Some(NetStatementKind::Outpin(_) | NetStatementKind::Inpin(_)) => Statement::Words,
+            None => Statement::Plain,
+        };
+        (kind, &statement.span)
     }
 
-    /// The statement at `byte` of the main file, and its bytes. A block has only the line that
-    /// opens it.
-    fn statement(&self, byte: usize) -> Option<(Statement<'_>, Range<usize>)> {
-        let (statement, span) = match find(&self.design.items, item_span, byte)? {
+    /// The statement at `byte` of the main file. A block has only the line that opens it.
+    fn statement(&self, byte: usize) -> Option<(Statement<'_>, &Option<Span>)> {
+        Some(match find(&self.design.items, item_span, byte)? {
             Item::Line(_) => return None,
-            Item::Instance(instance) => self.in_instance(instance, byte)?,
-            Item::Net(net) => self.in_net(net, byte)?,
-            Item::Include(include) => (Statement::Include(include), &include.span),
-            Item::Place(place) => (Statement::Place(place), &place.span),
+            Item::Instance(instance) => self.in_instance(instance, byte),
+            Item::Net(net) => self.in_net(net, byte),
+            Item::Import(import) => (Statement::Import(import), &import.span),
             Item::Chain(chain) => (Statement::Chain(chain), &chain.span),
-            Item::Reserve(reserve) => (Statement::Reserve(reserve), &reserve.span),
-            Item::Macro(source) if self.is_opening(&source.span, byte) => {
-                (Statement::Macro(source), &source.span)
-            }
-            Item::Macro(source) => match find(&source.items, macro_item_span, byte)? {
-                MacroItem::Instance(instance) => self.in_instance(instance, byte)?,
-                MacroItem::Net(net) => self.in_net(net, byte)?,
-                MacroItem::Place(place) => (Statement::Place(place), &place.span),
-                MacroItem::Chain(chain) => (Statement::Chain(chain), &chain.span),
-                MacroItem::Comment(_) => return None,
+            Item::Reserve(reserve) => (Statement::Words, &reserve.span),
+            Item::Macro(source) => match find(&source.items, macro_item_span, byte) {
+                Some(MacroItem::Instance(instance)) => self.in_instance(instance, byte),
+                Some(MacroItem::Net(net)) => self.in_net(net, byte),
+                Some(MacroItem::Chain(chain)) => (Statement::Chain(chain), &chain.span),
+                Some(MacroItem::Comment(_)) => return None,
+                None => (Statement::Words, &source.span),
             },
-        };
-        Some((statement, self.opening(span).bytes))
-    }
-
-    /// The part of a statement that is on its first line.
-    fn opening(&self, span: &Option<Span>) -> Part<'_> {
-        let file = (span.as_ref()).map_or(FileId::MAIN, |span| span.file);
-        let source = &self.sources[file.0 as usize];
-        let Range { start, end } = bytes(span);
-        let line = source.text.line(source.text.line_of(start));
-        Part {
-            source,
-            bytes: start..end.min(line.end),
-        }
-    }
-
-    pub(crate) fn word(&self, byte: usize) -> Option<Word<'_>> {
-        let (statement, bytes) = self.statement(byte)?;
-        let names = fasm::names(&self.main_text()[bytes.clone()])
-            .map(|name| bytes.start + name.start..bytes.start + name.end);
-        let (name, word) = match statement.whole() {
-            Some(name) => (name, bytes),
-            None => iter::zip(statement.names(), names)
-                .find(|(_, word)| word.start <= byte && byte <= word.end)?,
-        };
-        Some(Word {
-            name,
-            bytes: word,
-            scope: self.scope(byte),
         })
     }
 
-    /// The word at `index` of a statement.
-    fn word_of(&self, span: &Option<Span>, index: usize) -> Part<'_> {
-        let Part { source, bytes } = self.opening(span);
-        let name = fasm::names(&source.text.as_ref()[bytes.clone()]).nth(index);
-        let name = name.expect("a statement has its names");
-        Part {
-            source,
-            bytes: bytes.start + name.start..bytes.start + name.end,
+    /// The words of the line where `span` starts, and of the lines that go on with a list.
+    fn words(&self, span: &Option<Span>) -> (&Source, Vec<Token>) {
+        let file = (span.as_ref()).map_or(FileId::MAIN, |span| span.file);
+        let source = &self.sources[file.0 as usize];
+        let mut tokenizer = Tokenizer::new(self.design.version());
+        let mut words = Vec::new();
+        for index in source.text.line_of(bytes(span).start).. {
+            let line = source.text.line(index);
+            let tokens = tokenizer.line(&source.text.as_ref()[line.clone()]);
+            words.extend(tokens.into_iter().map(|Token { role, bytes }| Token {
+                role,
+                bytes: line.start + bytes.start..line.start + bytes.end,
+            }));
+            if !tokenizer.is_in_list() {
+                break;
+            }
         }
+        (source, words)
+    }
+
+    pub(crate) fn word(&self, byte: usize) -> Option<Word<'_>> {
+        let scope = self.scope(byte);
+        let (statement, span) = self.statement(byte)?;
+        let whole = |name| {
+            Some(Word {
+                name,
+                hop: None,
+                bytes: bytes(span),
+                scope,
+            })
+        };
+        match statement {
+            Statement::Plain => return None,
+            Statement::Setting(instance, setting) => {
+                return whole(Name::Setting { instance, setting });
+            }
+            Statement::Pip(pip) => return whole(Name::Pip(pip)),
+            Statement::Path(_) | Statement::Import(_) | Statement::Chain(_) | Statement::Words => {}
+        }
+        let (source, words) = self.words(span);
+        let text = source.text.as_ref();
+        let at =
+            (words.iter()).position(|word| word.bytes.start <= byte && byte <= word.bytes.end)?;
+        let Token { role, bytes } = &words[at];
+        let before = &words[..at];
+        let written = |token: &Token| unquoted(&text[token.bytes.clone()]);
+        let own = || written(&words[at]);
+        let name = match (role, before.last().map(|word| word.role)) {
+            (Role::Net | Role::Macro | Role::Port, _) => Name::Own,
+            (Role::Instance, Some(Role::Keyword)) if text[words[0].bytes.clone()] == *"inst" => {
+                Name::Own
+            }
+            (Role::Instance, _) => Name::Instance(own()),
+            (Role::Kind, _) => Name::Kind(own()),
+            (Role::Start, _) if scope.instance(&own()).is_some() => Name::Instance(own()),
+            (Role::Site | Role::Start, _) => Name::Site(own()),
+            (Role::Pin, Some(Role::Instance)) => Name::Pin {
+                owner: written(&words[at - 1]),
+                name: match statement {
+                    Statement::Chain(chain) => {
+                        let is_first = before.iter().all(|word| word.role != Role::Operator);
+                        let slice = if is_first { &chain.from } else { &chain.to };
+                        slice.ports().next().expect("a slice has a port")
+                    }
+                    _ => own(),
+                },
+            },
+            (Role::String, Some(Role::Keyword)) => match statement {
+                Statement::Import(import) if at == 1 => Name::File(import),
+                _ => Name::Plain,
+            },
+            _ => Name::Plain,
+        };
+        let hop = match statement {
+            Statement::Path(route) if *role != Role::Instance => hop(route, &words[..=at], text),
+            _ => None,
+        };
+        Some(Word {
+            name,
+            hop,
+            bytes: bytes.clone(),
+            scope,
+        })
+    }
+
+    /// The first word with `role` in the statement at `span`.
+    fn word_of(&self, span: &Option<Span>, role: Role) -> Part<'_> {
+        let (source, words) = self.words(span);
+        let word = words.into_iter().find(|word| word.role == role);
+        let bytes = word.expect("a statement has its name").bytes;
+        Part { source, bytes }
     }
 
     fn find_macro(&self, name: &str) -> Option<&Macro> {
@@ -421,45 +377,46 @@ impl Tree {
     /// The type of the sites that a copy of the macro `name` can have.
     pub(crate) fn anchor_type(&self, name: &str) -> Option<&str> {
         let source = self.find_macro(name)?;
-        let anchor = Scope::Macro(source).instance(&source.anchor)?;
-        Some(&anchor.site_type)
+        let (_, anchor) = Scope::Macro(source).instance(&source.anchor)?;
+        Some(&anchor.kind)
+    }
+
+    /// The nets with a port in the macro that `name` is a copy of.
+    pub(crate) fn ports<'t>(
+        &'t self,
+        scope: Scope<'t>,
+        name: &str,
+    ) -> Option<impl Iterator<Item = (&'t str, &'t Net)>> {
+        let (prefix, instance) = scope.instance(name)?;
+        let source = self.find_macro(&format!("{prefix}{}", instance.kind))?;
+        Some(source.items.iter().filter_map(|item| match item {
+            MacroItem::Net(net) => Some((net.port.as_ref()?.name.as_str(), net)),
+            _ => None,
+        }))
     }
 
     /// Where the thing that `word` names gets its name.
     pub(crate) fn definition(&self, word: &Word<'_>) -> Option<Part<'_>> {
-        const NAME: usize = 1;
-        const NAME_OF_COPY: usize = 3;
         match &word.name {
             Name::Own => Some(Part {
                 source: self.source(None),
                 bytes: word.bytes.clone(),
             }),
             Name::Instance(name) => {
-                let instance = word.scope.instance(name)?;
-                Some(self.word_of(&instance.span, NAME))
+                let (_, instance) = word.scope.instance(name)?;
+                Some(self.word_of(&instance.span, Role::Instance))
             }
-            Name::Macro(name) => Some(self.word_of(&self.find_macro(name)?.span, NAME)),
-            Name::Copy(name) => Some(self.word_of(&word.scope.place(name)?.span, NAME_OF_COPY)),
-            Name::Port { copy, port } => {
-                let source = self.find_macro(&word.scope.place(copy)?.macro_name)?;
-                let net = source.items.iter().find_map(|item| match item {
-                    MacroItem::Net(net) => (net.port.as_ref())
-                        .is_some_and(|known| known.name == *port)
-                        .then_some(net),
-                    _ => None,
-                })?;
-                let index = NAME + 2 + usize::from(net.constant.is_some());
-                Some(self.word_of(&net.span, index))
+            Name::Kind(name) => Some(self.word_of(&self.find_macro(name)?.span, Role::Macro)),
+            Name::Pin { owner, name } => {
+                let mut ports = self.ports(word.scope, owner)?;
+                let (_, net) = ports.find(|(port, _)| port == name)?;
+                Some(self.word_of(&net.span, Role::Port))
             }
-            Name::File(include) => Some(Part {
-                source: &self.sources[include.included.as_ref()?.file.0 as usize],
+            Name::File(import) => Some(Part {
+                source: &self.sources[import.imported.as_ref()?.file.0 as usize],
                 bytes: 0..0,
             }),
-            Name::Plain
-            | Name::Site(_)
-            | Name::Setting { .. }
-            | Name::Pip(_)
-            | Name::Hop { .. } => None,
+            Name::Plain | Name::Site(_) | Name::Setting { .. } | Name::Pip(_) => None,
         }
     }
 }
