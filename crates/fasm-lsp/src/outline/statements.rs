@@ -1,218 +1,14 @@
-//! The names and the blocks of a program of version 2, as its text alone tells them.
-//!
-//! The text can have faults, so this does not use the parser. The evaluator knows the values.
-
+use super::{BlockKind, Definition, Outline, Role, Shape, Word, configured, plain, role_of};
 use fasm::Link;
 use fasm::language::{Token, TokenKind, tokens};
-use fasm_device::{Device, LIBRARY, LibraryFunction};
+use fasm_device::Device;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
-
-/// What a part of a text is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Role {
-    Keyword,
-    Comment,
-    String,
-    Number,
-    Operator,
-    Link,
-    Gap,
-    Type,
-    Macro,
-    Function,
-    Library,
-    Parameter,
-    Variable,
-    Cell,
-    Net,
-    Instance,
-    File,
-    /// A name of an instance, a group or an imported file.
-    Member,
-    Tile,
-    Bel,
-    Wire,
-    Pin,
-    Setting,
-    /// The option of a setting, or the input of a LUT.
-    Option,
-    Annotation,
-    Feature,
-}
-
-/// What can follow a value.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Shape {
-    Loc,
-    Bel,
-    Macro,
-    Instance,
-    Other,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Word {
-    start: u32,
-    end: u32,
-    pub(crate) role: Role,
-    /// The place in [`Outline::definitions`] of the name that the word is.
-    definition: Option<u32>,
-}
-
-impl Word {
-    pub(crate) fn new(bytes: Range<usize>, role: Role) -> Self {
-        let offset = |byte| u32::try_from(byte).expect("an open text has at most `u32::MAX` bytes");
-        Self {
-            start: offset(bytes.start),
-            end: offset(bytes.end),
-            role,
-            definition: None,
-        }
-    }
-
-    pub(crate) fn bytes(&self) -> Range<usize> {
-        self.start as usize..self.end as usize
-    }
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct Definition {
-    pub(crate) name: String,
-    pub(crate) role: Role,
-    pub(crate) bytes: Range<usize>,
-    /// The text that tells what the name is, such as the signature of a macro.
-    pub(crate) statement: Range<usize>,
-    shape: Shape,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum BlockKind {
-    File,
-    Macro,
-    Function,
-    For,
-    If,
-    /// The entries for the Bel that this part of the text names.
-    Config(Range<usize>),
-}
-
-/// The Bel whose entries the last of `blocks` has, past each `for` and `if`.
-fn configured<'b>(
-    blocks: impl DoubleEndedIterator<Item = &'b BlockKind>,
-) -> Option<&'b Range<usize>> {
-    let mut inner = blocks.rev();
-    match inner.find(|kind| !matches!(kind, BlockKind::For | BlockKind::If)) {
-        Some(BlockKind::Config(bel)) => Some(bel),
-        _ => None,
-    }
-}
 
 struct Block {
     kind: BlockKind,
     /// The names of the block, unless they belong to the one around it.
     names: Option<HashMap<String, usize>>,
-}
-
-/// The words of a text, in its order, and the names that it defines.
-pub(crate) struct Outline {
-    pub(crate) words: Vec<Word>,
-    pub(crate) definitions: Vec<Definition>,
-    /// The blocks that are open at the end of the text.
-    pub(crate) blocks: Vec<BlockKind>,
-    /// The names that a statement at the end of the text can use.
-    pub(crate) visible: Vec<usize>,
-    /// Where the last statement starts, if it is not finished.
-    pub(crate) open_statement: Option<usize>,
-    pub(crate) tokens: Vec<Token>,
-}
-
-impl Outline {
-    pub(crate) fn of(text: &str, device: Option<&Device>) -> Self {
-        Self::up_to(text, text.len(), device)
-    }
-
-    /// The outline of the text before `end`. A macro or a function can be below that.
-    pub(crate) fn up_to(text: &str, end: usize, device: Option<&Device>) -> Self {
-        let mut tokens: Vec<_> = tokens(text).collect();
-        let (definitions, names) = callables(text, &tokens);
-        tokens.truncate(tokens.partition_point(|token| token.end <= end));
-        let reader = Reader {
-            text,
-            device,
-            words: Vec::with_capacity(tokens.len()),
-            tokens,
-            at: 0,
-            definitions,
-            blocks: vec![Block {
-                kind: BlockKind::File,
-                names: Some(names),
-            }],
-            open_statement: None,
-            has_opened: false,
-        };
-        reader.read()
-    }
-
-    /// The word at `byte`, or the one that ends there.
-    pub(crate) fn word_at(&self, byte: usize) -> Option<(usize, &Word)> {
-        let count = self
-            .words
-            .partition_point(|word| word.bytes().start <= byte);
-        let last = count.checked_sub(1)?;
-        let word = &self.words[last];
-        (byte <= word.bytes().end).then_some((last, word))
-    }
-
-    pub(crate) fn definition_of(&self, word: &Word) -> Option<&Definition> {
-        word.definition
-            .map(|index| &self.definitions[index as usize])
-    }
-
-    /// The Bel that a statement at the end of the text configures.
-    pub(crate) fn configured(&self) -> Option<&Range<usize>> {
-        configured(self.blocks.iter())
-    }
-
-    pub(crate) fn find(&self, name: &str) -> Option<&Definition> {
-        let mut visible = self.visible.iter().map(|&index| &self.definitions[index]);
-        visible.find(|definition| definition.name == name)
-    }
-}
-
-/// The value that ends with the last of `tokens`, such as `s[i - 1].q`.
-pub(crate) fn last_value(text: &str, tokens: &[Token]) -> Option<Range<usize>> {
-    let is = |token: &Token, marks: &[&str]| marks.contains(&&text[token.bytes()]);
-    let end = tokens.last()?.end;
-    let mut first = tokens.len() - 1;
-    loop {
-        let mut depth = 0_usize;
-        while is(&tokens[first], &[")", "]", ">"]) || depth > 0 {
-            if is(&tokens[first], &[")", "]", ">"]) {
-                depth += 1;
-            } else if is(&tokens[first], &["(", "[", "<"]) {
-                depth -= 1;
-            }
-            let has_owner = first > 0 && tokens[first - 1].end == tokens[first].start;
-            if depth == 0 && !has_owner {
-                return Some(tokens[first].start..end);
-            }
-            first = first.checked_sub(1)?;
-        }
-        if tokens[first].kind != TokenKind::Name {
-            return None;
-        }
-        let has_owner = first > 1 && is(&tokens[first - 1], &[".", "/"]);
-        if !has_owner {
-            return Some(tokens[first].start..end);
-        }
-        first -= 2;
-    }
-}
-
-/// A name without its backticks.
-pub(crate) fn plain(name: &str) -> &str {
-    name.trim_matches('`')
 }
 
 /// The macros and functions, which are known above their lines too.
@@ -259,29 +55,13 @@ fn signature_end(text: &str, tokens: &[Token]) -> usize {
     end
 }
 
-/// What an expression has.
-#[derive(Default)]
-struct Facts {
-    is_path: bool,
-    /// What the only value of the expression is.
-    shape: Option<Shape>,
-}
-
-/// The part of an expression between two brackets, or all of it.
-struct Level {
-    close: Option<&'static str>,
-    /// What the value before the next token is.
-    shape: Option<Shape>,
-    has_wire: bool,
-}
-
-struct Reader<'t> {
+pub(super) struct Reader<'t> {
     text: &'t str,
-    device: Option<&'t Device>,
-    tokens: Vec<Token>,
-    at: usize,
+    pub(super) device: Option<&'t Device>,
+    pub(super) tokens: Vec<Token>,
+    pub(super) at: usize,
     words: Vec<Word>,
-    definitions: Vec<Definition>,
+    pub(super) definitions: Vec<Definition>,
     blocks: Vec<Block>,
     open_statement: Option<usize>,
     /// Whether the statement opened a block, so that another one can follow in its line.
@@ -289,7 +69,27 @@ struct Reader<'t> {
 }
 
 impl<'t> Reader<'t> {
-    fn read(mut self) -> Outline {
+    pub(super) fn new(text: &'t str, end: usize, device: Option<&'t Device>) -> Self {
+        let mut tokens: Vec<_> = tokens(text).collect();
+        let (definitions, names) = callables(text, &tokens);
+        tokens.truncate(tokens.partition_point(|token| token.end <= end));
+        Self {
+            text,
+            device,
+            words: Vec::with_capacity(tokens.len()),
+            tokens,
+            at: 0,
+            definitions,
+            blocks: vec![Block {
+                kind: BlockKind::File,
+                names: Some(names),
+            }],
+            open_statement: None,
+            has_opened: false,
+        }
+    }
+
+    pub(super) fn read(mut self) -> Outline {
         self.header();
         while let Some(token) = self.peek() {
             match token.kind {
@@ -326,11 +126,11 @@ impl<'t> Reader<'t> {
         }
     }
 
-    fn peek(&self) -> Option<Token> {
+    pub(super) fn peek(&self) -> Option<Token> {
         self.tokens.get(self.at).copied()
     }
 
-    fn text_of(&self, token: Token) -> &'t str {
+    pub(super) fn text_of(&self, token: Token) -> &'t str {
         &self.text[token.bytes()]
     }
 
@@ -338,7 +138,7 @@ impl<'t> Reader<'t> {
         self.is_at(self.at, text)
     }
 
-    fn is_at(&self, place: usize, text: &str) -> bool {
+    pub(super) fn is_at(&self, place: usize, text: &str) -> bool {
         let token = self.tokens.get(place);
         token.is_some_and(|token| {
             matches!(token.kind, TokenKind::Mark | TokenKind::Keyword)
@@ -351,11 +151,11 @@ impl<'t> Reader<'t> {
     }
 
     /// Makes a word of the next token.
-    fn push(&mut self, role: Role) {
+    pub(super) fn push(&mut self, role: Role) {
         self.push_name(role, None);
     }
 
-    fn push_name(&mut self, role: Role, definition: Option<usize>) {
+    pub(super) fn push_name(&mut self, role: Role, definition: Option<usize>) {
         self.words.push(Word {
             definition: definition.map(|index| index as u32),
             ..Word::new(self.tokens[self.at].bytes(), role)
@@ -390,7 +190,7 @@ impl<'t> Reader<'t> {
         (self.blocks.iter().rev()).filter_map(|block| block.names.as_ref())
     }
 
-    fn lookup(&self, name: &str) -> Option<usize> {
+    pub(super) fn lookup(&self, name: &str) -> Option<usize> {
         self.names().find_map(|names| names.get(name).copied())
     }
 
@@ -746,7 +546,7 @@ impl<'t> Reader<'t> {
 
     /// Whether the tokens from `place` on can only start a new statement, so an open bracket
     /// before them has a fault.
-    fn is_at_statement(&self, place: usize) -> bool {
+    pub(super) fn is_at_statement(&self, place: usize) -> bool {
         let mut at = place;
         while (self.tokens.get(at)).is_some_and(|token| token.kind == TokenKind::LineEnd) {
             at += 1;
@@ -766,180 +566,5 @@ impl<'t> Reader<'t> {
             }
             _ => false,
         }
-    }
-
-    /// Reads an expression or a path up to a token that cannot belong to it. `has_options`
-    /// tells that an unknown name is an option of a setting or an input of a LUT.
-    fn expression(&mut self, has_options: bool) -> Facts {
-        let mut facts = Facts::default();
-        let mut is_single = true;
-        let mut levels = vec![Level {
-            close: None,
-            shape: None,
-            has_wire: false,
-        }];
-        while let Some(token) = self.peek() {
-            let count = levels.len();
-            let level = levels.last_mut().expect("an expression has a level");
-            match token.kind {
-                TokenKind::LineEnd if count > 1 && !self.is_at_statement(self.at + 1) => {
-                    self.at += 1;
-                }
-                TokenKind::Comment if count > 1 => self.push(Role::Comment),
-                TokenKind::LineEnd | TokenKind::Comment => break,
-                TokenKind::Str | TokenKind::Number => {
-                    level.shape = Some(Shape::Other);
-                    self.push(match token.kind {
-                        TokenKind::Str => Role::String,
-                        _ => Role::Number,
-                    });
-                }
-                TokenKind::Keyword => match self.text_of(token) {
-                    "true" | "false" => {
-                        level.shape = Some(Shape::Other);
-                        self.push(Role::Keyword);
-                    }
-                    _ => break,
-                },
-                TokenKind::Link(link) => {
-                    level.shape = None;
-                    facts.is_path |= levels.iter().all(|level| level.close != Some(")"));
-                    self.push(role_of(link));
-                }
-                TokenKind::Name => {
-                    let (role, shape, definition) = self.start_of_value(token, level, has_options);
-                    level.has_wire |= role == Role::Wire;
-                    level.shape = Some(shape);
-                    self.push_name(role, definition);
-                }
-                TokenKind::Mark => match self.text_of(token) {
-                    "." | "/" if level.shape.is_some() => self.part(token, level),
-                    open @ ("(" | "[" | "<") => {
-                        let is_after_name = self.at > 0 && {
-                            let last = self.tokens[self.at - 1];
-                            last.kind == TokenKind::Name && last.end == token.start
-                        };
-                        if open == "<" && !is_after_name {
-                            level.shape = None;
-                            is_single = false;
-                            self.push(Role::Operator);
-                            continue;
-                        }
-                        let has_wire = level.has_wire;
-                        self.at += 1;
-                        levels.push(Level {
-                            close: Some(match open {
-                                "(" => ")",
-                                "[" => "]",
-                                _ => ">",
-                            }),
-                            shape: None,
-                            has_wire,
-                        });
-                    }
-                    close if level.close == Some(close) => {
-                        self.at += 1;
-                        levels.pop();
-                        let level = levels.last_mut().expect("the outer level has no bracket");
-                        level.shape = Some(match (close, level.shape) {
-                            (")", Some(Shape::Macro)) => Shape::Instance,
-                            (_, shape) => shape.unwrap_or(Shape::Other),
-                        });
-                    }
-                    "," if count > 1 => {
-                        level.shape = None;
-                        self.at += 1;
-                    }
-                    ":" if level.close == Some("]") => self.at += 1,
-                    "=" | "{" | "}" | ")" | "]" | "," | ":" => break,
-                    "&" | "|" | "^" | "~" | "+" | "~+" | "-" | "*" | ".." | "==" | "!=" | "<="
-                    | ">=" | ">" => {
-                        level.shape = None;
-                        is_single &= count > 1;
-                        self.push(Role::Operator);
-                    }
-                    _ => self.at += 1,
-                },
-            }
-        }
-        facts.shape = levels[0].shape.filter(|_| is_single);
-        facts
-    }
-
-    /// The `.NAME` or `/NAME` after a value.
-    fn part(&mut self, mark: Token, level: &mut Level) {
-        self.at += 1;
-        let is_wire = self.text_of(mark) == "/";
-        let name = self.peek().filter(|token| token.kind == TokenKind::Name);
-        if name.is_none() {
-            level.shape = None;
-            return;
-        }
-        let is_called = self.is_at(self.at + 1, "(") || self.is_at(self.at + 1, "<");
-        let (role, shape) = match level.shape {
-            _ if is_wire => (Role::Wire, Shape::Other),
-            Some(Shape::Loc) => (Role::Bel, Shape::Bel),
-            Some(Shape::Bel) => (Role::Pin, Shape::Other),
-            _ if is_called => (Role::Macro, Shape::Macro),
-            _ => (Role::Member, Shape::Other),
-        };
-        level.has_wire |= is_wire;
-        level.shape = Some(shape);
-        self.push(role);
-    }
-
-    /// The meaning of a name that nothing is before.
-    fn start_of_value(
-        &self,
-        token: Token,
-        level: &Level,
-        has_options: bool,
-    ) -> (Role, Shape, Option<usize>) {
-        let name = plain(self.text_of(token));
-        if let Some(index) = self.lookup(name) {
-            let Definition { role, shape, .. } = self.definitions[index];
-            return (role, shape, Some(index));
-        }
-        let is_followed_by = |text| self.is_at(self.at + 1, text);
-        let has_parts = [".", "/", "(", "<"].into_iter().any(is_followed_by);
-        let (role, shape) = if has_options && !has_parts {
-            (Role::Option, Shape::Other)
-        } else if LIBRARY
-            .iter()
-            .any(|function: &LibraryFunction| function.name == name)
-        {
-            let shape = match name {
-                "loc" => Shape::Loc,
-                "bel" => Shape::Bel,
-                _ => Shape::Other,
-            };
-            (Role::Library, shape)
-        } else if let Some(device) = self.device {
-            match (device.tile(name), device.site(name)) {
-                (Ok(_), _) => (Role::Tile, Shape::Loc),
-                (_, Ok(_)) => (Role::Bel, Shape::Bel),
-                _ if level.has_wire => (Role::Wire, Shape::Other),
-                _ if is_followed_by("(") || is_followed_by("<") => (Role::Macro, Shape::Macro),
-                _ => (Role::Variable, Shape::Other),
-            }
-        } else if is_followed_by(".") || is_followed_by("/") {
-            (Role::Tile, Shape::Loc)
-        } else if level.has_wire {
-            (Role::Wire, Shape::Other)
-        } else if is_followed_by("(") || is_followed_by("<") {
-            (Role::Macro, Shape::Macro)
-        } else if is_followed_by("{") {
-            (Role::Bel, Shape::Bel)
-        } else {
-            (Role::Variable, Shape::Other)
-        };
-        (role, shape, None)
-    }
-}
-
-fn role_of(link: Link) -> Role {
-    match link {
-        Link::Path => Role::Link,
-        Link::Gap => Role::Gap,
     }
 }
