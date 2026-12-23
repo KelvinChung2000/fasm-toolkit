@@ -1,5 +1,7 @@
 use crate::FasmValidationError;
-use crate::convert::{LineTypes, Members, read_annotations, read_line, tuple, unexpected};
+use crate::convert::{
+    LineTypes, Members, field, read_all, read_annotations, read_line, tuple, unexpected,
+};
 use fasm::{
     Call, CallId, Constant, Design, Expression, FileId, Header, Hop, Instance, InstanceStatement,
     Item, LineStatement, Link, Lut, Net, NetStatement, NetStatementKind, Number, Pin, PipName,
@@ -298,12 +300,11 @@ impl<'py> DesignTypes<'py> {
     }
 
     pub fn read_design(&self, source: &Bound<'py, PyAny>) -> PyResult<Design> {
-        let py = source.py();
-        let header: Option<Bound<'py, PyAny>> = source.getattr(intern!(py, "header"))?.extract()?;
+        let header: Option<Bound<'py, PyAny>> = field!(source, "header")?;
         self.calls.set(0);
-        let calls = read_all(source, intern!(py, "calls"), |call| {
+        let calls = read_all(&field!(source, "calls")?, |call| {
             let call = Call {
-                text: call.getattr(intern!(py, "text"))?.extract()?,
+                text: field!(call, "text")?,
                 span: self.read_span(call)?,
             };
             self.calls.update(|calls| calls + 1);
@@ -311,8 +312,8 @@ impl<'py> DesignTypes<'py> {
         })?;
         Ok(Design {
             header: header.map(|header| self.read_header(&header)).transpose()?,
-            items: read_all(source, intern!(py, "items"), |item| self.read_item(item))?,
-            files: source.getattr(intern!(py, "files"))?.extract()?,
+            items: read_all(&field!(source, "items")?, |item| self.read_item(item))?,
+            files: field!(source, "files")?,
             calls,
         })
     }
@@ -322,13 +323,12 @@ impl<'py> DesignTypes<'py> {
     }
 
     fn read_header(&self, source: &Bound<'py, PyAny>) -> PyResult<Header> {
-        let py = source.py();
         Ok(Header {
-            version: self.read_version(&source.getattr(intern!(py, "version"))?)?,
-            name: source.getattr(intern!(py, "name"))?.extract()?,
-            part: source.getattr(intern!(py, "part"))?.extract()?,
-            version_comment: source.getattr(intern!(py, "version_comment"))?.extract()?,
-            design_comment: source.getattr(intern!(py, "design_comment"))?.extract()?,
+            version: self.read_version(&field!(source, "version")?)?,
+            name: field!(source, "name")?,
+            part: field!(source, "part")?,
+            version_comment: field!(source, "version_comment")?,
+            design_comment: field!(source, "design_comment")?,
             span: None,
         })
     }
@@ -347,8 +347,7 @@ impl<'py> DesignTypes<'py> {
     }
 
     fn read_prohibit(&self, source: &Bound<'py, PyAny>) -> PyResult<Prohibit> {
-        let py = source.py();
-        let kind = source.getattr(intern!(py, "kind"))?;
+        let kind: Bound<'py, PyAny> = field!(source, "kind")?;
         let kind = if let Ok(bel) = kind.cast::<PyString>() {
             ProhibitKind::Bel(bel.extract()?)
         } else if kind.is_instance(&self.wire_name)? {
@@ -357,8 +356,8 @@ impl<'py> DesignTypes<'py> {
             ProhibitKind::Pip(read_pip_name(&kind)?)
         } else if kind.is_instance(&self.region)? {
             ProhibitKind::Region {
-                from: kind.getattr(intern!(py, "first"))?.extract()?,
-                to: kind.getattr(intern!(py, "last"))?.extract()?,
+                from: field!(&kind, "first")?,
+                to: field!(&kind, "last")?,
             }
         } else {
             return Err(unexpected(&kind, "a str, WireName, PipName or Region"));
@@ -370,12 +369,11 @@ impl<'py> DesignTypes<'py> {
     }
 
     fn read_span(&self, source: &Bound<'py, PyAny>) -> PyResult<Option<Span>> {
-        let py = source.py();
-        let line: Option<u32> = source.getattr(intern!(py, "line"))?.extract()?;
+        let line: Option<u32> = field!(source, "line")?;
         let Some(line) = line else {
             return Ok(None);
         };
-        let call: Option<usize> = source.getattr(intern!(py, "call"))?.extract()?;
+        let call: Option<usize> = field!(source, "call")?;
         if let Some(call) = call.filter(|&call| call >= self.calls.get()) {
             return Err(PyValueError::new_err(format!(
                 "the design has no call {call} before {source:?}. Add it to `calls`"
@@ -384,7 +382,7 @@ impl<'py> DesignTypes<'py> {
         Ok(Some(Span {
             line,
             bytes: None,
-            file: FileId(source.getattr(intern!(py, "file"))?.extract()?),
+            file: FileId(field!(source, "file")?),
             via: call.map(CallId::new),
         }))
     }
@@ -394,42 +392,36 @@ impl<'py> DesignTypes<'py> {
     }
 
     fn read_instance(&self, source: &Bound<'py, PyAny>) -> PyResult<Instance> {
-        let py = source.py();
         Ok(Instance {
-            name: source.getattr(intern!(py, "name"))?.extract()?,
-            kind: source.getattr(intern!(py, "kind"))?.extract()?,
-            site: source.getattr(intern!(py, "place"))?.extract()?,
-            comment: source.getattr(intern!(py, "comment"))?.extract()?,
-            statements: read_all(source, intern!(py, "statements"), |statement| {
+            name: field!(source, "name")?,
+            kind: field!(source, "kind")?,
+            site: field!(source, "place")?,
+            comment: field!(source, "comment")?,
+            statements: read_all(&field!(source, "statements")?, |statement| {
                 self.read_instance_statement(statement)
             })?,
-            closing_comment: source.getattr(intern!(py, "closing_comment"))?.extract()?,
+            closing_comment: field!(source, "closing_comment")?,
             span: self.read_span(source)?,
         })
     }
 
     fn read_instance_statement(&self, source: &Bound<'py, PyAny>) -> PyResult<InstanceStatement> {
-        let py = source.py();
         if source.is_instance(&self.setting)? {
             return Ok(InstanceStatement::Setting(Setting {
-                name: source.getattr(intern!(py, "name"))?.extract()?,
-                value: self.read_setting_value(&source.getattr(intern!(py, "value"))?)?,
-                annotations: read_annotations(
-                    source.getattr(intern!(py, "annotations"))?.extract()?,
-                )?,
-                comment: source.getattr(intern!(py, "comment"))?.extract()?,
+                name: field!(source, "name")?,
+                value: self.read_setting_value(&field!(source, "value")?)?,
+                annotations: read_annotations(field!(source, "annotations")?)?,
+                comment: field!(source, "comment")?,
                 span: self.read_span(source)?,
             }));
         }
         if source.is_instance(&self.lut)? {
             return Ok(InstanceStatement::Lut(Lut {
-                name: source.getattr(intern!(py, "name"))?.extract()?,
-                output: source.getattr(intern!(py, "output"))?.extract()?,
-                function: self.read_expression(&source.getattr(intern!(py, "function"))?)?,
-                annotations: read_annotations(
-                    source.getattr(intern!(py, "annotations"))?.extract()?,
-                )?,
-                comment: source.getattr(intern!(py, "comment"))?.extract()?,
+                name: field!(source, "name")?,
+                output: field!(source, "output")?,
+                function: self.read_expression(&field!(source, "function")?)?,
+                annotations: read_annotations(field!(source, "annotations")?)?,
+                comment: field!(source, "comment")?,
                 span: self.read_span(source)?,
             }));
         }
@@ -437,19 +429,17 @@ impl<'py> DesignTypes<'py> {
     }
 
     fn read_setting_value(&self, source: &Bound<'py, PyAny>) -> PyResult<SettingValue> {
-        let py = source.py();
         if let Ok(option) = source.cast::<PyString>() {
             return Ok(SettingValue::Option(option.extract()?));
         }
         if !source.is_instance(&self.number)? {
             return Err(unexpected(source, "a str or a Number"));
         }
-        let format = source.getattr(intern!(py, "value_format"))?;
         let value = Value {
-            bits: source.getattr(intern!(py, "value"))?.extract()?,
-            format: self.lines.read_format(&format)?,
+            bits: field!(source, "value")?,
+            format: self.lines.read_format(&field!(source, "value_format")?)?,
         };
-        Number::new(value, source.getattr(intern!(py, "width"))?.extract()?)
+        Number::new(value, field!(source, "width")?)
             .map(SettingValue::Number)
             .map_err(|error| FasmValidationError::new_err(error.to_string()))
     }
@@ -483,18 +473,16 @@ impl<'py> DesignTypes<'py> {
         &self,
         source: &Bound<'py, PyAny>,
     ) -> PyResult<(ExpressionPart, Vec<Bound<'py, PyAny>>)> {
-        let py = source.py();
         if let Ok(value) = source.cast::<PyBool>() {
             let atom = Expression::Constant(value.is_true());
             return Ok((ExpressionPart::Atom(atom), Vec::new()));
         }
         if source.is_instance(&self.input)? {
-            let atom = Expression::Input(source.getattr(intern!(py, "name"))?.extract()?);
+            let atom = Expression::Input(field!(source, "name")?);
             return Ok((ExpressionPart::Atom(atom), Vec::new()));
         }
         if source.is_instance(&self.not)? {
-            let operand = source.getattr(intern!(py, "operand"))?;
-            return Ok((ExpressionPart::Not, vec![operand]));
+            return Ok((ExpressionPart::Not, vec![field!(source, "operand")?]));
         }
         let operators = [
             (&self.and, Expression::And as fn(_, _) -> _),
@@ -503,51 +491,46 @@ impl<'py> DesignTypes<'py> {
         ];
         for (class, join) in operators {
             if source.is_instance(class)? {
-                let left = source.getattr(intern!(py, "left"))?;
-                let right = source.getattr(intern!(py, "right"))?;
-                return Ok((ExpressionPart::Join(join), vec![left, right]));
+                let operands = vec![field!(source, "left")?, field!(source, "right")?];
+                return Ok((ExpressionPart::Join(join), operands));
             }
         }
         Err(unexpected(source, "an expression"))
     }
 
     fn read_net(&self, source: &Bound<'py, PyAny>) -> PyResult<Net> {
-        let py = source.py();
-        let constant: Option<Bound<'py, PyAny>> =
-            source.getattr(intern!(py, "constant"))?.extract()?;
+        let constant: Option<Bound<'py, PyAny>> = field!(source, "constant")?;
         let constant = constant
             .map(|member| self.constants.read(&member, "a Constant"))
             .transpose()?;
         Ok(Net {
-            name: source.getattr(intern!(py, "name"))?.extract()?,
+            name: field!(source, "name")?,
             constant,
-            comment: source.getattr(intern!(py, "comment"))?.extract()?,
-            statements: read_all(source, intern!(py, "statements"), |statement| {
+            comment: field!(source, "comment")?,
+            statements: read_all(&field!(source, "statements")?, |statement| {
                 self.read_net_statement(statement)
             })?,
-            closing_comment: source.getattr(intern!(py, "closing_comment"))?.extract()?,
+            closing_comment: field!(source, "closing_comment")?,
             span: self.read_span(source)?,
         })
     }
 
     fn read_net_statement(&self, source: &Bound<'py, PyAny>) -> PyResult<NetStatement> {
-        let py = source.py();
-        let kind: Option<Bound<'py, PyAny>> = source.getattr(intern!(py, "kind"))?.extract()?;
+        let kind: Option<Bound<'py, PyAny>> = field!(source, "kind")?;
         Ok(NetStatement {
             kind: kind
                 .map(|kind| self.read_net_statement_kind(&kind))
                 .transpose()?,
-            comment: source.getattr(intern!(py, "comment"))?.extract()?,
+            comment: field!(source, "comment")?,
             span: self.read_span(source)?,
         })
     }
 
     fn read_net_statement_kind(&self, source: &Bound<'py, PyAny>) -> PyResult<NetStatementKind> {
-        let py = source.py();
         if source.is_instance(&self.pip_name)? {
             return Ok(NetStatementKind::Pip(read_pip_name(source)?));
         }
-        let pin = || read_pin(&source.getattr(intern!(py, "pin"))?);
+        let pin = || read_pin(&field!(source, "pin")?);
         if source.is_instance(&self.outpin)? {
             return Ok(NetStatementKind::Outpin(pin()?));
         }
@@ -556,8 +539,8 @@ impl<'py> DesignTypes<'py> {
         }
         if source.is_instance(&self.route)? {
             return Ok(NetStatementKind::Route(Route {
-                start: self.read_route_start(&source.getattr(intern!(py, "start"))?)?,
-                hops: read_all(source, intern!(py, "hops"), |hop| self.read_hop(hop))?,
+                start: self.read_route_start(&field!(source, "start")?)?,
+                hops: read_all(&field!(source, "hops")?, |hop| self.read_hop(hop))?,
             }));
         }
         Err(unexpected(source, "an Outpin, Inpin, PipName or Route"))
@@ -577,66 +560,50 @@ impl<'py> DesignTypes<'py> {
     }
 
     fn read_hop(&self, source: &Bound<'py, PyAny>) -> PyResult<Hop> {
-        let py = source.py();
-        let link = source.getattr(intern!(py, "link"))?;
-        let link = self.links.read(&link, "a Link")?;
-        let step = self.read_step(&source.getattr(intern!(py, "step"))?)?;
+        let link = self.links.read(&field!(source, "link")?, "a Link")?;
+        let step = self.read_step(&field!(source, "step")?)?;
         Ok(Hop { link, step })
     }
 
     fn read_step(&self, source: &Bound<'py, PyAny>) -> PyResult<Step> {
-        let py = source.py();
         if source.is_instance(&self.pin)? {
             return Ok(Step::Pin(read_pin(source)?));
         }
         if source.is_instance(&self.wire_step)? {
             return Ok(Step::Wire {
-                tile: source.getattr(intern!(py, "tile"))?.extract()?,
-                wire: source.getattr(intern!(py, "wire"))?.extract()?,
+                tile: field!(source, "tile")?,
+                wire: field!(source, "wire")?,
             });
         }
         if source.is_instance(&self.through)? {
             return Ok(Step::Through {
-                site: source.getattr(intern!(py, "site"))?.extract()?,
-                entry: source.getattr(intern!(py, "entry"))?.extract()?,
-                exit: source.getattr(intern!(py, "exit"))?.extract()?,
+                site: field!(source, "site")?,
+                entry: field!(source, "entry")?,
+                exit: field!(source, "exit")?,
             });
         }
         Err(unexpected(source, "a Pin, WireStep or Through"))
     }
 }
 
-fn read_all<'py, T>(
-    source: &Bound<'py, PyAny>,
-    name: &Bound<'py, PyString>,
-    read: impl Fn(&Bound<'py, PyAny>) -> PyResult<T>,
-) -> PyResult<Vec<T>> {
-    (source.getattr(name)?.try_iter()?)
-        .map(|part| read(&part?))
-        .collect()
-}
-
 fn read_pin(source: &Bound<'_, PyAny>) -> PyResult<Pin> {
-    let py = source.py();
     Ok(Pin {
-        instance: source.getattr(intern!(py, "instance"))?.extract()?,
-        name: source.getattr(intern!(py, "name"))?.extract()?,
+        instance: field!(source, "instance")?,
+        name: field!(source, "name")?,
     })
 }
 
 fn read_wire_name(source: &Bound<'_, PyAny>) -> PyResult<WireName> {
-    let py = source.py();
     Ok(WireName {
-        tile: source.getattr(intern!(py, "tile"))?.extract()?,
-        wire: source.getattr(intern!(py, "wire"))?.extract()?,
+        tile: field!(source, "tile")?,
+        wire: field!(source, "wire")?,
     })
 }
 
 fn read_pip_name(source: &Bound<'_, PyAny>) -> PyResult<PipName> {
-    let py = source.py();
     Ok(PipName {
-        tile: source.getattr(intern!(py, "tile"))?.extract()?,
-        source: source.getattr(intern!(py, "source"))?.extract()?,
-        destination: source.getattr(intern!(py, "destination"))?.extract()?,
+        tile: field!(source, "tile")?,
+        source: field!(source, "source")?,
+        destination: field!(source, "destination")?,
     })
 }
