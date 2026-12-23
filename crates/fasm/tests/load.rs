@@ -6,6 +6,8 @@ use rstest::rstest;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::{fs, io};
+#[cfg(unix)]
+use std::{io::Write, os::fd::AsRawFd};
 use tempfile::TempDir;
 
 const V2: &str = "fasmpp 2\ndesign d for \"p\"\n";
@@ -217,6 +219,24 @@ fn main_file_that_cannot_be_read_is_a_fault(#[case] name: &str, #[case] bytes: &
     assert_eq!(error.file, folder.path(name));
     assert_eq!(error.imported_by, None);
     assert!(matches!(error.fault, LoadFault::Read(_)), "{error}");
+}
+
+#[cfg(unix)]
+#[rstest]
+#[case::lines("TILE.A\n".to_owned())]
+#[case::program(v2("x = 1\n"))]
+fn main_file_can_be_a_pipe(#[case] text: String) {
+    let folder = Folder::new(&[("top.fasmpp", &text)]);
+    let (reader, mut writer) = io::pipe().unwrap();
+    writer.write_all(text.as_bytes()).unwrap();
+    drop(writer);
+    let path = PathBuf::from(format!("/dev/fd/{}", reader.as_raw_fd()));
+    match (load_source(&path).unwrap(), folder.load().unwrap()) {
+        (Source::Program(piped), Source::Program(program)) => {
+            assert_eq!(piped.main(), program.main())
+        }
+        (piped, source) => assert_eq!(piped, source),
+    }
 }
 
 #[rstest]
