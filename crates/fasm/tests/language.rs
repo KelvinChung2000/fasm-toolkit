@@ -1,6 +1,7 @@
 use fasm::language::{
     Assigned, BinaryOperator, ConfigStatement, EntryBits, Expression, ExpressionKind, Name,
-    Program, Statement, Step, TargetStep, TextRange, Type, parse_expression, parse_program,
+    Program, Statement, Step, TargetStep, TextRange, Token, TokenKind, Type, parse_expression,
+    parse_program, tokens,
 };
 use fasm::{Annotation, FileId, Link, ParseError};
 use rstest::rstest;
@@ -600,4 +601,31 @@ fn an_invalid_part_names_its_line(#[case] text: &str, #[case] message: &str) {
         "{error:?}"
     );
     assert_eq!(error.to_string(), format!("line 5: {message}"));
+}
+
+/// The text is that of the tokens and of the spaces between them.
+#[rstest]
+#[case::name_with_backticks("`a b/c`.x", &[TokenKind::Name, TokenKind::Mark, TokenKind::Name])]
+#[case::value("4'b10_1 .. 3", &[TokenKind::Number, TokenKind::Mark, TokenKind::Number])]
+#[case::links("a->b ~> c", &[
+    TokenKind::Name, TokenKind::Link(Link::Path), TokenKind::Name, TokenKind::Link(Link::Gap),
+    TokenKind::Name,
+])]
+#[case::reserved_word("for forest # in\r\n", &[
+    TokenKind::Keyword, TokenKind::Name, TokenKind::Comment, TokenKind::LineEnd,
+])]
+#[case::open_text("x = \"a\\\" b\n}", &[
+    TokenKind::Name, TokenKind::Mark, TokenKind::Str, TokenKind::LineEnd, TokenKind::Mark,
+])]
+#[case::other_characters("é ` '", &[TokenKind::Mark, TokenKind::Name])]
+fn tokens_cover_a_text_with_faults(#[case] text: &str, #[case] expected: &[TokenKind]) {
+    let found: Vec<Token> = tokens(text).collect();
+    let kinds: Vec<_> = found.iter().map(|token| token.kind).collect();
+    assert_eq!(kinds, expected);
+    let mut end = 0;
+    for token in found {
+        assert!(text[end..token.start].chars().all(|space| space == ' '));
+        end = token.end;
+    }
+    assert_eq!(end, text.len());
 }

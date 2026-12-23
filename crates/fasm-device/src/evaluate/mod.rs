@@ -8,6 +8,7 @@ mod expressions;
 mod fault;
 mod hardware;
 mod library;
+mod look;
 mod nets;
 mod scopes;
 mod text;
@@ -15,6 +16,7 @@ mod values;
 
 pub use fault::{Hardware, Meaning, Owner, Part, ProgramFault, Role};
 pub use library::{LIBRARY, LibraryFunction, LibraryParameter};
+pub use look::{NameMeaning, NameUse, NamedValue, Reachable, Subject, name_at, names_at};
 pub use text::{FlatProgram, Renamed, flat_program};
 pub use values::Kind;
 
@@ -25,8 +27,9 @@ use fasm::language::{
     Item, LoadedProgram, Parameter, Statement, Step, Target, TargetStep, TextRange,
 };
 use fasm::{CopyId, Design, FileId, Header, PlacedCopy, Span, ValidationError, Version};
-use fault::{MOST_CALLS, MOST_STEPS};
+use fault::{MOST_CALLS, MOST_STEPS, MOST_WORK};
 use hardware::Parts;
+use look::{Look, Moment};
 use scopes::{Binding, Key, Origin, Scope};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -70,6 +73,8 @@ struct Body<'a> {
     scopes: Vec<Scope<'a>>,
     /// The variable of each open loop.
     loops: Vec<&'a str>,
+    /// The number of the call, or 0 for a file.
+    number: usize,
     /// What is called and where, or `None` for a file.
     call: Option<(Rc<str>, Option<Origin>)>,
     /// The call in the chain that spans have, once a span needs it.
@@ -104,6 +109,12 @@ struct Evaluator<'a> {
     parts: Parts,
     /// The number of nets that are not in `parts`, because only a macro is evaluated.
     outer_nets: usize,
+    /// The number of calls so far.
+    calls: usize,
+    /// The steps that the loops and calls can still take. `None` ends the evaluation.
+    budget: Option<u64>,
+    /// What a tool wants to know, and `None` when the design is evaluated.
+    look: Option<Box<Look<'a>>>,
 }
 
 fn joined(base: &str, name: &str) -> Rc<str> {
@@ -148,6 +159,7 @@ pub fn evaluate_macro(
         let designs = bels.iter().map(|&bel| {
             evaluator.parts = Parts::default();
             evaluator.copies.clear();
+            evaluator.budget = Some(MOST_WORK);
             let arguments = vec![(Value::Bel(bel), expression.range)];
             let _ = evaluator.instance(&value, arguments, expression.range, "".into());
             evaluator.design()
@@ -176,6 +188,7 @@ impl<'a> Body<'a> {
             base,
             scopes: Vec::new(),
             loops: Vec::new(),
+            number: 0,
             call: None,
             copy: None,
         }
@@ -198,6 +211,9 @@ impl<'a> Evaluator<'a> {
             found: Vec::new(),
             parts: Parts::default(),
             outer_nets: 0,
+            calls: 0,
+            budget: Some(MOST_WORK),
+            look: None,
         };
         let wrong = (0..).zip(program.files()).filter(|(_, file)| {
             let part = &*file.program.header.part.value;
@@ -322,6 +338,10 @@ impl<'a> Evaluator<'a> {
         for item in statements {
             if !matches!(item.value, Statement::Macro(_) | Statement::Function(_)) {
                 self.statement(item);
+            }
+            if self.budget.is_none() || file == FileId::MAIN && self.is_answered_by(item.range) {
+                self.budget = None;
+                break;
             }
         }
         self.bodies.pop();
@@ -543,6 +563,16 @@ impl<'a> Evaluator<'a> {
 
     /// Runs a statement. A fault leaves the others to run.
     fn statement(&mut self, item: &'a Item<Statement>) -> Flow<'a> {
+        if self.look.is_none() {
+            return self.run(item);
+        }
+        self.reach(Moment::before(item.range));
+        let flow = self.run(item);
+        self.reach(Moment::after(item.range));
+        flow
+    }
+
+    fn run(&mut self, item: &'a Item<Statement>) -> Flow<'a> {
         let range = item.range;
         let _ = match &item.value {
             Statement::Macro(_) => {
@@ -585,11 +615,17 @@ impl<'a> Evaluator<'a> {
         self.body().loops.push(name.value.as_str());
         let mut flow = Flow::Next;
         for value in list.values(self.device) {
+            if self.work(body.items.len(), name.range).is_err() {
+                self.scope().is_partial = true;
+                break;
+            }
             let mut scope = Scope::default();
             let value = Some(value);
-            scope
-                .names
-                .insert(name.value.as_str(), Binding { value, origin });
+            let binding = Binding { value, origin };
+            if self.look.is_some() {
+                self.note_binding(name.value.as_str(), name.range, &binding);
+            }
+            scope.names.insert(name.value.as_str(), binding);
             self.body().scopes.push(scope);
             flow = run(self, body);
             self.body().scopes.pop();
@@ -660,6 +696,9 @@ impl<'a> Evaluator<'a> {
             Assigned::Expression(expression) => self.assigned(expression, &place),
             Assigned::Configure(configure) => self.configure(configure, Some(&place), range),
         };
+        if self.look.is_some() {
+            self.note_target(&place, value.as_ref().ok());
+        }
         self.bind(&place, value.as_ref().ok().cloned());
         value.map(drop)
     }
@@ -720,6 +759,23 @@ impl<'a> Evaluator<'a> {
         Ok(())
     }
 
+    /// Counts one turn of a loop or one call with `statements` in its body. Fails when the program
+    /// takes too many steps, and reports that once.
+    fn work(&mut self, statements: usize, range: TextRange) -> Evaluated<()> {
+        let left = self.budget.ok_or(Reported)?;
+        self.budget = left.checked_sub(1 + statements as u64);
+        match self.budget {
+            Some(_) => Ok(()),
+            None => Err(self.report(range, ProgramFault::LongRun)),
+        }
+    }
+
+    /// Whether the statements that run now can run again.
+    fn is_repeated(&mut self) -> bool {
+        let body = self.body();
+        body.call.is_some() || !body.loops.is_empty()
+    }
+
     /// Fails in a `fn`.
     fn allow_hardware(&mut self, statement: &'static str, range: TextRange) -> Evaluated<()> {
         match self.body().kind {
@@ -743,6 +799,7 @@ impl<'a> Evaluator<'a> {
             return Err(self.report(range, ProgramFault::DeepCalls));
         }
         let origin = self.origin(range);
+        self.calls += 1;
         self.bodies.push(Body {
             kind,
             module,
@@ -750,9 +807,13 @@ impl<'a> Evaluator<'a> {
             base,
             scopes: vec![parameters, Scope::default()],
             loops: Vec::new(),
+            number: self.calls,
             call: Some((name, origin)),
             copy: None,
         });
+        if self.look.is_some() {
+            self.note_parameters();
+        }
         Ok(())
     }
 

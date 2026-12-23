@@ -144,6 +144,9 @@ fn constant(value: &Value<'_>) -> Option<Constant> {
     }
 }
 
+/// The steps that a net takes besides that of its statement.
+const STEPS_OF_A_NET: usize = 3;
+
 const STEPS: &str = "a Pin, a Wire or a Pip";
 
 impl<'a> Evaluator<'a> {
@@ -155,6 +158,9 @@ impl<'a> Evaluator<'a> {
         range: TextRange,
     ) -> Evaluated<Value<'a>> {
         self.allow_hardware("a path", range)?;
+        if self.is_repeated() {
+            self.work(STEPS_OF_A_NET, range)?;
+        }
         let mut texts = Vec::new();
         let mut result = Ok(());
         for (path, range) in paths {
@@ -191,12 +197,20 @@ impl<'a> Evaluator<'a> {
         for hop in path.hops.iter() {
             let Hop { link, to } = hop;
             let value = self.path_item(to, open.tile)?;
+            if self.look.is_some()
+                && let (Some((from, _)), Value::Wire(to_wire)) = (open.last_wire, &value)
+            {
+                self.note_way(from, *to_wire, to);
+            }
             let Value::List(list) = value else {
                 self.add_step(&mut open, *link, &value, to.range)?;
                 continue;
             };
             if !std::ptr::eq(hop, last) {
                 return Err(self.report(to.range, ProgramFault::ListInsidePath));
+            }
+            if self.is_repeated() {
+                self.work(list.steps(self.device), to.range)?;
             }
             let branch = open.branch();
             let mut next = Some(open);
@@ -334,7 +348,13 @@ impl<'a> Evaluator<'a> {
         match (&expression.value, tile) {
             (ExpressionKind::Name(name), Some(tile)) => {
                 match self.wire_after(name, tile, expression.range)? {
-                    Some(wire) => Ok(Value::Wire(wire)),
+                    Some(wire) => {
+                        let value = Value::Wire(wire);
+                        if self.look.is_some() {
+                            self.note_name(name, expression.range, Some(&value));
+                        }
+                        Ok(value)
+                    }
                     None => self.expression(expression),
                 }
             }
@@ -625,6 +645,20 @@ impl<'a> Evaluator<'a> {
             }
         }
         drivers
+    }
+
+    /// The driver of each statement with paths, as a pin or a constant.
+    pub(super) fn driver_texts(&mut self) -> Vec<Option<String>> {
+        let nets = std::mem::take(&mut self.parts.nets);
+        let mut groups = self.groups(&nets);
+        let drivers = self.drivers(&nets, &mut groups);
+        let text = |driver| match driver {
+            Driver::Pin(pin) => self.device.pin_text(pin),
+            Driver::Constant(constant) => constant.to_string(),
+        };
+        (0..nets.len())
+            .map(|net| drivers[groups.first(net)].map(|(driver, _)| text(driver)))
+            .collect()
     }
 
     /// The name of each net that has one, at the place of its first statement.

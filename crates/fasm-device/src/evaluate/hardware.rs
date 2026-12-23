@@ -87,6 +87,9 @@ impl<'a> Evaluator<'a> {
                 return Err(self.wrong_type(range, Role::Configured, "a Bel", &other));
             }
         };
+        if self.is_repeated() {
+            self.work(configure.entries.items.len(), range)?;
+        }
         let span = self.span(range);
         let name = match place {
             Some(place) => place.full.clone(),
@@ -162,6 +165,9 @@ impl<'a> Evaluator<'a> {
             let output = lut.outputs.iter().find(|known| known.name == output)?;
             Some(Output { bel, lut, output })
         });
+        if self.look.is_some() {
+            self.note_entry(entry, bel, output.map(|output| (output.lut, output.output)));
+        }
         if let Some(output) = output {
             return Ok(InstanceStatement::Lut(fasm::Lut {
                 name: output.lut.name.clone(),

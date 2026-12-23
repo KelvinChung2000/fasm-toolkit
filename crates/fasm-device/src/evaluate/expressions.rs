@@ -13,6 +13,9 @@ use std::rc::Rc;
 /// A value for a parameter and its place in the text.
 pub(super) type Given<'a> = (Value<'a>, TextRange);
 
+/// The length of a text that takes one step to make.
+const BYTES_OF_A_STEP: usize = 64;
+
 /// `an Int` or `a Bel | Wire`.
 fn one(kinds: &'static [Kind]) -> String {
     with_article(&AnyOf(kinds).to_string())
@@ -31,7 +34,7 @@ fn parameter_list<'p>(parameters: impl Iterator<Item = &'p Parameter>) -> String
 }
 
 /// The part of `postfix` before its step `count`, for a fault.
-fn before_step(postfix: &Postfix, count: usize) -> String {
+pub(super) fn before_step(postfix: &Postfix, count: usize) -> String {
     let steps = postfix.steps.iter().take(count).cloned();
     let start = steps.fold(postfix.start.clone(), Expression::with_step);
     start.to_string()
@@ -142,6 +145,14 @@ impl<'a> Evaluator<'a> {
     }
 
     pub(super) fn name(&mut self, name: &'a Name, range: TextRange) -> Evaluated<Value<'a>> {
+        let value = self.named_value(name, range);
+        if self.look.is_some() {
+            self.note_name(name, range, value.as_ref().ok());
+        }
+        value
+    }
+
+    fn named_value(&mut self, name: &'a Name, range: TextRange) -> Evaluated<Value<'a>> {
         let text = name.as_str();
         if let Some(binding) = self.lookup(text) {
             return binding.value.clone().ok_or(Reported);
@@ -185,7 +196,12 @@ impl<'a> Evaluator<'a> {
     fn steps(&mut self, postfix: &'a Postfix, count: usize) -> Evaluated<Value<'a>> {
         let mut value = self.part(&postfix.start)?;
         for (index, step) in postfix.steps.iter().take(count).enumerate() {
-            value = self.step(value, (postfix, index), step)?;
+            let from = self.look.is_some().then(|| value.clone());
+            let next = self.step(value, (postfix, index), step);
+            if let Some(from) = from {
+                self.note_step(&from, next.as_ref().ok(), (postfix, index));
+            }
+            value = next?;
         }
         Ok(value)
     }
@@ -390,6 +406,7 @@ impl<'a> Evaluator<'a> {
             }
             BinaryOperator::Add => {
                 if let (Value::Str(left), Value::Str(right)) = (&left.0, &right.0) {
+                    self.work((left.len() + right.len()) / BYTES_OF_A_STEP, range)?;
                     return Ok(Value::Str([&**left, &**right].concat().into()));
                 }
                 if let (Value::Str(_), other) = (&left.0, &right.0) {
@@ -520,6 +537,14 @@ impl<'a> Evaluator<'a> {
             };
             return Err(self.report(range, fault));
         }
+        if self.is_repeated() {
+            let lengths = arguments.iter().map(|(value, _)| match value {
+                Value::List(list) => list.steps(self.device),
+                _ => 0,
+            });
+            let steps = lengths.sum();
+            self.work(steps, range)?;
+        }
         let mut values = Vec::with_capacity(arguments.len());
         for ((value, range), parameter) in arguments.into_iter().zip(parameters) {
             if !value.fits(parameter.kinds, self.device) {
@@ -608,6 +633,7 @@ impl<'a> Evaluator<'a> {
             body,
         } = source;
         self.check_count(&name.value, parameters, arguments.len(), range)?;
+        self.work(body.items.len(), range)?;
         let mut scope = Scope::default();
         let parameters = parameters.items.iter().map(|item| &item.value);
         self.given(
@@ -747,6 +773,7 @@ impl<'a> Evaluator<'a> {
         let known = value.generics.as_deref().unwrap_or_default();
         self.check_generics(value, known.len(), range)?;
         self.check_count(callee, &source.parameters, arguments.len(), range)?;
+        self.work(source.body.items.len(), range)?;
         let file = self.file_of(value.module);
         let mut scope = Scope::default();
         let generics = known.iter().map(|value| (value.clone(), range));

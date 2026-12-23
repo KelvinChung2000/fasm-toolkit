@@ -1,7 +1,8 @@
 use fasm::language::{LoadedProgram, load_program, parse_expression, parse_program};
 use fasm::{Design, FileId};
 use fasm_device::{
-    DesignError, LIBRARY, RouteOptions, compile, evaluate, evaluate_macro, flat_program, route,
+    DesignError, LIBRARY, NameMeaning, NamedValue, Reachable, RouteOptions, Subject, compile,
+    evaluate, evaluate_macro, flat_program, name_at, names_at, route,
 };
 use rstest::rstest;
 use std::fs;
@@ -705,5 +706,153 @@ fn library_lists_each_function() {
     assert_eq!(
         signatures.last().unwrap(),
         "prohibit(what: Bel | Wire | Pip | List<Bel | Wire | Pip>)"
+    );
+}
+
+/// A text of a mebibyte, which costs more steps than a name.
+const LONG_TEXT: &str = "\
+fn long(n: Int) -> Str {
+  if n == 0 {
+    return \"0123456789012345678901234567890123456789012345678901234567890123\"
+  }
+  return long(n - 1) + long(n - 1)
+}
+t = long(14)
+";
+
+#[rstest]
+#[case::loop_of_a_file("for i in 0..2000 {\n  x = t + t\n}\ny = NONE\n")]
+#[case::calls_in_calls(
+    "fn f(n: Int, t: Str) -> Int {\n  if n == 0 {\n    x = t + t\n    return 1\n  }\n  \
+     return f(n - 1, t) + f(n - 1, t)\n}\nx = f(30, t)\n"
+)]
+#[case::calls_in_a_loop(
+    "macro m(t: Str) {\n  x = t + t\n}\nfor i in 0..2000 {\n  a[i] = m(t)\n}\n"
+)]
+fn long_run_ends_with_one_fault(#[values(COLUMN, ROW)] fabric: Names, #[case] statements: &str) {
+    let statements = &format!("{LONG_TEXT}{statements}");
+    let error = evaluated(&fabric, statements).unwrap_err();
+    assert_eq!(codes(&error), ["long-run"], "{error}");
+    let text = error.diagnostics[0].fault.to_string();
+    assert_eq!(
+        text,
+        "the loops and calls take more than 16777216 steps, which is the limit. Use shorter \
+         ranges, or end a recursion earlier"
+    );
+}
+
+/// The program without its `§`, and the byte where that was.
+fn marked(fabric: &Names, statements: &str) -> (LoadedProgram, u32) {
+    let text = fabric.fill(&format!("{HEADER}{statements}"));
+    let (before, after) = text.split_once('§').unwrap();
+    let program = parse_program(&format!("{before}{after}"), FileId::MAIN).unwrap();
+    (program.into(), before.len() as u32)
+}
+
+/// Each value as `NAME: TYPE = VALUE`.
+fn typed(values: &[NamedValue]) -> Vec<String> {
+    let typed = |NamedValue {
+                     name, kind, text, ..
+                 }: &NamedValue| format!("{name}: {kind} = {text}");
+    values.iter().map(typed).collect()
+}
+
+#[rstest]
+#[case::variable("a = 1\nb = §a + 1\n", &["a: Int = 1"], Some("a = 1"), 0)]
+#[case::own_name("§a = \"x\"\n", &["a: Str = \"x\""], Some("a = "), 0)]
+#[case::parameter_of_one_call(
+    "macro m(n: Int) {\n  x = §n\n}\nu = m(3)\n",
+    &["n: Int = 3"], Some("n: Int"), 1
+)]
+#[case::first_values_of_many_calls(
+    "macro m(n: Int) {\n  x = §n\n}\nfor i in 0..9 {\n  u[i] = m(div(i, 2) * 2)\n}\n",
+    &["n: Int = 0", "n: Int = 2", "n: Int = 4", "n: Int = 6"], Some("n: Int"), 9
+)]
+#[case::name_in_an_instance(
+    "macro m() {\n  q = MIX1.O\n}\nu = m()\nx = u.§q\n",
+    &["u.q: Pin = MIX1.O"], Some("q = MIX1"), 0
+)]
+#[case::device("x = §MIX2\n", &["MIX2: Bel<MIX> = MIX2"], None, 0)]
+fn name_at_a_place_has_its_values(
+    #[case] statements: &str,
+    #[case] expected: &[&str],
+    #[case] origin: Option<&str>,
+    #[case] calls: usize,
+) {
+    let fabric = COLUMN;
+    let (program, byte) = marked(&fabric, statements);
+    let found = name_at(&program, &fabric.device(), FileId::MAIN, byte).unwrap();
+    let values = found.meanings.iter().map(|meaning| match meaning {
+        NameMeaning::Value(value) => value.clone(),
+        other => panic!("{other:?} is not a value"),
+    });
+    let expected: Vec<_> = expected.iter().map(|text| fabric.fill(text)).collect();
+    assert_eq!(typed(&values.collect::<Vec<_>>()), expected);
+    assert_eq!(found.calls, calls);
+    let text = fabric.fill(&format!("{HEADER}{}", statements.replace('§', "")));
+    let start = found.origin.map(|(_, range)| range.start as usize);
+    let origin = origin.map(|origin| fabric.fill(origin));
+    assert_eq!(start, origin.map(|origin| text.find(&origin).unwrap()));
+}
+
+#[rstest]
+#[case::driver_of_a_net("pad = PAD1 {}\n§n = pad.Z ~> MIX1.I\n", Some("PAD1.Z"))]
+#[case::driver_after_the_name(
+    "§n = TILE1/TWIN0 ~> MIX1.I\nPAD1.Z ~> TILE1/TWIN0\n",
+    Some("PAD1.Z")
+)]
+#[case::no_driver("§n = TILE1/TWIN0 ~> MIX1.I\n", None)]
+fn name_of_a_net_has_its_driver(
+    #[values(COLUMN, ROW)] fabric: Names,
+    #[case] statements: &str,
+    #[case] expected: Option<&str>,
+) {
+    let (program, byte) = marked(&fabric, statements);
+    let found = name_at(&program, &fabric.device(), FileId::MAIN, byte).unwrap();
+    let [NameMeaning::Value(value)] = &found.meanings[..] else {
+        panic!("{found:?} has not one value");
+    };
+    let driver = expected.map(|driver| fabric.fill(driver));
+    assert_eq!(value.subject, Subject::Net { driver });
+}
+
+#[rstest]
+#[case::file_level("a = 1\n§\nb = 2\n", None, "a: Int = 1")]
+#[case::end_of_the_file("a = 1\nb = 2\n§", None, "a: Int = 1, b: Int = 2")]
+#[case::macro_that_is_called(
+    "macro m(n: Int) {\n  x = n\n  §\n}\nu = m(3)\n",
+    None,
+    "m: Macro = m, n: Int = 3, x: Int = 3"
+)]
+#[case::first_turn_of_a_loop("for i in 5..9 {\n  x[i] = i§\n}\n", None, "i: Int = 5")]
+#[case::instance(
+    "macro m() {\n  d = MIX1.I\n  q = MIX1.O\n}\nu = m()\n§",
+    Some("u"),
+    "d: Pin = MIX1.I, q: Pin = MIX1.O"
+)]
+fn names_at_a_place_have_their_values(
+    #[case] statements: &str,
+    #[case] owner: Option<&str>,
+    #[case] expected: &str,
+) {
+    let fabric = COLUMN;
+    let (program, byte) = marked(&fabric, statements);
+    let owner = owner.map(|owner| parse_expression(owner).unwrap());
+    let device = fabric.device();
+    let found = names_at(&program, &device, FileId::MAIN, byte, owner.as_ref()).unwrap();
+    let Reachable::Names(names) = found else {
+        panic!("{found:?} is not a list of names");
+    };
+    assert_eq!(typed(&names).join(", "), fabric.fill(expected));
+}
+
+#[rstest]
+#[case::macro_without_a_call("macro m(n: Int) {\n  x = §n\n}\n")]
+#[case::keyword("§for i in 0..2 {\n}\n")]
+fn name_that_no_evaluation_reads_has_no_value(#[case] statements: &str) {
+    let (program, byte) = marked(&COLUMN, statements);
+    assert_eq!(
+        name_at(&program, &COLUMN.device(), FileId::MAIN, byte),
+        None
     );
 }

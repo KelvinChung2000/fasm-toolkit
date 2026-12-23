@@ -12,6 +12,9 @@ pub(super) const MOST_NUMBERS: u64 = 1 << 24;
 pub(super) const MOST_STEPS: usize = 256;
 /// The most lists and instances around a value.
 pub(super) const MOST_DEPTH: u32 = 1 << 16;
+/// The most steps of the loops and calls of a program. A turn, a call and each statement in
+/// them is one step, and a path is some more.
+pub(super) const MOST_WORK: u64 = 1 << 24;
 /// The most names that a fault lists.
 const MOST_NAMES: usize = 16;
 
@@ -275,6 +278,11 @@ pub enum ProgramFault {
          `if`"
     )]
     DeepCalls,
+    #[error(
+        "the loops and calls take more than {MOST_WORK} steps, which is the limit. Use shorter \
+         ranges, or end a recursion earlier"
+    )]
+    LongRun,
     #[error("this value is inside {MOST_DEPTH} lists and instances, which is the limit. Use fewer")]
     DeepValue,
     #[error("the name has more than {MOST_STEPS} parts after the first one. Use a shorter one")]
@@ -395,6 +403,7 @@ impl ProgramFault {
             Self::DivisionByZero { .. } => "division-by-zero",
             Self::LongRange { .. } => "long-range",
             Self::DeepCalls => "deep-calls",
+            Self::LongRun => "long-run",
             Self::DeepValue => "deep-value",
             Self::LongName => "long-name",
             Self::NestedDefinition { .. } => "nested-definition",

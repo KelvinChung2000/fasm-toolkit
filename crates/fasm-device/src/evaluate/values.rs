@@ -284,6 +284,15 @@ impl<'a> List<'a> {
         }
     }
 
+    /// The number of items that a function of the library reads.
+    pub(super) fn steps(&self, device: &'a Device) -> usize {
+        match self {
+            Self::Range(_) => 0,
+            Self::Items { values, .. } => values.len(),
+            Self::Region(region) => region.values(device).count(),
+        }
+    }
+
     pub(super) fn item(&self, index: u64, device: &'a Device) -> Option<Value<'a>> {
         let place = usize::try_from(index).ok()?;
         match self {
