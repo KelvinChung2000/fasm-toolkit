@@ -696,6 +696,11 @@ impl ExpressionKind {
 }
 
 impl Statement {
+    /// Whether the statement defines a macro or a function, which is known above it too.
+    pub fn is_definition(&self) -> bool {
+        matches!(self, Self::Macro(_) | Self::Function(_))
+    }
+
     /// The FASM feature that the statement is if its first name is a tile, or `None` if it is
     /// not the text of a feature. The text of `A.B = 1` and `A.B { a = "b" }` does not say
     /// which one it is, so the parser gives an [`Assign`] and a [`Configure`].

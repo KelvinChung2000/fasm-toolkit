@@ -140,15 +140,12 @@ fn moment(block: &[Item<Statement>], byte: u32) -> Option<Moment> {
     let count = block.partition_point(|item| item.range.start < byte);
     let last = count.checked_sub(1).map(|last| &block[last]);
     if let Some(Item { value, range, .. }) = last.filter(|last| byte <= last.range.end) {
-        let is_run = !matches!(value, Statement::Macro(_) | Statement::Function(_));
-        let before = is_run.then(|| Moment::before(*range));
+        let before = (!value.is_definition()).then(|| Moment::before(*range));
         return inner_block(value, byte)
             .and_then(|inner| moment(&inner.items, byte))
             .or(before);
     }
-    let runs = |item: &&Item<Statement>| {
-        !matches!(item.value, Statement::Macro(_) | Statement::Function(_))
-    };
+    let runs = |item: &&Item<Statement>| !item.value.is_definition();
     let next = block[count..].iter().find(runs);
     let next = next.map(|item| Moment::before(item.range));
     next.or_else(|| {
@@ -378,16 +375,7 @@ impl<'a> Evaluator<'a> {
     }
 
     pub(super) fn note_target(&mut self, place: &Place<'a>, value: Option<&Value<'a>>) {
-        let name = || {
-            let mut name = place.root.to_owned();
-            for key in &place.keys {
-                match key {
-                    Key::Field(field) => name.extend([".", field]),
-                    Key::Index(index) => name += &format!("[{index}]"),
-                }
-            }
-            name
-        };
+        let name = || place.text.clone();
         self.note(place.origin.range, Some(place.origin), name, value);
     }
 

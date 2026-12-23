@@ -114,6 +114,8 @@ impl Frame {
 struct Place<'a> {
     root: &'a str,
     keys: Vec<Key<'a>>,
+    /// The target with the value of each index.
+    text: String,
     origin: Origin,
     /// The name of the cell, net or instance that the value makes.
     full: Rc<str>,
@@ -345,7 +347,7 @@ impl<'a> Evaluator<'a> {
             self.definition(value, module);
         }
         for item in statements {
-            if !matches!(item.value, Statement::Macro(_) | Statement::Function(_)) {
+            if !item.value.is_definition() {
                 self.statement(item);
             }
             if self.budget.is_none() || file == FileId::MAIN && self.is_answered_by(item.range) {
@@ -539,6 +541,7 @@ impl<'a> Evaluator<'a> {
             root,
             keys,
             full: joined(&body.base, &text),
+            text,
             name: NamePlace {
                 in_loop,
                 frame: body.frame.clone(),
