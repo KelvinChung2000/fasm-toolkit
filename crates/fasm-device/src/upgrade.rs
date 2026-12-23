@@ -5,7 +5,7 @@ use crate::prepare::prepared;
 use crate::route_writer::routes;
 use crate::{DesignError, Device, Fault, SettingKind, SiteId, WireId};
 use fasm::{
-    Address, Design, Header, Instance, InstanceStatement, Item, Line, LineStatement, Lut, Net,
+    Address, Design, Header, Instance, InstanceStatement, Item, Line, LineStatement, Net,
     NetStatement, NetStatementKind, Number, Pin, RouteStart, SetFeature, Setting, SettingValue,
     Value, ValueFormat, Version,
 };
@@ -45,7 +45,7 @@ pub fn upgrade(design: &Design, device: &Device) -> Result<Design, DesignError> 
                 let routed = routed.next();
                 Item::Net(upgrader.net(net, routed.expect("the check gives every net")))
             }
-            Item::Prohibit(_) => item.clone(),
+            Item::Prohibit(_) => unreachable!("version 1 has no `prohibit`"),
         })
         .filter(|item| !matches!(item, Item::Net(net) if net.statements.is_empty()))
         .collect();
@@ -86,7 +86,8 @@ fn uses(design: &Design, device: &Device) -> FxHashMap<FeatureId, usize> {
             }
             Item::Instance(instance) => {
                 let site = device.site(&instance.site).expect(CHECKED);
-                for feature in features(instance) {
+                let lines = instance.statements.iter().map(line);
+                for feature in lines.filter_map(|line| line.set_feature.as_ref()) {
                     count(&full(feature, site, device));
                 }
             }
@@ -98,11 +99,13 @@ fn uses(design: &Design, device: &Device) -> FxHashMap<FeatureId, usize> {
 
 const CHECKED: &str = "a design without faults has only known names";
 
-fn features(instance: &Instance) -> impl Iterator<Item = &SetFeature> {
-    (instance.statements.iter()).filter_map(|statement| match statement {
-        InstanceStatement::Line(statement) => statement.line.set_feature.as_ref(),
-        InstanceStatement::Setting(_) | InstanceStatement::Lut(_) => None,
-    })
+fn line(statement: &InstanceStatement) -> &Line {
+    match statement {
+        InstanceStatement::Line(statement) => &statement.line,
+        InstanceStatement::Setting(_) | InstanceStatement::Lut(_) => {
+            unreachable!("an instance of version 1 has only lines")
+        }
+    }
 }
 
 fn full(feature: &SetFeature, site: SiteId, device: &Device) -> SetFeature {
@@ -117,39 +120,24 @@ fn sets_whole_word(feature: &SetFeature, width: u32) -> bool {
 impl Upgrader<'_> {
     fn instance(&self, instance: &Instance) -> Instance {
         let site = self.device.site(&instance.site).expect(CHECKED);
-        let candidates: Vec<_> = (instance.statements.iter())
-            .map(|statement| match statement {
-                InstanceStatement::Line(statement) => self.setting(&statement.line, site),
-                InstanceStatement::Setting(_) | InstanceStatement::Lut(_) => None,
-            })
+        let lines = instance.statements.iter().map(line);
+        let candidates: Vec<_> = (lines.clone())
+            .map(|line| self.setting(line, site))
             .collect();
-        let stated = (instance.statements.iter()).filter_map(|statement| match statement {
-            InstanceStatement::Setting(setting) => Some(setting),
-            InstanceStatement::Line(_) | InstanceStatement::Lut(_) => None,
-        });
         let mut values: HashMap<&str, &SettingValue> = HashMap::new();
         let mut disputed: HashSet<&str> = HashSet::new();
-        for setting in candidates.iter().flatten().chain(stated) {
+        for setting in candidates.iter().flatten() {
             let first = values.entry(&setting.name).or_insert(&setting.value);
             if !same_value(first, &setting.value) {
                 disputed.insert(&setting.name);
             }
         }
         let is_agreed = |setting: &&Setting| !disputed.contains(&*setting.name);
-        let statements = iter::zip(&instance.statements, &candidates)
-            .map(|(statement, candidate)| match statement {
-                InstanceStatement::Line(statement) => match candidate.as_ref().filter(is_agreed) {
-                    Some(setting) => InstanceStatement::Setting(setting.clone()),
-                    None => InstanceStatement::Line(statement.line.addressed().into_owned().into()),
-                },
-                InstanceStatement::Setting(setting) => InstanceStatement::Setting(Setting {
-                    span: None,
-                    ..setting.clone()
-                }),
-                InstanceStatement::Lut(lut) => InstanceStatement::Lut(Lut {
-                    span: None,
-                    ..lut.clone()
-                }),
+        let agreed = (candidates.iter()).map(|candidate| candidate.as_ref().filter(is_agreed));
+        let statements = iter::zip(lines, agreed)
+            .map(|(line, setting)| match setting {
+                Some(setting) => InstanceStatement::Setting(setting.clone()),
+                None => InstanceStatement::Line(line.addressed().into_owned().into()),
             })
             .collect();
         Instance {
