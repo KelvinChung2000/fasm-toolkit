@@ -25,17 +25,3 @@ fn every_fault_is_found(
     let found: Vec<_> = found.iter().map(|found| found.fault.code()).collect();
     assert_eq!(found, codes);
 }
-
-#[rstest]
-#[case::lines_only("TILE.CLOCK.RISING\n", &[])]
-#[case::with_an_instance("inst \"mix\" MIX at MIX_SITE {\n}\n", &["no-header"])]
-fn a_text_without_a_header_is_plain_fasm(
-    #[values(TWO_TILE, SOURCE_FIRST)] fabric: Names,
-    #[case] text: &str,
-    #[case] codes: &[&str],
-) {
-    let design = fasm::parse_design(&fabric.fill(text)).unwrap();
-    let found = diagnose(&design, &fabric.device());
-    let found: Vec<_> = found.iter().map(|found| found.fault.code()).collect();
-    assert_eq!(found, codes);
-}

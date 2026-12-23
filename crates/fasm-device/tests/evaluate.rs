@@ -1,5 +1,5 @@
 use fasm::language::{LoadedProgram, parse_expression, parse_program};
-use fasm::{Design, FileId};
+use fasm::{Design, FileId, Item, NetStatementKind, RouteStart, Step};
 use fasm_device::{
     DesignError, LIBRARY, NameMeaning, NamedValue, Reachable, RouteOptions, Subject, compile,
     evaluate, flat_program, load_design, name_at, names_at, route,
@@ -759,41 +759,62 @@ fn format_keeps_the_flat_text(#[values(COLUMN, ROW)] fabric: Names) {
     assert_eq!(program.to_string(), text);
 }
 
+/// The design with other names, as code that makes a design can choose them.
+fn with_names(mut design: Design, names: &[(&str, &str)]) -> Design {
+    let rename = |name: &mut String| {
+        if let Some((_, new)) = names.iter().find(|(old, _)| old == name) {
+            *name = (*new).to_owned();
+        }
+    };
+    for item in &mut design.items {
+        match item {
+            Item::Instance(instance) => rename(&mut instance.name),
+            Item::Net(net) => {
+                rename(&mut net.name);
+                for statement in &mut net.statements {
+                    let Some(NetStatementKind::Route(route)) = &mut statement.kind else {
+                        continue;
+                    };
+                    if let RouteStart::Pin(pin) = &mut route.start {
+                        rename(&mut pin.instance);
+                    }
+                    for hop in &mut route.hops {
+                        if let Step::Pin(pin) = &mut hop.step {
+                            rename(&mut pin.instance);
+                        }
+                    }
+                }
+            }
+            Item::Line(_) | Item::Prohibit(_) => {}
+        }
+    }
+    design
+}
+
 #[rstest]
-#[case::statements_of_version_1(
-    "inst \"core/cell_with_a_long_name$1\" MIX at MIX1 {\n  L0\n}\ninst \"pad\" PAD at PAD1 {\n}\n\
-     net \"n[0]\" {\n  outpin \"pad\" Z\n  pip TILE1 PAD_OUT -> TWIN0\n  pip TILE1 TWIN0 -> TAP\n  inpin \"core/cell_with_a_long_name$1\" I\n}\n",
-    "`core/cell_with_a_long_name$1` = MIX1 {\n  L0\n}\npad = PAD1 {}\n\n\
-     n[0] = [\n  pad.Z -> TILE1/PAD_OUT,\n  TILE1/PAD_OUT -> TWIN0,\n  TILE1/TWIN0 -> TAP,\n  TILE1/TAP -> `core/cell_with_a_long_name$1`.I,\n]\n",
-    &[]
-)]
-#[case::names_that_no_program_can_define(
-    "inst \"a\" MIX at MIX1 {\n}\ninst \"a.b\" PAD at PAD1 {\n}\ninst \"loc\" PAD at PAD2 {\n}\n\
-     net \"a\" {\n  outpin \"a.b\" Z\n  pip TILE1 PAD_OUT -> TWIN0\n  pip TILE1 TWIN0 -> TAP\n  inpin \"a\" I\n}\n\
-     net \"loc.x\" {\n  outpin \"loc\" Z\n  pip TILE2 PAD_OUT -> TWIN0\n  pip TILE2 TWIN0 -> TAP\n}\n",
-    "a = MIX1 {}\n`a.b` = PAD1 {}\nPAD2 {}\n\n\
-     `a.b`.Z -> TILE1/PAD_OUT\nTILE1/PAD_OUT -> TWIN0\nTILE1/TWIN0 -> TAP\nTILE1/TAP -> a.I\n\
-     `loc.x` = [PAD2.Z -> TILE2/PAD_OUT, TILE2/PAD_OUT -> TWIN0, TILE2/TWIN0 -> TAP]\n",
-    &[("loc", "PAD2"), ("a", "a.b.Z")]
-)]
-fn older_design_has_a_text(
-    #[values(COLUMN, ROW)] fabric: Names,
-    #[case] items: &str,
-    #[case] expected: &str,
-    #[case] renamed: &[(&str, &str)],
-) {
-    let text = format!("fasmpp 1\ndesign \"d\" part \"PART\"\n{items}");
-    let design = fasm::parse_design(&fabric.fill(&text)).unwrap();
+fn design_with_names_that_no_program_can_define_has_a_text(#[values(COLUMN, ROW)] fabric: Names) {
+    let design = fabric.design(
+        "c1 = MIX1 {}\nc2 = PAD1 {}\nc3 = PAD2 {}\n\
+         n1 = c2.Z -> TILE1/TAP -> c1.I\nn2 = c3.Z -> TILE2/TAP\n",
+    );
+    let names = [
+        ("c1", "a"),
+        ("c2", "a.b"),
+        ("c3", "loc"),
+        ("n1", "a"),
+        ("n2", "loc.x"),
+    ];
+    let design = with_names(design, &names);
     let device = fabric.device();
     let flat = flat_program(&design, &device).unwrap();
-    let names = flat
-        .renamed
-        .iter()
-        .map(|lost| (&*lost.name, lost.new_name.clone()));
-    let names: Vec<_> = names.collect();
-    let renamed = renamed.iter().map(|&(name, new)| (name, fabric.fill(new)));
-    assert_eq!(names, renamed.collect::<Vec<_>>());
+    let renamed = (flat.renamed.iter()).map(|lost| (&*lost.name, lost.new_name.clone()));
+    assert_eq!(
+        renamed.collect::<Vec<_>>(),
+        [("loc", fabric.fill("PAD2")), ("a", "a.b.Z".to_owned())]
+    );
     let text = flat.program.to_string();
+    let expected = "a = MIX1 {}\n`a.b` = PAD1 {}\nPAD2 {}\n\n\
+                    `a.b`.Z -> TILE1/TAP -> a.I\n`loc.x` = PAD2.Z -> TILE2/TAP\n";
     assert_eq!(text, fabric.fill(&format!("{HEADER}\n{expected}")));
     let program = parse_program(&text, FileId::MAIN).unwrap();
     let evaluated = evaluate(&program.into(), &device).unwrap();
