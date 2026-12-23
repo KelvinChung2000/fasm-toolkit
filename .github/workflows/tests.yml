@@ -17,8 +17,8 @@ jobs:
         run: cargo fmt --all --check
       - name: Lint
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - name: Test the crate
-        run: cargo test -p fasm-toolkit --locked
+      - name: Test the crates
+        run: cargo test --workspace --exclude fasm-python --locked
 
   test:
     runs-on: ubuntu-latest
