@@ -212,7 +212,7 @@ impl<'a> Body<'a> {
 impl<'a> Evaluator<'a> {
     fn new(program: &'a LoadedProgram, device: &'a Device) -> Result<Self, DesignError> {
         let paths = (program.files().iter()).map(|file| file.path.clone().unwrap_or_default());
-        let evaluator = Self {
+        let mut evaluator = Self {
             device,
             program,
             modules: Vec::new(),
@@ -229,25 +229,18 @@ impl<'a> Evaluator<'a> {
             budget: Some(MOST_WORK),
             look: None,
         };
-        let wrong = (0..).zip(program.files()).filter(|(_, file)| {
-            let part = &*file.program.header.part.value;
-            !device.parts().iter().any(|known| known == part)
-        });
-        let faults = wrong.map(|(id, file)| {
+        for (id, file) in (0..).zip(program.files()) {
             let part = &file.program.header.part;
-            let origin = Origin {
-                file: FileId(id),
-                range: part.range,
-            };
-            Diagnostic {
-                fault: Fault::WrongPart {
-                    design: part.value.to_string(),
-                    parts: device.parts().to_vec(),
-                },
-                location: Some(evaluator.location(origin)),
+            if device.parts().iter().any(|known| *known == *part.value) {
+                continue;
             }
-        });
-        settled(faults.collect())?;
+            let fault = Fault::WrongPart {
+                design: part.value.to_string(),
+                parts: device.parts().to_vec(),
+            };
+            evaluator.report_at(Some(&part.range.in_file(FileId(id))), fault);
+        }
+        settled(std::mem::take(&mut evaluator.found))?;
         Ok(evaluator)
     }
 
