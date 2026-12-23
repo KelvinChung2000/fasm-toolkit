@@ -31,6 +31,13 @@ struct Root {
 
 type Roots = BTreeMap<PathBuf, Arc<Root>>;
 
+/// The designs that no other one includes, because that one has their faults too.
+fn shown(roots: &Roots) -> impl Iterator<Item = &Root> {
+    (roots.iter())
+        .filter(|(path, _)| !roots.values().any(|root| root.includes(path)))
+        .map(|(_, root)| root.as_ref())
+}
+
 /// The open files and their designs, for the check against the device.
 pub(crate) struct Loaded {
     open: Documents,
@@ -156,10 +163,7 @@ impl Checker {
     /// Whether every design is checked. It is not if there are newer documents.
     fn check(&self, open: &Documents, roots: &Roots) -> bool {
         let encoding = self.encoding;
-        for (path, root) in roots {
-            if roots.values().any(|root| root.includes(path)) {
-                continue;
-            }
+        for root in shown(roots) {
             if !self.jobs.is_empty() {
                 return false;
             }
@@ -177,10 +181,7 @@ impl Checker {
     ) -> Result<(), Stopped> {
         let mut found: BTreeMap<_, Vec<Diagnostic>> =
             open.keys().map(|path| (path, Vec::new())).collect();
-        for (path, root) in roots {
-            if roots.values().any(|other| other.includes(path)) {
-                continue;
-            }
+        for root in shown(roots) {
             let mut own: BTreeMap<_, Vec<Diagnostic>> = BTreeMap::new();
             for (file, diagnostic) in root.faults.get().into_iter().flatten() {
                 own.entry(file).or_default().push(diagnostic.clone());
