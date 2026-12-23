@@ -95,31 +95,27 @@ impl Lifter<'_> {
         if lines.is_empty() {
             return Ok(Vec::new());
         }
+        let device = self.device;
         let mut features: HashSet<_> = lines
             .iter()
             .map(|line| set_feature(line).feature().to_owned())
             .collect();
         let nodes: HashSet<_> = pips
             .iter()
-            .flat_map(|&pip| {
-                [
-                    self.device.source_node(pip),
-                    self.device.destination_node(pip),
-                ]
-            })
+            .flat_map(|&pip| [device.source_node(pip), device.destination_node(pip)])
             .collect();
         let near: BTreeSet<_> = nodes
             .into_iter()
             .flat_map(|node| {
-                let mut pips = self.device.uphill(node);
-                pips.extend(self.device.downhill(node));
+                let mut pips = device.uphill(node);
+                pips.extend(device.downhill(node));
                 pips
             })
-            .filter(|&pip| self.device.site_through(pip).is_some())
+            .filter(|&pip| device.site_through(pip).is_some())
             .collect();
         let mut through = Vec::new();
         for pip in near {
-            let needed: HashSet<String> = match self.device.configuration(pip) {
+            let needed: HashSet<String> = match device.configuration(pip) {
                 Ok(features) => features.iter().map(|f| f.feature().to_owned()).collect(),
                 Err(undocumented @ Unsupported::UndocumentedPip { .. }) => {
                     return Err(undocumented.into());
@@ -243,7 +239,7 @@ impl Lifter<'_> {
         }
         let through: HashSet<_> = pips
             .iter()
-            .map(|&pip| self.device.site_through(pip))
+            .filter_map(|&pip| self.device.site_through(pip))
             .collect();
         let mut groups: IndexMap<Source, Vec<Piece>> = IndexMap::new();
         for piece in self.pieces(&self.completed(pips)?)? {
@@ -262,56 +258,84 @@ impl Lifter<'_> {
                 Some(source) => groups.entry(source).or_default().push(piece),
             }
         }
-        let single = groups.len() == 1;
-        for (source, group) in groups {
-            let mut sinks = Vec::new();
-            for piece in &group {
-                for &node in &piece.nodes {
-                    for pin in self.device.pins(node) {
-                        if pin.direction == PinDirection::Input
-                            && !through.contains(&Some(pin.site))
-                        {
-                            sinks.push(self.pin(&pin));
-                        }
-                    }
-                }
-            }
-            let net_name = if single {
-                name.to_owned()
-            } else {
-                format!("{name}@{}", self.label(&source))
+        let is_only = groups.len() == 1;
+        for (source, pieces) in groups {
+            let name = match is_only {
+                true => name.to_owned(),
+                false => format!("{name}@{}", self.label(&source)),
             };
-            let (constant, outpin) = match &source {
-                Source::Constant(constant) => (Some(*constant), None),
-                Source::Pin(pin) => (None, Some(self.pin(pin))),
-            };
-            let pips = (group.iter())
-                .flat_map(|piece| &piece.pips)
-                .map(|&pip| NetStatementKind::Pip(self.device.pip_name(pip)));
-            let statements = (outpin.into_iter().map(NetStatementKind::Outpin))
-                .chain(sinks.into_iter().map(NetStatementKind::Inpin))
-                .chain(pips)
-                .map(|kind| NetStatement {
-                    kind: Some(kind),
-                    comment: None,
-                    span: None,
-                })
-                .collect();
-            self.nets.push(Net {
-                name: net_name,
-                constant,
-                comment: None,
-                statements,
-                closing_comment: None,
-                span: None,
-            });
+            let net = self.driven_net(name, &source, &pieces, &through);
+            self.nets.push(net);
         }
         Ok(())
+    }
+
+    /// The net that `source` drives. Its sinks are the inputs on the nodes of `pieces`, except
+    /// those of the sites in `through`.
+    fn driven_net(
+        &mut self,
+        name: String,
+        source: &Source,
+        pieces: &[Piece],
+        through: &HashSet<SiteId>,
+    ) -> Net {
+        let device = self.device;
+        let is_sink =
+            |pin: &SitePin| pin.direction == PinDirection::Input && !through.contains(&pin.site);
+        let sinks: Vec<_> = (pieces.iter().flat_map(|piece| &piece.nodes))
+            .flat_map(|&node| device.pins(node))
+            .filter(is_sink)
+            .map(|pin| self.pin(&pin))
+            .collect();
+        let (constant, outpin) = match source {
+            Source::Constant(constant) => (Some(*constant), None),
+            Source::Pin(pin) => (None, Some(self.pin(pin))),
+        };
+        let pips = (pieces.iter().flat_map(|piece| &piece.pips))
+            .map(|&pip| NetStatementKind::Pip(device.pip_name(pip)));
+        let statements = (outpin.into_iter().map(NetStatementKind::Outpin))
+            .chain(sinks.into_iter().map(NetStatementKind::Inpin))
+            .chain(pips)
+            .map(|kind| NetStatement {
+                kind: Some(kind),
+                comment: None,
+                span: None,
+            });
+        Net {
+            name,
+            constant,
+            comment: None,
+            statements: statements.collect(),
+            closing_comment: None,
+            span: None,
+        }
+    }
+
+    /// The instance on `site`. It takes the features of the site.
+    fn instance(&mut self, site: SiteId) -> Instance {
+        let lines = self.features.remove(&site).unwrap_or_default();
+        let name = self.device.site_name(site).to_owned();
+        Instance {
+            kind: self.device.site_type(site).to_owned(),
+            site: name.clone(),
+            name,
+            comment: None,
+            statements: (lines.into_iter())
+                .map(|line| InstanceStatement::Line(line.into()))
+                .collect(),
+            closing_comment: None,
+            span: None,
+        }
     }
 }
 
 fn set_feature(line: &Line) -> &SetFeature {
     line.set_feature.as_ref().expect("a line with a feature")
+}
+
+/// The net that a comment of nextpnr on `line` names.
+fn net_name(line: &Line) -> Option<&str> {
+    line.comment.as_deref()?.strip_prefix(NET_COMMENT)
 }
 
 /// The part that each annotation line `{ part = "..." }` names, as [`compile`](crate::compile)
@@ -372,45 +396,23 @@ pub fn lift(
         used: HashSet::new(),
         warnings: Vec::new(),
     };
-    let mut groups: Vec<(&str, Vec<Line>)> = Vec::new();
-    for line in lines {
-        let net = line
-            .comment
-            .as_deref()
-            .and_then(|c| c.strip_prefix(NET_COMMENT));
-        match (net, &line.set_feature, groups.last_mut()) {
-            (Some(net), _, _) => groups.push((net, Vec::new())),
-            (None, Some(_), Some((_, group))) => group.push(line.clone()),
-            (None, Some(_), None) => lifter.place(line.clone()),
-            (None, None, _) => {}
-        }
-    }
-    if groups.is_empty() {
+    if !lines.iter().any(|line| net_name(line).is_some()) {
         return Err(LiftError::NoNets);
     }
-    for (net, lines) in groups {
-        lifter.net(net, lines)?;
+    let is_feature = |line: &&Line| line.set_feature.is_some() && net_name(line).is_none();
+    for group in lines.chunk_by(|_, next| net_name(next).is_none()) {
+        let features = group.iter().filter(is_feature).cloned();
+        match net_name(&group[0]) {
+            None => features.for_each(|line| lifter.place(line)),
+            Some(net) => lifter.net(net, features.collect())?,
+        }
     }
     let sites: BTreeSet<_> = (lifter.used.iter())
         .chain(lifter.features.keys())
         .copied()
         .collect();
     let mut items: Vec<Item> = (sites.into_iter())
-        .map(|site| {
-            let name = device.site_name(site).to_owned();
-            let lines = lifter.features.remove(&site).unwrap_or_default();
-            Item::Instance(Instance {
-                kind: device.site_type(site).to_owned(),
-                site: name.clone(),
-                name,
-                comment: None,
-                statements: (lines.into_iter())
-                    .map(|line| InstanceStatement::Line(line.into()))
-                    .collect(),
-                closing_comment: None,
-                span: None,
-            })
-        })
+        .map(|site| Item::Instance(lifter.instance(site)))
         .collect();
     items.extend((lifter.plain.into_iter()).map(|line| Item::Line(line.into())));
     items.extend(lifter.nets.into_iter().map(Item::Net));
