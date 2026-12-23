@@ -130,7 +130,7 @@ impl<'a> Evaluator<'a> {
 
     /// The value of `expression` where another step can follow, so it can also be a function,
     /// a file or a group.
-    fn part(&mut self, expression: &'a Expression) -> Evaluated<Value<'a>> {
+    pub(super) fn part(&mut self, expression: &'a Expression) -> Evaluated<Value<'a>> {
         Ok(match &expression.value {
             ExpressionKind::Name(name) => return self.name(name, expression.range),
             ExpressionKind::Int(int) => Value::Int(*int),
@@ -234,12 +234,11 @@ impl<'a> Evaluator<'a> {
         match (&step.value, from) {
             (Step::Field(name), Value::Loc(tile)) => {
                 let bel = library::bel_of(device, tile, name.as_str());
-                self.reporting(range, bel.map_err(|fault| *fault))
-                    .map(Value::Bel)
+                self.reporting(range, bel).map(Value::Bel)
             }
             (Step::Field(name), Value::Bel(bel)) => {
                 let pin = library::pin_of(device, bel, name.as_str());
-                self.reporting(range, pin.map_err(|fault| *fault))
+                self.reporting(range, pin)
             }
             (Step::Field(name), Value::Instance(instance)) => {
                 let owner = || format!("instance {}", Code(&owner()));
@@ -259,7 +258,7 @@ impl<'a> Evaluator<'a> {
             }
             (Step::Wire(name), Value::Loc(tile)) => {
                 let wire = library::wire_of(device, tile, name.as_str());
-                self.reporting(range, wire.map_err(|fault| *fault))
+                self.reporting(range, wire)
             }
             (Step::Wire(name), other) => {
                 let name = name.to_string();
@@ -607,11 +606,6 @@ impl<'a> Evaluator<'a> {
         self.wrong_type(range, Role::Called, "a function or a macro", value)
     }
 
-    /// What a statement calls.
-    pub(super) fn callee(&mut self, expression: &'a Expression) -> Evaluated<Value<'a>> {
-        self.part(expression)
-    }
-
     /// Runs a function of the library. The result of a statement has no use.
     pub(super) fn library(
         &mut self,
@@ -651,7 +645,7 @@ impl<'a> Evaluator<'a> {
         match function.run {
             Run::Compute(run) => {
                 let result = run(self.device, &values);
-                self.reporting(range, result.map_err(|fault| *fault))
+                self.reporting(range, result)
             }
             Run::Prohibit => {
                 let value = values.pop().expect("the number of arguments is right");

@@ -233,7 +233,7 @@ impl<'a> Writer<'a> {
     }
 
     fn reporting<T>(&mut self, span: Option<&Span>, written: Written<T>) -> Option<T> {
-        self.faults.reporting(span, written.map_err(|fault| *fault))
+        self.faults.reporting(span, written)
     }
 
     /// Adds a statement, after an empty line if it is the first one of its kind.

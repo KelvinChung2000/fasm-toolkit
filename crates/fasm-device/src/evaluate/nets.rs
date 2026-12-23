@@ -296,7 +296,7 @@ impl<'a> Evaluator<'a> {
                 match input.filter(|input| !is_input && input.site == pin.site) {
                     Some(input) if link == Link::Path => {
                         let pip = self.pip_through(input, *pin);
-                        let pip = self.reporting(range, pip.map_err(|fault| *fault))?;
+                        let pip = self.reporting(range, pip)?;
                         let is_last = |step: &&mut (Link, Step)| matches!(step.1, Step::Pin(_));
                         match path.steps.last_mut().filter(is_last) {
                             Some((_, step)) => *step = Step::Through(pip),

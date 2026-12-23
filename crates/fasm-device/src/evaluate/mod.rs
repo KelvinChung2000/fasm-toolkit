@@ -262,11 +262,15 @@ impl<'a> Evaluator<'a> {
         (self.sources()).locate(&origin.range.in_file(origin.file))
     }
 
-    fn body(&mut self) -> &mut Body<'a> {
+    fn body(&self) -> &Body<'a> {
+        self.bodies.last().expect("a statement has a body")
+    }
+
+    fn body_mut(&mut self) -> &mut Body<'a> {
         self.bodies.last_mut().expect("a statement has a body")
     }
 
-    fn origin(&mut self, range: TextRange) -> Option<Origin> {
+    fn origin(&self, range: TextRange) -> Option<Origin> {
         self.body().file.map(|file| Origin { file, range })
     }
 
@@ -456,7 +460,7 @@ impl<'a> Evaluator<'a> {
 
     /// The scopes where a name has its value, the inner one first.
     fn visible(&self) -> impl Iterator<Item = &Scope<'a>> {
-        let body = self.bodies.last().expect("a statement has a body");
+        let body = self.body();
         (body.scopes.iter().rev()).chain([&self.modules[body.module.0]])
     }
 
@@ -466,7 +470,7 @@ impl<'a> Evaluator<'a> {
 
     /// The value of `name` in this body, which a new one cannot have too.
     fn own(&self, name: &str) -> Option<&Binding<'a>> {
-        let body = self.bodies.last().expect("a statement has a body");
+        let body = self.body();
         let own = match body.kind {
             BodyKind::File => body.scopes.len() + 1,
             BodyKind::Macro | BodyKind::Function => body.scopes.len(),
@@ -558,7 +562,7 @@ impl<'a> Evaluator<'a> {
             value,
             origin: *origin,
         };
-        let body = self.bodies.last_mut().expect("a statement has a body");
+        let body = self.body_mut();
         let scope = match (keys.as_slice(), body.loops.is_empty()) {
             ([], false) => body.scopes.last_mut().expect("a loop has a scope"),
             _ => self.scope(),
@@ -632,7 +636,7 @@ impl<'a> Evaluator<'a> {
         };
         let origin = self.origin(name.range).expect("a loop is in a file");
         let before = self.found.len();
-        self.body().loops.push(&name.value);
+        self.body_mut().loops.push(&name.value);
         let mut flow = Flow::Next;
         for value in list.values(self.device) {
             if self.work(body.items.len(), name.range).is_err() {
@@ -646,9 +650,9 @@ impl<'a> Evaluator<'a> {
                 self.note_binding(name.value.as_str(), name.range, &binding);
             }
             scope.names.insert(name.value.as_str(), binding);
-            self.body().scopes.push(scope);
+            self.body_mut().scopes.push(scope);
             flow = run(self, body);
-            self.body().scopes.pop();
+            self.body_mut().scopes.pop();
             if self.found.len() > before {
                 self.scope().is_partial = true;
                 break;
@@ -657,7 +661,7 @@ impl<'a> Evaluator<'a> {
                 break;
             }
         }
-        self.body().loops.pop();
+        self.body_mut().loops.pop();
         flow
     }
 
@@ -724,7 +728,7 @@ impl<'a> Evaluator<'a> {
     }
 
     fn call_statement(&mut self, call: &'a Call, range: TextRange) -> Evaluated<()> {
-        let callee = self.callee(&call.function)?;
+        let callee = self.part(&call.function)?;
         if let Value::Function(Callable::Library(function)) = callee
             && function.result.is_empty()
         {
@@ -791,7 +795,7 @@ impl<'a> Evaluator<'a> {
     }
 
     /// Whether the statements that run now can run again.
-    fn is_repeated(&mut self) -> bool {
+    fn is_repeated(&self) -> bool {
         let body = self.body();
         body.call.is_some() || !body.loops.is_empty()
     }

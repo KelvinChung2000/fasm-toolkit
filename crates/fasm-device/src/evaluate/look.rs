@@ -382,7 +382,7 @@ impl<'a> Evaluator<'a> {
         origin: Option<Origin>,
         meaning: impl FnOnce(&Self) -> Option<(NameMeaning, Option<NetId>)>,
     ) {
-        let body = self.bodies.last().expect("a statement has a body");
+        let body = self.body();
         let (file, call) = (body.file, body.call.is_some().then_some(body.frame.number));
         let Some(Look::Name(look)) = self.look.as_deref() else {
             return;
@@ -451,13 +451,11 @@ impl<'a> Evaluator<'a> {
     }
 
     pub(super) fn note_parameters(&mut self) {
-        let body = self.bodies.last_mut().expect("a call has a body");
-        let parameters = std::mem::take(&mut body.scopes[0].names);
+        let parameters = std::mem::take(&mut self.body_mut().scopes[0].names);
         for (name, binding) in &parameters {
             self.note_binding(name, binding.origin.range, binding);
         }
-        let body = self.bodies.last_mut().expect("a call has a body");
-        body.scopes[0].names = parameters;
+        self.body_mut().scopes[0].names = parameters;
     }
 
     pub(super) fn note_target(&mut self, place: &Place<'a>, value: Option<&Value<'a>>) {
@@ -530,7 +528,7 @@ impl<'a> Evaluator<'a> {
         };
         let faults = self.found.len();
         let reachable = match owner {
-            Some(owner) => self.callee(owner).ok().map(|value| self.parts_of(&value)),
+            Some(owner) => self.part(owner).ok().map(|value| self.parts_of(&value)),
             None => Some(Reachable::Names(self.visible_names())),
         };
         self.found.truncate(faults);
