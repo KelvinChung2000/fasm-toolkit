@@ -1,6 +1,6 @@
 use fasm::language::{LoadedProgram, parse_program};
 use fasm::{
-    FileId, Files, ImportPlace, LoadError, LoadFault, Source, format, load_source,
+    FileId, Files, ImportPlace, LoadError, LoadFault, Source, format, is_program, load_source,
     load_source_from, parse_design,
 };
 use rstest::rstest;
@@ -11,7 +11,7 @@ use std::{fs, io};
 use std::{io::Write, os::fd::AsRawFd};
 use tempfile::TempDir;
 
-const V2: &str = "fasmpp 2\ndesign d for \"p\"\n";
+const HEADER: &str = "design d for \"p\"\n";
 
 /// The files of a test, each with its path and its text. The first is the main file.
 struct Folder {
@@ -57,15 +57,15 @@ fn program_of(source: Source) -> LoadedProgram {
     }
 }
 
-fn v2(statements: &str) -> String {
-    format!("{V2}{statements}")
+fn program(statements: &str) -> String {
+    format!("{HEADER}{statements}")
 }
 
 /// The text of each file of `program`, without its header.
 fn texts(program: &LoadedProgram) -> Vec<String> {
     let files = program.files().iter();
     files
-        .map(|file| file.program.to_string()[V2.len()..].trim().to_owned())
+        .map(|file| file.program.to_string()[HEADER.len()..].trim().to_owned())
         .collect()
 }
 
@@ -79,17 +79,22 @@ fn source_without_a_program_is_a_design(#[case] text: &str) {
 }
 
 #[rstest]
-#[case::plain("fasmpp 2")]
-#[case::spaces(" \tfasmpp   2 # c")]
-fn source_of_version_2_is_a_program(#[case] first: &str) {
-    let folder = Folder::new(&[(
-        "top.fasmpp",
-        &format!("{first}\ndesign d for \"p\"\nx = 1\n"),
-    )]);
-    let Source::Program(program) = folder.load().unwrap() else {
-        panic!("{first}")
-    };
-    assert_eq!(program.main().statements.len(), 1);
+#[case::name("design d", true)]
+#[case::spaces(" \tdesign \t_d", true)]
+#[case::name_in_backticks("design `1`", true)]
+#[case::reserved_word("design for", true)]
+#[case::comments_and_blank_lines("# c\n\n \t\n  #\ndesign d", true)]
+#[case::empty("", false)]
+#[case::feature("design", false)]
+#[case::value("design = 1", false)]
+#[case::annotation("design { a = \"b\" }", false)]
+#[case::comment("design # d", false)]
+#[case::name_with_a_dot("design.d", false)]
+#[case::longer_word("designs d", false)]
+#[case::name_on_the_next_line("design\nd", false)]
+#[case::below_a_line("A\ndesign d", false)]
+fn the_first_line_with_content_starts_a_program(#[case] text: &str, #[case] expected: bool) {
+    assert_eq!(is_program(text), expected);
 }
 
 #[rstest]
@@ -98,13 +103,10 @@ fn source_of_version_2_is_a_program(#[case] first: &str) {
     "fasmpp  1\ndesign \"d\"part \"p\"",
     "fasmpp 1\ndesign \"d\" part \"p\"\n"
 )]
-#[case::version_2(
-    "fasmpp  2\ndesign d for\"p\"\nx=1",
-    "fasmpp 2\ndesign d for \"p\"\n\nx = 1\n"
-)]
-#[case::version_2_of_windows(
-    "fasmpp 2\r\ndesign d for \"p\"\r\nimport \"no/such/file\"as a#b\r\n\r\nx=1\r\n# c\r\n",
-    "fasmpp 2\ndesign d for \"p\"\n\nimport \"no/such/file\" as a #b\n\nx = 1\n# c\n"
+#[case::program("design  d for\"p\"\nx=1", "design d for \"p\"\n\nx = 1\n")]
+#[case::program_of_windows(
+    "design d for \"p\"\r\nimport \"no/such/file\"as a#b\r\n\r\nx=1\r\n# c\r\n",
+    "design d for \"p\"\n\nimport \"no/such/file\" as a #b\n\nx = 1\n# c\n"
 )]
 fn every_kind_of_text_is_formatted(#[case] text: &str, #[case] expected: &str) {
     assert_eq!(format(text).unwrap(), expected);
@@ -115,10 +117,10 @@ fn program_has_each_file_once() {
     let folder = Folder::new(&[
         (
             "top.fasmpp",
-            &v2("import \"b.fasmpp\" as b\nimport \"lib/c.fasmpp\"\nx = 1\n"),
+            &program("import \"b.fasmpp\" as b\nimport \"lib/c.fasmpp\"\nx = 1\n"),
         ),
-        ("b.fasmpp", &v2("import \"lib/../lib/c.fasmpp\"\n")),
-        ("lib/c.fasmpp", &v2("y = 2\n")),
+        ("b.fasmpp", &program("import \"lib/../lib/c.fasmpp\"\n")),
+        ("lib/c.fasmpp", &program("y = 2\n")),
     ]);
     let program = folder.program();
     let imports: Vec<_> = program
@@ -141,36 +143,36 @@ fn program_has_each_file_once() {
 #[case::missing(
     &["import \"b.fasmpp\"\n"],
     "b.fasmpp: the file cannot be read: No such file or directory (os error 2). \
-     a.fasmpp imports it on line 3"
+     a.fasmpp imports it on line 2"
 )]
 #[case::missing_in_an_imported_file(
     &["import \"b.fasmpp\"\n", "\n\nimport \"lib/c.fasmpp\"\n"],
     "lib/c.fasmpp: the file cannot be read: No such file or directory (os error 2). \
-     b.fasmpp imports it on line 5"
+     b.fasmpp imports it on line 4"
 )]
 #[case::syntax_error(
     &["\nimport \"b.fasmpp\"\n", "x = \n"],
-    "b.fasmpp: unexpected end of line at line 3, column 5, expected a name, a value, `[` or `(`. \
-     a.fasmpp imports it on line 4"
+    "b.fasmpp: unexpected end of line at line 2, column 5, expected a name, a value, `[` or `(`. \
+     a.fasmpp imports it on line 3"
 )]
 #[case::file_that_imports_itself(
     &["import \"a.fasmpp\"\n"],
     "a.fasmpp: the file imports itself, as a.fasmpp -> a.fasmpp. Remove one of these `import` \
-     lines. a.fasmpp imports it on line 3"
+     lines. a.fasmpp imports it on line 2"
 )]
 #[case::cycle(
     &["import \"b.fasmpp\"\n", "import \"c.fasmpp\" as x\n", "\nimport \"a.fasmpp\"\n"],
     "a.fasmpp: the file imports itself, as a.fasmpp -> b.fasmpp -> c.fasmpp -> a.fasmpp. Remove \
-     one of these `import` lines. c.fasmpp imports it on line 4"
+     one of these `import` lines. c.fasmpp imports it on line 3"
 )]
 #[case::cycle_that_starts_later(
     &["import \"b.fasmpp\"\n", "import \"c.fasmpp\"\n", "import \"b.fasmpp\"\n"],
     "b.fasmpp: the file imports itself, as b.fasmpp -> c.fasmpp -> b.fasmpp. Remove one of \
-     these `import` lines. c.fasmpp imports it on line 3"
+     these `import` lines. c.fasmpp imports it on line 2"
 )]
 fn faulty_import_names_the_files(#[case] items: &[&str], #[case] fault: &str) {
     let names = ["a.fasmpp", "b.fasmpp", "c.fasmpp"];
-    let texts: Vec<_> = items.iter().map(|items| v2(items)).collect();
+    let texts: Vec<_> = items.iter().map(|items| program(items)).collect();
     let files: Vec<_> = (names.into_iter())
         .zip(texts.iter().map(String::as_str))
         .collect();
@@ -178,29 +180,27 @@ fn faulty_import_names_the_files(#[case] items: &[&str], #[case] fault: &str) {
 }
 
 #[rstest]
-#[case::version_1(
-    "fasmpp 1\ndesign \"d\" part \"p\"\n",
-    "'1' at line 1, column 8, expected `2`"
-)]
-#[case::no_header("A\n", "'A' at line 1, column 1, expected `fasmpp`")]
-fn imported_file_needs_version_2(#[case] text: &str, #[case] fault: &str) {
-    let main = v2("import \"b.fasmpp\"\n");
+#[case::lines("A\n", "'A' at line 1, column 1")]
+#[case::empty("# a\n", "end of line at line 2, column 1")]
+fn imported_file_needs_a_header(#[case] text: &str, #[case] place: &str) {
+    let main = program("import \"b.fasmpp\"\n");
     let folder = Folder::new(&[("a.fasmpp", &main), ("b.fasmpp", text)]);
-    let expected = format!("b.fasmpp: unexpected {fault}. a.fasmpp imports it on line 3");
+    let expected =
+        format!("b.fasmpp: unexpected {place}, expected `design`. a.fasmpp imports it on line 2");
     assert_eq!(folder.fault(), expected);
 }
 
 #[test]
 fn cycle_through_folders_is_a_fault() {
     let folder = Folder::new(&[
-        ("top/a.fasmpp", &v2("import \"../lib/b.fasmpp\"\n")),
-        ("lib/b.fasmpp", &v2("import \"../top/a.fasmpp\"\n")),
+        ("top/a.fasmpp", &program("import \"../lib/b.fasmpp\"\n")),
+        ("lib/b.fasmpp", &program("import \"../top/a.fasmpp\"\n")),
     ]);
     let error = folder.load().unwrap_err();
     let place = ImportPlace {
         file: folder.path("top/../lib/b.fasmpp"),
-        line: 3,
-        bytes: 26..50,
+        line: 2,
+        bytes: 17..41,
     };
     assert_eq!(error.imported_by.as_deref(), Some(&place));
     let LoadFault::Cycle(files) = error.fault else {
@@ -229,7 +229,7 @@ fn main_file_that_cannot_be_read_is_a_fault(#[case] name: &str, #[case] bytes: &
 #[cfg(unix)]
 #[rstest]
 #[case::lines("TILE.A\n".to_owned())]
-#[case::program(v2("x = 1\n"))]
+#[case::program(program("x = 1\n"))]
 fn main_file_can_be_a_pipe(#[case] text: String) {
     let folder = Folder::new(&[("top.fasmpp", &text)]);
     let (reader, mut writer) = io::pipe().unwrap();
@@ -248,8 +248,8 @@ fn main_file_can_be_a_pipe(#[case] text: String) {
 #[case::windows("\r\n")]
 #[case::old_mac("\r")]
 fn every_line_end_is_read(#[case] end: &str, #[values("lib.fasmpp", "top.fasmpp")] name: &str) {
-    let text = v2("m = SLICE_X0Y0 {\n  A # c\n}\n");
-    let main = v2("import \"lib.fasmpp\"\n");
+    let text = program("m = SLICE_X0Y0 {\n  A # c\n}\n");
+    let main = program("import \"lib.fasmpp\"\n");
     let folder = Folder::new(&[("top.fasmpp", &main), ("lib.fasmpp", "")]);
     fs::write(folder.path(name), text.replace('\n', end)).unwrap();
     let program = folder.program();
@@ -271,7 +271,7 @@ impl Files for Open {
 
     fn text(&mut self, path: &Path) -> io::Result<impl AsRef<str>> {
         let identity = self.identity(path)?;
-        let open = self.0.get(&identity).map(|text| v2(text));
+        let open = self.0.get(&identity).map(|text| program(text));
         open.map_or_else(|| fs::read_to_string(path), Ok)
     }
 }
@@ -290,9 +290,9 @@ fn open_text_wins_over_the_disk(
     #[case] expected: &[&str],
 ) {
     let folder = Folder::new(&[
-        ("lib/top.fasmpp", &v2("import \"../lib/b.fasmpp\"\n")),
-        ("lib/b.fasmpp", &v2("b = 2\n")),
-        ("lib/c.fasmpp", &v2("c = 3\n")),
+        ("lib/top.fasmpp", &program("import \"../lib/b.fasmpp\"\n")),
+        ("lib/b.fasmpp", &program("b = 2\n")),
+        ("lib/c.fasmpp", &program("c = 3\n")),
     ]);
     let root = folder.root.path().canonicalize().unwrap();
     let source = Open(HashMap::from([(root.join(open), text)]));
@@ -302,7 +302,7 @@ fn open_text_wins_over_the_disk(
 
 #[test]
 fn file_that_is_only_open_is_imported() {
-    let folder = Folder::new(&[("top.fasmpp", &v2("import \"new.fasmpp\"\n"))]);
+    let folder = Folder::new(&[("top.fasmpp", &program("import \"new.fasmpp\"\n"))]);
     let root = folder.root.path().canonicalize().unwrap();
     let source = Open(HashMap::from([(root.join("new.fasmpp"), "x = 5\n")]));
     let program = program_of(load_source_from(&folder.main, source).unwrap());

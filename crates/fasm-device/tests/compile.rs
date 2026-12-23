@@ -255,14 +255,14 @@ fn version_2_statement_in_a_version_1_design_is_a_fault(
         (Some(line), format!("`{statement}` {way_out}"))
     };
     let expected = [
-        needed(4, "SETTING = VALUE"),
-        needed(5, "LUT.OUTPUT = FUNCTION"),
-        needed(7, "START -> STEP"),
+        needed(3, "SETTING = VALUE"),
+        needed(4, "LUT.OUTPUT = FUNCTION"),
+        needed(6, "START -> STEP"),
         (
-            Some(7),
+            Some(6),
             "net 'n' has 0 drivers. Give it one driver, which is a pin or a constant".to_owned(),
         ),
-        needed(8, "prohibit(...)"),
+        needed(7, "prohibit(...)"),
     ];
     assert_eq!(found, expected);
 }

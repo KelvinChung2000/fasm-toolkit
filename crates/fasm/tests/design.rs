@@ -216,7 +216,7 @@ fn unknown_version_is_rejected() {
 
 #[test]
 fn a_text_of_version_2_needs_a_device() {
-    let error = parse_design("fasmpp 2\ndesign a for \"b\"\n").unwrap_err();
+    let error = parse_design("design a for \"b\"\n").unwrap_err();
     let error_of_version_2 = ParseError::Invalid {
         line: 1,
         error: ValidationError::NeedsDevice,

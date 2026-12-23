@@ -211,7 +211,6 @@ impl<'a> Writer<'a> {
             return None;
         };
         let written = name(&header.name).map(|name| Header {
-            version_comment: None,
             name: Located::unplaced(name),
             part: Located::unplaced(header.part.as_str().into()),
             notes: Notes::default(),

@@ -3,9 +3,9 @@ use fasm::language::{LoadedProgram, parse_program};
 use fasm::{Design, FileId};
 use fasm_device::{DesignError, compile, evaluate, write_design};
 
-pub const HEADER: &str = "fasmpp 2\ndesign d for \"PART\"\n";
+pub const HEADER: &str = "design d for \"PART\"\n";
 
-/// A cell on lines 3 to 9, whose input `d` and output `q` a net can join, and a macro that puts
+/// A cell on lines 2 to 8, whose input `d` and output `q` a net can join, and a macro that puts
 /// `N` of them in a line.
 pub const STAGE: &str = "\
 macro stage(at: Bel<MIX>) {
@@ -66,12 +66,12 @@ impl Names {
     }
 }
 
-/// The cell `mix` with `entries`, the first on line 4.
+/// The cell `mix` with `entries`, the first on line 3.
 pub fn mix(entries: &str) -> String {
     format!("mix = MIX_SITE {{\n{entries}\n}}\n")
 }
 
-/// The cell `pad` on line 3 and the net `n` with the paths in `lines`, the first on line 6.
+/// The cell `pad` on line 2 and the net `n` with the paths in `lines`, the first on line 5.
 pub fn net(lines: &str) -> String {
     let paths = lines.replace('\n', ",\n");
     format!("pad = PAD_SITE {{}}\n\nn = [\n{paths}\n]\n")

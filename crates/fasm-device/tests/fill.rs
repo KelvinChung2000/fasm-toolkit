@@ -5,7 +5,7 @@ use rstest::rstest;
 mod common;
 use common::names::{COLUMN, Names, ROW, SOURCE_FIRST, TWO_TILE, codes};
 
-/// Lines 3 and 4 of a design.
+/// Lines 2 and 3 of a design.
 const PADS: &str = "src = PAD1 {}\no = PAD2 {}\n";
 
 fn every_net() -> RouteOptions {
@@ -18,7 +18,7 @@ fn only(nets: &[&str]) -> RouteOptions {
     }
 }
 
-/// The net `n` with the paths in `lines` after the pads. The first path is on line 6.
+/// The net `n` with the paths in `lines` after the pads. The first path is on line 5.
 fn net(lines: &str) -> String {
     let paths = lines.replace('\n', ",\n");
     format!("{PADS}n = [\n{paths}\n]\n")
@@ -227,10 +227,10 @@ fn path_agrees_with_the_bits_that_are_set(#[values(COLUMN, ROW)] fabric: Names) 
 #[case::prohibited_wire(
     "EAST",
     "prohibit(region(TILE2, TILE2))",
-    "wire TILE2/WEST is prohibited on line 8"
+    "wire TILE2/WEST is prohibited on line 7"
 )]
 #[case::used_bel("MIX_I1", "x = MIX1 {}", "Bel MIX1 already holds `x`")]
-#[case::prohibited_bel("MIX_I1", "prohibit(MIX1)", "Bel MIX1 is prohibited on line 8")]
+#[case::prohibited_bel("MIX_I1", "prohibit(MIX1)", "Bel MIX1 is prohibited on line 7")]
 #[case::other_bits(
     "FAR_END",
     "x = MIX1 { CLOCK = RISING }",
@@ -248,7 +248,7 @@ fn gap_without_a_free_path(
         false => gap.replace("PAD2", "PAD4"),
     };
     let fault = format!(
-        "line 6: no free path leads from src.Z to TILE3/{to}. The shortest path stops because \
+        "line 5: no free path leads from src.Z to TILE3/{to}. The shortest path stops because \
          {obstacle}. `route` moves no net, so make room or write the steps"
     );
     fabric.assert_fault(&format!("{gap}{others}\n"), &fault, &["no-path"]);
@@ -261,7 +261,7 @@ const NOT_SEARCHED: &str = "PIPs that need features in other tiles are not searc
 #[case::no_pip("TILE1/MIX_I0")]
 #[case::undocumented_pip("LAST/GOAL")]
 fn gap_without_a_path(#[values(COLUMN, ROW)] fabric: Names, #[case] to: &str) {
-    let fault = format!("line 6: no path leads from src.Z to {to}. {NOT_SEARCHED}");
+    let fault = format!("line 5: no path leads from src.Z to {to}. {NOT_SEARCHED}");
     fabric.assert_fault(&net(&format!("src.Z ~> {to}")), &fault, &["no-path"]);
 }
 
@@ -269,19 +269,19 @@ fn gap_without_a_path(#[values(COLUMN, ROW)] fabric: Names, #[case] to: &str) {
 fn every_gap_without_a_path_is_listed(#[values(COLUMN, ROW)] fabric: Names) {
     let design = net("src.Z ~> TILE1/MIX_I0\nsrc.Z ~> TILE2/GOAL\nsrc.Z ~> LAST/GOAL");
     let fault = |line, to| format!("line {line}: no path leads from src.Z to {to}. {NOT_SEARCHED}");
-    let faults = [fault(6, "TILE1/MIX_I0"), fault(8, "LAST/GOAL")].join("\n");
+    let faults = [fault(5, "TILE1/MIX_I0"), fault(7, "LAST/GOAL")].join("\n");
     fabric.assert_fault(&design, &faults, &["no-path", "no-path"]);
 }
 
 #[rstest]
 fn other_faults_come_before_the_gaps(#[values(COLUMN, ROW)] fabric: Names) {
     let design = format!("{}prohibit(PAD2)\n", net("src.Z ~> LAST/GOAL"));
-    let fault = "line 4: cell `o` uses Bel PAD2, which is prohibited on line 8. Choose another \
+    let fault = "line 3: cell `o` uses Bel PAD2, which is prohibited on line 7. Choose another \
                  Bel, or change the `prohibit`";
     fabric.assert_fault(&design, fault, &["prohibited-site"]);
 }
 
-/// Lines 3 to 6 of a design. A call has a gap of its own to a wire of its tile.
+/// Lines 2 to 5 of a design. A call has a gap of its own to a wire of its tile.
 const LINK: &str = "\
 macro link(at: Bel) {
   pad = at {}
@@ -306,7 +306,7 @@ fn gap_of_a_macro_is_filled_for_each_call(#[values(COLUMN, ROW)] fabric: Names) 
 #[rstest]
 fn gap_of_a_macro_without_a_path_names_the_call(#[values(COLUMN, ROW)] fabric: Names) {
     let fault = format!(
-        "line 5 (via u = link(...) on line 7): no path leads from u.pad.Z to LAST/GOAL. \
+        "line 4 (via u = link(...) on line 6): no path leads from u.pad.Z to LAST/GOAL. \
          {NOT_SEARCHED}"
     );
     let design = format!("{}u = link(PAD1)\n", LINK.replace("WIRE", "LAST/GOAL"));

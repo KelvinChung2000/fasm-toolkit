@@ -136,14 +136,14 @@ def test_logic_cells_have_typed_settings(lifted: Design) -> None:
 def test_lut_equation_gives_the_init_of_a_logic_cell(
     device: Device, tmp_path: Path
 ) -> None:
-    text = 'fasmpp 2\ndesign d for "eFPGA"\nX1Y1.A { LUT.O = I0 & I3 }\n'
+    text = 'design d for "eFPGA"\nX1Y1.A { LUT.O = I0 & I3 }\n'
     design = load_text(text, folder=tmp_path, device=device)
     [init] = compile_design(design, device=device).features()
     assert (init.name, init.value) == ("X1Y1.A.INIT", 0xAA00)
 
 
 def test_unknown_entry_lists_each_name_once(device: Device, tmp_path: Path) -> None:
-    text = 'fasmpp 2\ndesign d for "eFPGA"\nX1Y1.A { X = 1 }\n'
+    text = 'design d for "eFPGA"\nX1Y1.A { X = 1 }\n'
     known = "`INIT`, `FF`, `I0mux`, `SET_NORESET` and `LUT.O`"
     with pytest.raises(DesignError, match=re.escape(f"`X`. It has {known}")):
         load_text(text, folder=tmp_path, device=device)

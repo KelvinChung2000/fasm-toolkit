@@ -12,7 +12,7 @@ mod common;
 use common::names::{COLUMN, Names, ROW, codes};
 use common::program::{HEADER, LONG_TEXT, STAGE};
 
-/// The design of a program whose first statement is on line 4.
+/// The design of a program whose first statement is on line 3.
 fn evaluated(fabric: &Names, statements: &str) -> Result<Design, DesignError> {
     fabric.evaluated(&format!("\n{statements}"))
 }
@@ -152,481 +152,481 @@ fn program_gives_a_flat_design(
 #[rstest]
 #[case::unknown_name(
     "x = y",
-    "line 4: no name is called `y`. Define it above this line",
+    "line 3: no name is called `y`. Define it above this line",
     &["unknown-name"]
 )]
 #[case::unknown_name_like_no_other(
     "one = 1\ntwo = on",
-    "line 5: no name is called `on`. Define it above this line",
+    "line 4: no name is called `on`. Define it above this line",
     &["unknown-name"]
 )]
 #[case::name_twice(
     "a = MIX1\na = MIX2",
-    "line 5: `a` already has a value on line 4. Choose another name",
+    "line 4: `a` already has a value on line 3. Choose another name",
     &["name-twice"]
 )]
 #[case::name_below_a_value(
     "x = 7\nx.y = 3",
-    "line 5: `x` already has a value on line 4. Choose another name",
+    "line 4: `x` already has a value on line 3. Choose another name",
     &["name-twice"]
 )]
 #[case::name_two_steps_below_a_value(
     "x[0].`y/z` = 7\nx[0].`y/z`.a[1] = 3",
-    "line 5: x[0].`y/z` already has a value on line 4. Choose another name",
+    "line 4: x[0].`y/z` already has a value on line 3. Choose another name",
     &["name-twice"]
 )]
 #[case::name_of_the_library(
     "loc = 1",
-    "line 4: `loc` is a function of the library, so it cannot get a value. Choose another name",
+    "line 3: `loc` is a function of the library, so it cannot get a value. Choose another name",
     &["taken-name"]
 )]
 #[case::name_of_a_tile(
     "TILE1 = 1",
-    "line 4: `TILE1` is a tile of the device, so it cannot get a value. Choose another name",
+    "line 3: `TILE1` is a tile of the device, so it cannot get a value. Choose another name",
     &["taken-name"]
 )]
 #[case::parameter_twice(
     "macro m(a: Int, a: Int) {\n}",
-    "line 4: `a` already has a value on line 4. Choose another name",
+    "line 3: `a` already has a value on line 3. Choose another name",
     &["name-twice"]
 )]
 #[case::name_of_a_bel(
     "`MIX1` = PAD1 {}",
-    "line 4: `MIX1` is a Bel of the device, so it cannot get a value. Choose another name",
+    "line 3: `MIX1` is a Bel of the device, so it cannot get a value. Choose another name",
     &["taken-name"]
 )]
 #[case::wrong_argument(
     "fn f(n: Int) -> Int {\n  return n\n}\nx = f(true)",
-    "line 7: parameter `n` of `f` needs an Int, but this is the Bool true",
+    "line 6: parameter `n` of `f` needs an Int, but this is the Bool true",
     &["wrong-type"]
 )]
 #[case::wrong_result(
     "fn f() -> List<Bel> {\n  return [1]\n}\nx = f()",
-    "line 4 (via f(...) on line 7): `f` must return a List<Bel>, but this is a List",
+    "line 3 (via f(...) on line 6): `f` must return a List<Bel>, but this is a List",
     &["wrong-type"]
 )]
 #[case::no_return(
     "fn f(n: Int) -> Int {\n  if n > 1 {\n    return n\n  }\n}\nx = f(1)",
-    "line 4 (via f(...) on line 9): `f` ends without a `return`. Add one",
+    "line 3 (via f(...) on line 8): `f` ends without a `return`. Add one",
     &["no-return"]
 )]
 #[case::wrong_count(
     "x = f(1)\nfn f() -> Int {\n  return 1\n}",
-    "line 4: `f` takes 0 arguments, but this call has 1",
+    "line 3: `f` takes 0 arguments, but this call has 1",
     &["wrong-count"]
 )]
 #[case::wrong_type_of_a_bel(
     "macro m(at: Bel<PAD>) {\n}\nx = m(MIX1)",
-    "line 6: parameter `at` of `m` needs a Bel<PAD>, but this is the Bel<MIX> MIX1",
+    "line 5: parameter `at` of `m` needs a Bel<PAD>, but this is the Bel<MIX> MIX1",
     &["wrong-type"]
 )]
 #[case::no_generics(
     "macro m<N: Int>() {\n}\nx = m()",
-    "line 6: macro `m` takes 1 argument in `< >` (N: Int), but this one has 0",
+    "line 5: macro `m` takes 1 argument in `< >` (N: Int), but this one has 0",
     &["wrong-generics"]
 )]
 #[case::wrong_generic(
     "macro m<N: Int>() {\n}\nx = m<MIX1>()",
-    "line 6: parameter `N` of `m` needs an Int, but this is the Bel<MIX> MIX1",
+    "line 5: parameter `N` of `m` needs an Int, but this is the Bel<MIX> MIX1",
     &["wrong-type"]
 )]
 #[case::generics_without_parameters(
     "macro m() {\n}\nx = m<1>()",
-    "line 6: macro `m` takes 0 arguments in `< >`, but this one has 1",
+    "line 5: macro `m` takes 0 arguments in `< >`, but this one has 1",
     &["wrong-generics"]
 )]
 #[case::condition_that_is_a_number(
     "if 1 {\n}",
-    "line 4: the condition of an `if` needs a Bool, but this is the Int 1",
+    "line 3: the condition of an `if` needs a Bool, but this is the Int 1",
     &["wrong-type"]
 )]
 #[case::loop_over_a_number(
     "for i in 3 {\n}",
-    "line 4: a `for` needs a List, but this is the Int 3",
+    "line 3: a `for` needs a List, but this is the Int 3",
     &["wrong-type"]
 )]
 #[case::compared_types(
     "x = 1 == true",
-    "line 4: `==` compares two values of one type, but these are the Int 1 and the Bool true",
+    "line 3: `==` compares two values of one type, but these are the Int 1 and the Bool true",
     &["different-types"]
 )]
 #[case::compared_lists(
     "x = [1] == [1]",
-    "line 4: `==` cannot compare lists, nets, macros and instances. Compare two values of one \
+    "line 3: `==` cannot compare lists, nets, macros and instances. Compare two values of one \
      type, which is Int, Bool, Str, Bits, Loc, Offset, Bel, Wire, Pip or Pin",
     &["not-comparable"]
 )]
 #[case::number_and_list(
     "x = 1 != [1]",
-    "line 4: `!=` cannot compare lists, nets, macros and instances. Compare two values of one \
+    "line 3: `!=` cannot compare lists, nets, macros and instances. Compare two values of one \
      type, which is Int, Bool, Str, Bits, Loc, Offset, Bel, Wire, Pip or Pin",
     &["not-comparable"]
 )]
 #[case::bits_and_number(
     "x = 4'h1 == 1",
-    "line 4: `==` compares two values of one type, but these are the Bits 4'h1 and the Int 1",
+    "line 3: `==` compares two values of one type, but these are the Bits 4'h1 and the Int 1",
     &["different-types"]
 )]
 #[case::number_for_bits(
     "macro m(n: Bits) {\n}\nx = m(1)",
-    "line 6: parameter `n` of `m` needs a Bits, but this is the Int 1",
+    "line 5: parameter `n` of `m` needs a Bits, but this is the Int 1",
     &["wrong-type"]
 )]
 #[case::sum_of_bits(
     "x = 4'h1 + 4'h1",
-    "line 4: the left side of `+` needs an Int, but this is the Bits 4'h1",
+    "line 3: the left side of `+` needs an Int, but this is the Bits 4'h1",
     &["wrong-type"]
 )]
 #[case::number_and_text(
     "x = 1 + \"a\"",
-    "line 4: the right side of `+` needs an Int, but this is the Str \"a\"",
+    "line 3: the right side of `+` needs an Int, but this is the Str \"a\"",
     &["wrong-type"]
 )]
 #[case::text_and_number(
     "x = \"a\" + 1",
-    "line 4: the right side of `+` needs a Str, but this is the Int 1",
+    "line 3: the right side of `+` needs a Str, but this is the Int 1",
     &["wrong-type"]
 )]
 #[case::overflow(
     "x = 9223372036854775807 + 1",
-    "line 4: the result of `+` does not fit in 64 bits. Use smaller numbers",
+    "line 3: the result of `+` does not fit in 64 bits. Use smaller numbers",
     &["overflow"]
 )]
 #[case::division_by_zero(
     "x = div(1, 0)",
-    "line 4: the second number of `div` is 0. Use another one",
+    "line 3: the second number of `div` is 0. Use another one",
     &["division-by-zero"]
 )]
 #[case::missing_argument_of_the_library(
     "x = wire(TILE1)",
-    "line 4: `wire` takes 2 arguments (at: Loc, name: Str), but this call has 1",
+    "line 3: `wire` takes 2 arguments (at: Loc, name: Str), but this call has 1",
     &["wrong-count"]
 )]
 #[case::index_beyond_the_end(
     "x = [1, 2][2]",
-    "line 4: `[1, 2]` has no item 2. Its items are 0 to 1",
+    "line 3: `[1, 2]` has no item 2. Its items are 0 to 1",
     &["unknown-item"]
 )]
 #[case::function_without_a_call(
     "x = loc",
-    "line 4: `loc` is a function, not a value. Call it, as in `loc(...)`",
+    "line 3: `loc` is a function, not a value. Call it, as in `loc(...)`",
     &["function-as-value"]
 )]
 #[case::name_after_a_number(
     "x = 1\ny = x.z",
-    "line 5: `.z` needs a Loc | Bel | Instance, but this is the Int 1",
+    "line 4: `.z` needs a Loc | Bel | Instance, but this is the Int 1",
     &["wrong-type"]
 )]
 #[case::call_of_a_number(
     "x = 1(2)",
-    "line 4: a call needs a function or a macro, but this is the Int 1",
+    "line 3: a call needs a function or a macro, but this is the Int 1",
     &["wrong-type"]
 )]
 #[case::names_with_a_gap(
     "s[0] = 1\ns[2] = 1\nx = len(s)",
-    "line 6: `s` is not a list, because its names are not the numbers from 0 on without a \
+    "line 5: `s` is not a list, because its names are not the numbers from 0 on without a \
      gap. Name one of its parts",
     &["not-a-list"]
 )]
 #[case::unknown_part_of_a_group(
     "s.a = 1\nx = s.b",
-    "line 5: `s` has no name `b`. It has only `a`",
+    "line 4: `s` has no name `b`. It has only `a`",
     &["unknown-field"]
 )]
 #[case::unknown_name_of_an_instance(
     "macro m() {\n  k = 1\n}\ni = m()\nx = i.z",
-    "line 8: instance `i` has no name `z`. It has only `k`",
+    "line 7: instance `i` has no name `z`. It has only `k`",
     &["unknown-field"]
 )]
 #[case::next_bel_after_the_last(
     "x = MIX2 ~+ STRIDE * 3",
-    "line 4: the grid has only 2 more MIX from MIX2 in the direction of THREE_ON. Start at another \
+    "line 3: the grid has only 2 more MIX from MIX2 in the direction of THREE_ON. Start at another \
      Bel, or use a smaller offset",
     &["too-few-bels"]
 )]
 #[case::next_bel_in_two_directions(
     "x = MIX1 ~+ (3, -2)",
-    "line 4: `~+` goes along the columns or along the rows, but (3, -2) does both. Write one `~+` \
+    "line 3: `~+` goes along the columns or along the rows, but (3, -2) does both. Write one `~+` \
      for each",
     &["two-directions"]
 )]
 #[case::next_of_a_tile(
     "x = TILE1 ~+ STRIDE",
-    "line 4: the left side of `~+` needs a Bel, but this is the Loc TILE1",
+    "line 3: the left side of `~+` needs a Bel, but this is the Loc TILE1",
     &["wrong-type"]
 )]
 #[case::number_for_the_next_bel(
     "x = MIX1 ~+ 1",
-    "line 4: the right side of `~+` needs an Offset, but this is the Int 1",
+    "line 3: the right side of `~+` needs an Offset, but this is the Int 1",
     &["wrong-type"]
 )]
 #[case::offset_out_of_the_grid(
     "x = TILE1 + (-9, -9)",
-    "line 4: TILE1 moved by (-9, -9) is at CORNER, but the grid of the device has EDGES. Use \
+    "line 3: TILE1 moved by (-9, -9) is at CORNER, but the grid of the device has EDGES. Use \
      another offset",
     &["outside-device"]
 )]
 #[case::offset_to_a_tile_without_the_bel(
     "x = MIX4 + STRIDE",
-    "line 4: MIX4 moved by STRIDE is in tile LAST, which has no MIX at the same place. Use another \
+    "line 3: MIX4 moved by STRIDE is in tile LAST, which has no MIX at the same place. Use another \
      offset",
     &["no-bel-at-offset"]
 )]
 #[case::number_for_an_offset(
     "x = MIX1 + 1",
-    "line 4: the right side of `+` needs an Offset, but this is the Int 1",
+    "line 3: the right side of `+` needs an Offset, but this is the Int 1",
     &["wrong-type"]
 )]
 #[case::text_in_an_offset(
     "x = (1, \"a\")",
-    "line 4: a number of an offset needs an Int, but this is the Str \"a\"",
+    "line 3: a number of an offset needs an Int, but this is the Str \"a\"",
     &["wrong-type"]
 )]
 #[case::offset_times_an_offset(
     "x = STRIDE * STRIDE",
-    "line 4: the right side of `*` needs an Int, but this is the Offset STRIDE",
+    "line 3: the right side of `*` needs an Int, but this is the Offset STRIDE",
     &["wrong-type"]
 )]
 #[case::overflow_of_an_offset(
     "x = (9223372036854775807, 0) * 2",
-    "line 4: the result of `*` does not fit in 64 bits. Use smaller numbers",
+    "line 3: the result of `*` does not fit in 64 bits. Use smaller numbers",
     &["overflow"]
 )]
 #[case::unknown_pin(
     "x = MIX1.NO",
-    "line 4: Bel MIX1 has no pin `NO`. It has `I`, `O`, `I0` and `I1`",
+    "line 3: Bel MIX1 has no pin `NO`. It has `I`, `O`, `I0` and `I1`",
     &["unknown-pin"]
 )]
 #[case::unknown_wire(
     "x = TILE1/TWINO",
-    "line 4: tile TILE1 has no wire `TWINO`. The closest one is `TWIN0`",
+    "line 3: tile TILE1 has no wire `TWINO`. The closest one is `TWIN0`",
     &["unknown-wire"]
 )]
 #[case::macro_in_a_block(
     "for i in 0..1 {\n  macro m() {\n  }\n}",
-    "line 5: a `macro` is only possible at file level. Move it out of the block",
+    "line 4: a `macro` is only possible at file level. Move it out of the block",
     &["nested-definition"]
 )]
 #[case::return_at_file_level(
     "return 1",
-    "line 4: a `return` is only possible in a `fn`. Give the value a name in place of it",
+    "line 3: a `return` is only possible in a `fn`. Give the value a name in place of it",
     &["return-outside-function"]
 )]
 #[case::hardware_in_a_function(
     "fn f() -> Int {\n  MIX1 {}\n  return 1\n}\nx = f()",
-    "line 5 (via f(...) on line 8): a `fn` only computes a value, so the configuration of a \
+    "line 4 (via f(...) on line 7): a `fn` only computes a value, so the configuration of a \
      Bel is not possible. Use a `macro`",
     &["hardware-in-function"]
 )]
 #[case::instance_without_a_name(
     "macro m() {\n}\nm()",
-    "line 6: an instance of macro `m` needs a name. Write `NAME = m(...)`",
+    "line 5: an instance of macro `m` needs a name. Write `NAME = m(...)`",
     &["unnamed-instance"]
 )]
 #[case::result_without_a_name(
     "fn f() -> Int {\n  return 1\n}\nf()",
-    "line 7: the result of `f` is not used. Write `NAME = f(...)`",
+    "line 6: the result of `f` is not used. Write `NAME = f(...)`",
     &["unused-result"]
 )]
 #[case::name_for_a_statement(
     "x = prohibit(MIX1)",
-    "line 4: `prohibit` gives no value. Write the call on a line of its own",
+    "line 3: `prohibit` gives no value. Write the call on a line of its own",
     &["no-result"]
 )]
 #[case::bel_configured_twice(
     "macro m(at: Bel) {\n  at {}\n}\na = m(MIX1)\nb = m(MIX1)",
-    "line 5 (via b = m(...) on line 8): Bel MIX1 is already configured on line 5 (via a = m(...) on \
-     line 7). Put all its entries there",
+    "line 4 (via b = m(...) on line 7): Bel MIX1 is already configured on line 4 (via a = m(...) on \
+     line 6). Put all its entries there",
     &["configured-twice"]
 )]
 #[case::name_of_two_cells_in_a_loop(
     "for m in [MIX1, MIX2] {\n  c = m {}\n}",
-    "line 5: `c` is already the name of another cell on line 5. In a loop, write `c[m]`",
+    "line 4: `c` is already the name of another cell on line 4. In a loop, write `c[m]`",
     &["shared-name"]
 )]
 #[case::name_of_two_nets_in_a_loop(
     "for m in [MIX1, MIX2] {\n  c = m.O ~> PAD1.D\n}",
-    "line 5: `c` is already the name of another net on line 5. In a loop, write `c[m]`",
+    "line 4: `c` is already the name of another net on line 4. In a loop, write `c[m]`",
     &["shared-name"]
 )]
 #[case::name_of_two_instances_in_a_loop(
     "macro m(at: Bel) {\n  c = at {}\n}\nfor b in [MIX1, MIX2] {\n  u = m(b)\n}",
-    "line 5 (via u = m(...) on line 8): `u.c` is already the name of another cell on line 5 (via \
-     u = m(...) on line 8). In a loop, write `u[b]`",
+    "line 4 (via u = m(...) on line 7): `u.c` is already the name of another cell on line 4 (via \
+     u = m(...) on line 7). In a loop, write `u[b]`",
     &["shared-name"]
 )]
 #[case::name_of_two_nets_of_instances_in_a_loop(
     "macro m(at: Bel) {\n  n = at.O ~> PAD1.D\n}\nfor b in [MIX1, MIX2] {\n  u = m(b)\n}",
-    "line 5 (via u = m(...) on line 8): `u.n` is already the name of another net on line 5 (via \
-     u = m(...) on line 8). In a loop, write `u[b]`",
+    "line 4 (via u = m(...) on line 7): `u.n` is already the name of another net on line 4 (via \
+     u = m(...) on line 7). In a loop, write `u[b]`",
     &["shared-name"]
 )]
 #[case::name_of_an_instance_in_an_instance_in_a_loop(
     "macro m(at: Bel) {\n  c = at {}\n}\nmacro n(at: Bel) {\n  v = m(at)\n}\n\
      for b in [MIX1, MIX2] {\n  `u/x` = n(b)\n}",
-    "line 5 (via `u/x.v` = m(...) on line 8, `u/x` = n(...) on line 11): `u/x.v.c` is already \
-     the name of another cell on line 5 (via `u/x.v` = m(...) on line 8, `u/x` = n(...) on \
-     line 11). In a loop, write `u/x`[b]",
+    "line 4 (via `u/x.v` = m(...) on line 7, `u/x` = n(...) on line 10): `u/x.v.c` is already \
+     the name of another cell on line 4 (via `u/x.v` = m(...) on line 7, `u/x` = n(...) on \
+     line 10). In a loop, write `u/x`[b]",
     &["shared-name"]
 )]
 #[case::name_of_two_instances_in_a_loop_of_a_macro(
     "macro m(at: Bel) {\n  c = at {}\n}\n\
      macro n() {\n  for b in [MIX1, MIX2] {\n    v = m(b)\n  }\n}\nu = n()",
-    "line 5 (via u.v = m(...) on line 9, u = n(...) on line 12): `u.v.c` is already the name \
-     of another cell on line 5 (via u.v = m(...) on line 9, u = n(...) on line 12). In a \
+    "line 4 (via u.v = m(...) on line 8, u = n(...) on line 11): `u.v.c` is already the name \
+     of another cell on line 4 (via u.v = m(...) on line 8, u = n(...) on line 11). In a \
      loop, write `v[b]`",
     &["shared-name"]
 )]
 #[case::name_with_backticks_in_a_loop(
     "for m in [MIX1, MIX2] {\n  `c/x` = m {}\n}",
-    "line 5: `c/x` is already the name of another cell on line 5. In a loop, write `c/x`[m]",
+    "line 4: `c/x` is already the name of another cell on line 4. In a loop, write `c/x`[m]",
     &["shared-name"]
 )]
 #[case::call_of_an_instance_with_backticks(
     "macro `m/x`() {\n}\nx = `m/x`()()",
-    "line 6: an instance of macro `m/x` needs a name. Write NAME = `m/x`(...)",
+    "line 5: an instance of macro `m/x` needs a name. Write NAME = `m/x`(...)",
     &["unnamed-instance"]
 )]
 #[case::name_of_an_instance_with_backticks(
     "macro m() {\n  `b c` = 1\n}\n`k/1` = m()\nx = `k/1`.z",
-    "line 8: instance `k/1` has no name `z`. It has only `b c`",
+    "line 7: instance `k/1` has no name `z`. It has only `b c`",
     &["unknown-field"]
 )]
 #[case::two_names_for_one_net(
     "a = MIX1.O ~> MIX2.I0\nb = MIX1.O ~> MIX2.I1",
-    "line 5: this net is already called `a` on line 4. Remove the name `b`",
+    "line 4: this net is already called `a` on line 3. Remove the name `b`",
     &["two-net-names"]
 )]
 #[case::two_drivers(
     "a = MIX1.O ~> MIX2.I0\nb = [MIX2.O ~> MIX2.I1, a ~> MIX3.I0]",
-    "line 5: this net starts at MIX1.O and at MIX2.O. Make a net for each of them\nline 5: \
-     this net is already called `a` on line 4. Remove the name `b`",
+    "line 4: this net starts at MIX1.O and at MIX2.O. Make a net for each of them\nline 4: \
+     this net is already called `a` on line 3. Remove the name `b`",
     &["two-drivers", "two-net-names"]
 )]
 #[case::no_net_at_the_start(
     "TILE1/TAP ~> MIX2.I1",
-    "line 4: no net reaches wire TILE1/TAP, where this path starts. Start it at a pin, or \
+    "line 3: no net reaches wire TILE1/TAP, where this path starts. Start it at a pin, or \
      write a path to that wire",
     &["no-net-at-wire"]
 )]
 #[case::wire_or_value(
     "RAIL = 1\nMIX1.O -> TILE1/TAP_OUT ~> RAIL",
-    "line 5: `RAIL` is a value and also wire TILE1/RAIL. Write `TILE1/RAIL` for the wire",
+    "line 4: `RAIL` is a value and also wire TILE1/RAIL. Write `TILE1/RAIL` for the wire",
     &["ambiguous-name"]
 )]
 #[case::option_or_value(
     "RISING = \"FALLING\"\nMIX1 {\n  CLOCK = RISING\n}",
-    "line 6: `RISING` is a value and also an option of CLOCK. Write the option in double \
+    "line 5: `RISING` is a value and also an option of CLOCK. Write the option in double \
      quotes",
     &["ambiguous-name"]
 )]
 #[case::input_or_value(
     "I0 = true\nMIX1 {\n  TABLE.LOW = I0\n}",
-    "line 6: `I0` is a value and also an input of TABLE. Rename the value",
+    "line 5: `I0` is a value and also an input of TABLE. Rename the value",
     &["ambiguous-name"]
 )]
 #[case::list_inside_a_path(
     "MIX1.O ~> [MIX2.I0] ~> MIX3.I0",
-    "line 4: only the last step of a path can be a list. Write a path for each item",
+    "line 3: only the last step of a path can be a list. Write a path for each item",
     &["list-inside-path"]
 )]
 #[case::empty_end(
     "MIX1.O ~> bels([])",
-    "line 4: the path ends at a list without items. Remove it, or add an item",
+    "line 3: the path ends at a list without items. Remove it, or add an item",
     &["empty-end"]
 )]
 #[case::constant_inside_a_path(
     "MIX1.O ~> 1'b0",
-    "line 4: a constant can only start a path. Write a path from it for this part",
+    "line 3: a constant can only start a path. Write a path from it for this part",
     &["constant-inside-path"]
 )]
 #[case::number_in_a_path(
     "MIX1.O ~> 3",
-    "line 4: a step of a path needs a Pin, a Wire or a Pip, but this is the Int 3",
+    "line 3: a step of a path needs a Pin, a Wire or a Pip, but this is the Int 3",
     &["wrong-type"]
 )]
 #[case::unknown_wire_after_a_wire(
     "MIX1.O -> TILE1/TAP_OUT -> TAP_OUTT",
-    "line 4: tile TILE1 has no wire `TAP_OUTT`. The closest one is `TAP_OUT`",
+    "line 3: tile TILE1 has no wire `TAP_OUTT`. The closest one is `TAP_OUT`",
     &["unknown-wire"]
 )]
 #[case::path_as_an_argument(
     "prohibit(MIX1.O ~> MIX2.I0)",
-    "line 4: a path as an argument is one PIP inside a tile. Make a net for a longer path",
+    "line 3: a path as an argument is one PIP inside a tile. Make a net for a longer path",
     &["path-argument"]
 )]
 #[case::no_path_through_a_bel(
     "MIX1.I0 -> MIX1.O",
-    "line 4: Bel MIX1 has no path from I0 to O. Its paths are `MIX1.I -> MIX1.O`",
+    "line 3: Bel MIX1 has no path from I0 to O. Its paths are `MIX1.I -> MIX1.O`",
     &["no-path-through"]
 )]
 #[case::line_without_a_tile(
     "NO.A.B[3:0]",
-    "line 4: `NO` is not a tile of the device, so this line is not a FASM feature. Correct it",
+    "line 3: `NO` is not a tile of the device, so this line is not a FASM feature. Correct it",
     &["not-a-feature"]
 )]
 #[case::line_with_a_text(
     "TILE1.A = \"b\"",
-    "line 4: `TILE1` is a tile, so this line must be a FASM feature with a number as its \
+    "line 3: `TILE1` is a tile, so this line must be a FASM feature with a number as its \
      value",
     &["not-a-feature-value"]
 )]
 #[case::configured_tile(
     "TILE1 {}",
-    "line 4: `{ }` configures a Bel, but this is the Loc TILE1",
+    "line 3: `{ }` configures a Bel, but this is the Loc TILE1",
     &["wrong-type"]
 )]
 #[case::unknown_option(
     "MIX1 {\n  CLOCK = RISIN\n}",
-    "line 5: setting CLOCK of Bel MIX1 has no option RISIN. Its options are RISING, FALLING",
+    "line 4: setting CLOCK of Bel MIX1 has no option RISIN. Its options are RISING, FALLING",
     &["unknown-option"]
 )]
 #[case::unknown_setting(
     "MIX1 {\n  CLOK = RISING\n}",
-    "line 5: Bel MIX1 has no setting 'CLOK'. Its settings are CLOCK, TABLE, LEVEL",
+    "line 4: Bel MIX1 has no setting 'CLOK'. Its settings are CLOCK, TABLE, LEVEL",
     &["unknown-setting"]
 )]
 #[case::wrong_type_of_a_setting(
     "MIX1 {\n  CLOCK = true\n}",
-    "line 5: setting CLOCK needs a Str, a Bits or an Int that is not negative, but \
+    "line 4: setting CLOCK needs a Str, a Bits or an Int that is not negative, but \
      this is the Bool true",
     &["wrong-type"]
 )]
 #[case::unknown_input(
     "MIX1 {\n  TABLE.LOW = A1\n}",
-    "line 5: output LOW of LUT TABLE of Bel MIX1 has no input A1. Its inputs are I0, I1",
+    "line 4: output LOW of LUT TABLE of Bel MIX1 has no input A1. Its inputs are I0, I1",
     &["unknown-lut-input"]
 )]
 #[case::unknown_output(
     "MIX1 {\n  TABLE.O = I0\n}",
-    "line 5: LUT TABLE of Bel MIX1 has no output O. Its outputs are LOW, HIGH",
+    "line 4: LUT TABLE of Bel MIX1 has no output O. Its outputs are LOW, HIGH",
     &["unknown-lut-output"]
 )]
 #[case::wrong_function(
     "MIX1 {\n  TABLE.LOW = 3\n}",
-    "line 5: the function of a LUT needs an input of the LUT, a Bool, `1'b0` or `1'b1`, but \
+    "line 4: the function of a LUT needs an input of the LUT, a Bool, `1'b0` or `1'b1`, but \
      this is the Int 3",
     &["wrong-type"]
 )]
 #[case::wrong_value_of_a_feature(
     "MIX1 {\n  INIT[1] = MIX1\n}",
-    "line 5: feature INIT needs a Bits or an Int that is not negative, but this is the \
+    "line 4: feature INIT needs a Bits or an Int that is not negative, but this is the \
      Bel<MIX> MIX1",
     &["wrong-type"]
 )]
 #[case::negative_bit(
     "MIX1 {\n  INIT[-1] = 1\n}",
-    "line 5: an index needs an Int from 0 to 4294967295, but this is the Int -1",
+    "line 4: an index needs an Int from 0 to 4294967295, but this is the Int -1",
     &["wrong-type"]
 )]
 #[case::value_that_does_not_fit(
     "MIX1 {\n  L0 = 2\n}",
-    "line 5: value 2 does not fit in width 1 for feature L0",
+    "line 4: value 2 does not fit in width 1 for feature L0",
     &["invalid-feature"]
 )]
 #[case::import_that_is_not_read(
     "import \"lib.fasmpp\"\nx = y",
-    "line 4: the file 'lib.fasmpp' is not read. Read the design with `load_design`",
+    "line 3: the file 'lib.fasmpp' is not read. Read the design with `load_design`",
     &["unread-import"]
 )]
 fn wrong_program_names_the_fault(

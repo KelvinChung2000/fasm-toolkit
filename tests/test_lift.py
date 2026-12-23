@@ -35,7 +35,6 @@ INT_X0Y0.B.A
 """
 
 _FASMPP_2 = """\
-fasmpp 2
 design top for "part-1"
 
 SLICE_X2Y0 {

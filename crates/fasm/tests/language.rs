@@ -7,10 +7,9 @@ use fasm::{Annotation, FileId, Link, ParseError};
 use rstest::rstest;
 use std::thread;
 
-const HEADER: &str = "fasmpp 2\ndesign d for \"p\"\n\n";
+const HEADER: &str = "design d for \"p\"\n\n";
 
-const EXAMPLE: &str = r#"fasmpp 2
-design shift for "eFPGA"
+const EXAMPLE: &str = r#"design shift for "eFPGA"
 
 macro stage(at: Bel<FABULOUS_LC>) {
   ff = at {
@@ -74,7 +73,7 @@ fn value(text: &str) -> Expression {
 
 /// The text is in the form of the formatter, so the formatter does not change it.
 #[rstest]
-#[case::example(EXAMPLE.strip_prefix("fasmpp 2\ndesign shift for \"eFPGA\"\n\n").unwrap())]
+#[case::example(EXAMPLE.strip_prefix("design shift for \"eFPGA\"\n\n").unwrap())]
 #[case::import("import \"lib/a.fasmpp\"\nimport \"b\\\"c\" as b # why\n\na = b.c\n")]
 #[case::types(
     "macro m(a: Int, b: Bool, c: Str, d: Loc, e: Bel, f: Wire, g: Pip, h: Pin, i: Bits) {}\n\
@@ -149,7 +148,7 @@ fn a_list_has_one_line_up_to_100_columns(#[case] length: usize, #[case] has_one_
 
 #[test]
 fn a_header_keeps_its_comments() {
-    let text = "fasmpp 2 # a\n# b\ndesign `for it` for \"p\\\"\" # c\n";
+    let text = "# a\n\n# b\ndesign `for it` for \"p\\\"\" # c\n";
     let program = parse_program(text, FileId::MAIN).unwrap();
     assert_eq!(program.header.name.value.as_str(), "for it");
     assert_eq!(&*program.header.part.value, "p\"");
@@ -302,17 +301,17 @@ fn a_reserved_word_is_a_name_in_backticks_only(
     assert_eq!(formatted(&text), text);
     let message = fault(&format!("{HEADER}a.{word} = 1"));
     let expected = format!(
-        "unexpected {:?} at line 4, column 3, expected a name. `{word}` is a reserved word, so \
+        "unexpected {:?} at line 3, column 3, expected a name. `{word}` is a reserved word, so \
          put it in backticks",
         word.chars().next().unwrap()
     );
     assert_eq!(message, expected);
 }
 
-#[rstest]
-fn a_word_of_the_header_is_a_name(#[values("fasmpp", "design")] word: &str) {
-    let text = format!("{word} = {word}.a\n");
-    assert_eq!(formatted(&text), text);
+#[test]
+fn the_word_of_the_header_is_a_name() {
+    let text = "design = design.a\n";
+    assert_eq!(formatted(text), text);
 }
 
 #[rstest]
@@ -344,15 +343,15 @@ fn a_part_of_the_tree_knows_its_place() {
         panic!("paths");
     };
     let (line, whole) = place(item.range);
-    assert_eq!(line, 5);
+    assert_eq!(line, 4);
     assert!(whole.starts_with("ab = [") && whole.ends_with(']'));
-    assert_eq!(place(assign.target.name.range), (5, "ab".into()));
-    assert_eq!(place(paths.items[0].range), (6, "c.d -> x".into()));
+    assert_eq!(place(assign.target.name.range), (4, "ab".into()));
+    assert_eq!(place(paths.items[0].range), (5, "c.d -> x".into()));
     let second = &paths.items[1];
-    assert_eq!(place(second.value.start.range), (7, "`e`".into()));
+    assert_eq!(place(second.value.start.range), (6, "`e`".into()));
     assert_eq!(
         place(second.notes.comment().unwrap().range),
-        (7, "# g".into())
+        (6, "# g".into())
     );
 }
 
@@ -439,17 +438,12 @@ fn a_long_row_does_not_nest(#[case] start: &str, #[case] part: &str, #[case] end
 }
 
 #[rstest]
-#[case::empty("", "end of line at line 1, column 1, expected `fasmpp`")]
-#[case::plain_fasm("A.B\n", "'A' at line 1, column 1, expected `fasmpp`")]
-#[case::version_1("fasmpp 1\n", "'1' at line 1, column 8, expected `2`")]
-#[case::no_design("fasmpp 2\n\na = 1", "'a' at line 3, column 1, expected `design`")]
-#[case::no_part(
-    "fasmpp 2\ndesign d\n",
-    "end of line at line 2, column 9, expected `for`"
-)]
+#[case::empty("", "end of line at line 1, column 1, expected `design`")]
+#[case::plain_fasm("A.B\n", "'A' at line 1, column 1, expected `design`")]
+#[case::no_part("design d\n", "end of line at line 1, column 9, expected `for`")]
 #[case::part_without_quotes(
-    "fasmpp 2\ndesign d for p",
-    "'p' at line 2, column 14, expected the name of a part in double quotes"
+    "design d for p",
+    "'p' at line 1, column 14, expected the name of a part in double quotes"
 )]
 fn a_faulty_header_names_its_place(#[case] text: &str, #[case] message: &str) {
     assert_eq!(fault(text), format!("unexpected {message}"));
@@ -458,162 +452,162 @@ fn a_faulty_header_names_its_place(#[case] text: &str, #[case] message: &str) {
 #[rstest]
 #[case::import_without_quotes(
     "import f",
-    "'f' at line 4, column 8, expected a path in double quotes"
+    "'f' at line 3, column 8, expected a path in double quotes"
 )]
 #[case::late_import(
     "a = 1\nimport \"f\"",
-    "'i' at line 5, column 1, expected a statement. An `import` goes above all of them"
+    "'i' at line 4, column 1, expected a statement. An `import` goes above all of them"
 )]
 #[case::late_else(
     "if a {\n}\nelse {\n}",
-    "'e' at line 6, column 1, expected a statement. An `else` goes on the line of the `}` above"
+    "'e' at line 5, column 1, expected a statement. An `else` goes on the line of the `}` above"
 )]
-#[case::closing_brace("}", "'}' at line 4, column 1, expected a statement")]
-#[case::open_block("if a {\n", "end of line at line 5, column 1, expected `}`")]
+#[case::closing_brace("}", "'}' at line 3, column 1, expected a statement")]
+#[case::open_block("if a {\n", "end of line at line 4, column 1, expected `}`")]
 #[case::close_comparison(
     "if i<4 {\n}",
-    "'{' at line 4, column 8, expected `,` or `>`. A comparison has spaces around `<`"
+    "'{' at line 3, column 8, expected `,` or `>`. A comparison has spaces around `<`"
 )]
 #[case::close_comparison_or_equal(
     "if i<=4 {\n}",
-    "'<' at line 4, column 5, expected spaces around the `<` of a comparison"
+    "'<' at line 3, column 5, expected spaces around the `<` of a comparison"
 )]
 #[case::close_comparison_after_an_index(
     "if s[0]<4 {\n}",
-    "'<' at line 4, column 8, expected spaces around the `<` of a comparison"
+    "'<' at line 3, column 8, expected spaces around the `<` of a comparison"
 )]
 #[case::two_comparisons(
     "a = b == c == d",
-    "'=' at line 4, column 12, expected no second comparison or range. Put the first one in `( )`"
+    "'=' at line 3, column 12, expected no second comparison or range. Put the first one in `( )`"
 )]
 #[case::two_ranges(
     "a = 1..2..3",
-    "'.' at line 4, column 9, expected no second comparison or range. Put the first one in `( )`"
+    "'.' at line 3, column 9, expected no second comparison or range. Put the first one in `( )`"
 )]
 #[case::two_unary_operators(
     "a = ~~b",
-    "'~' at line 4, column 6, expected a name, a value, `[` or `(`"
+    "'~' at line 3, column 6, expected a name, a value, `[` or `(`"
 )]
 #[case::operator_at_the_end(
     "a = b +\n  c",
-    "end of line at line 4, column 8, expected a name, a value, `[` or `(`"
+    "end of line at line 3, column 8, expected a name, a value, `[` or `(`"
 )]
-#[case::two_values("a = b c", "'c' at line 4, column 7, expected the end of the line")]
+#[case::two_values("a = b c", "'c' at line 3, column 7, expected the end of the line")]
 #[case::open_group(
     "a = (b",
-    "end of line at line 4, column 7, expected an operator, `,` or `)`"
+    "end of line at line 3, column 7, expected an operator, `,` or `)`"
 )]
-#[case::list_without_a_comma("a = [b c]", "'c' at line 4, column 8, expected `,` or `]`")]
+#[case::list_without_a_comma("a = [b c]", "'c' at line 3, column 8, expected `,` or `]`")]
 #[case::comment_before_a_comma(
     "a = [b # c\n, d]",
-    "',' at line 5, column 1, expected `]`. The comment of an item goes after its `,`"
+    "',' at line 4, column 1, expected `]`. The comment of an item goes after its `,`"
 )]
-#[case::path_in_a_list("a = [b, c -> d]", "'-' at line 4, column 11, expected `,` or `]`")]
+#[case::path_in_a_list("a = [b, c -> d]", "'-' at line 3, column 11, expected `,` or `]`")]
 #[case::item_in_a_list_of_paths(
     "a = [b -> c, d]",
-    "']' at line 4, column 15, expected `->` or `~>`"
+    "']' at line 3, column 15, expected `->` or `~>`"
 )]
 #[case::path_as_a_generic_argument(
     "M<a -> b>(c)",
-    "'-' at line 4, column 5, expected `,` or `>`. A comparison has spaces around `<`"
+    "'-' at line 3, column 5, expected `,` or `>`. A comparison has spaces around `<`"
 )]
 #[case::less_in_generics(
     "a = M<i < 0>(b)",
-    "'<' at line 4, column 9, expected `( )` around a comparison in `< >`"
+    "'<' at line 3, column 9, expected `( )` around a comparison in `< >`"
 )]
 #[case::less_or_equal_in_generics(
     "a = M<i <= 0>(b)",
-    "'<' at line 4, column 9, expected `( )` around a comparison in `< >`"
+    "'<' at line 3, column 9, expected `( )` around a comparison in `< >`"
 )]
 #[case::greater_in_generics(
     "a = M<i > 0>(b)",
-    "'>' at line 4, column 9, expected `( )` around a comparison in `< >`"
+    "'>' at line 3, column 9, expected `( )` around a comparison in `< >`"
 )]
 #[case::greater_or_equal_in_generics(
     "a = M<i >= 0>(b)",
-    "'>' at line 4, column 9, expected `( )` around a comparison in `< >`"
+    "'>' at line 3, column 9, expected `( )` around a comparison in `< >`"
 )]
 #[case::greater_than_a_group_in_generics(
     "a = M<i > (0)>(b)",
-    "'>' at line 4, column 14, expected `( )` around a comparison in `< >`"
+    "'>' at line 3, column 14, expected `( )` around a comparison in `< >`"
 )]
 #[case::greater_than_a_negative_value_in_generics(
     "a = M<i > -1>(b)",
-    "'>' at line 4, column 13, expected `( )` around a comparison in `< >`"
+    "'>' at line 3, column 13, expected `( )` around a comparison in `< >`"
 )]
 #[case::path_without_an_end(
     "a ->",
-    "end of line at line 4, column 5, expected a name, a value, `[` or `(`"
+    "end of line at line 3, column 5, expected a name, a value, `[` or `(`"
 )]
-#[case::block_after_a_path("a -> b {", "'{' at line 4, column 8, expected the end of the line")]
+#[case::block_after_a_path("a -> b {", "'{' at line 3, column 8, expected the end of the line")]
 #[case::name_only(
     "s[i]",
-    "end of line at line 4, column 5, expected `=`, `->`, `~>` or `{`"
+    "end of line at line 3, column 5, expected `=`, `->`, `~>` or `{`"
 )]
 #[case::old_instance(
     "inst u = A(B)",
-    "'u' at line 4, column 6, expected `=`, `->`, `~>` or `{`"
+    "'u' at line 3, column 6, expected `=`, `->`, `~>` or `{`"
 )]
 #[case::wire_as_a_target(
     "a/b = 3",
-    "'=' at line 4, column 5, expected `->`, `~>` or `{`. Only a name with `.NAME` and `[INDEX]` \
+    "'=' at line 3, column 5, expected `->`, `~>` or `{`. Only a name with `.NAME` and `[INDEX]` \
      can get a value"
 )]
 #[case::offset_of_three_numbers(
     "a = (1, 2, 3)",
-    "',' at line 4, column 10, expected an operator or `)`"
+    "',' at line 3, column 10, expected an operator or `)`"
 )]
-#[case::bit_range_of_a_value("a = b[3:0]", "':' at line 4, column 8, expected an operator or `]`")]
+#[case::bit_range_of_a_value("a = b[3:0]", "':' at line 3, column 8, expected an operator or `]`")]
 #[case::bit_range_after_an_index(
     "s[i][3:0] = 1",
-    "'[' at line 4, column 5, expected `=`, `->`, `~>` or `{`"
+    "'[' at line 3, column 5, expected `=`, `->`, `~>` or `{`"
 )]
 #[case::annotations_after_an_index(
     "s[i] = 1 { a = \"b\" }",
-    "'{' at line 4, column 10, expected the end of the line"
+    "'{' at line 3, column 10, expected the end of the line"
 )]
 #[case::name_as_the_value_of_bits(
     "A.B[3:0] = x",
-    "'x' at line 4, column 12, expected a number, as in `4'b1010`"
+    "'x' at line 3, column 12, expected a number, as in `4'b1010`"
 )]
 #[case::large_number(
     "a = 9223372036854775808",
-    "'9' at line 4, column 5, expected a number up to 9223372036854775807. Write a larger one as \
+    "'9' at line 3, column 5, expected a number up to 9223372036854775807. Write a larger one as \
      a FASM value, as in `64'hFF`"
 )]
 #[case::open_text(
     "a = \"b",
-    "end of line at line 4, column 7, expected `\"`, `\\\"` or `\\\\`"
+    "end of line at line 3, column 7, expected `\"`, `\\\"` or `\\\\`"
 )]
 #[case::open_backtick(
     "`a = 1",
-    "end of line at line 4, column 7, expected a backtick at the end of the name"
+    "end of line at line 3, column 7, expected a backtick at the end of the name"
 )]
 #[case::empty_backticks(
     "`` = 1",
-    "'`' at line 4, column 2, expected a name between the backticks"
+    "'`' at line 3, column 2, expected a name between the backticks"
 )]
 #[case::entry_with_a_colon(
     "a {\n  B: C\n}",
-    "':' at line 5, column 4, expected the end of the line"
+    "':' at line 4, column 4, expected the end of the line"
 )]
-#[case::macro_without_parameters("macro m {\n}", "'{' at line 4, column 9, expected `(`")]
+#[case::macro_without_parameters("macro m {\n}", "'{' at line 3, column 9, expected `(`")]
 #[case::parameter_without_a_type(
     "macro m(a) {}",
-    "')' at line 4, column 10, expected `:` and a type"
+    "')' at line 3, column 10, expected `:` and a type"
 )]
 #[case::unknown_type(
     "macro m(a: Tile) {}",
-    "'T' at line 4, column 12, expected a type, which is `Int`, `Bool`, `Str`, `Bits`, `Loc`, \
+    "'T' at line 3, column 12, expected a type, which is `Int`, `Bool`, `Str`, `Bits`, `Loc`, \
      `Offset`, `Bel`, `Bel<KIND>`, `Wire`, `Pip`, `Pin`, `Net`, `Macro`, `Instance` or `List<TYPE>`"
 )]
 #[case::list_without_an_item_type(
     "macro m(a: List) {}",
-    "')' at line 4, column 16, expected `<` and the type of an item"
+    "')' at line 3, column 16, expected `<` and the type of an item"
 )]
 #[case::function_without_a_result(
     "fn f() {}",
-    "'{' at line 4, column 8, expected `->` and the type of the result"
+    "'{' at line 3, column 8, expected `->` and the type of the result"
 )]
 fn a_syntax_error_names_its_place(#[case] text: &str, #[case] message: &str) {
     assert_eq!(
@@ -638,10 +632,10 @@ fn a_syntax_error_names_its_place(#[case] text: &str, #[case] message: &str) {
 fn an_invalid_part_names_its_line(#[case] text: &str, #[case] message: &str) {
     let error = parse_program(&format!("{HEADER}\n{text}"), FileId::MAIN).unwrap_err();
     assert!(
-        matches!(&error, ParseError::Invalid { line: 5, .. }),
+        matches!(&error, ParseError::Invalid { line: 4, .. }),
         "{error:?}"
     );
-    assert_eq!(error.to_string(), format!("line 5: {message}"));
+    assert_eq!(error.to_string(), format!("line 4: {message}"));
 }
 
 /// The text is that of the tokens and of the spaces between them.

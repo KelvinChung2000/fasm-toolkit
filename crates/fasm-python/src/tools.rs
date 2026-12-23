@@ -162,7 +162,7 @@ impl Source {
         let source = py.detach(|| fasm::load_source(path)).map_err(load_error)?;
         let fasm::Source::Program(program) = source else {
             return Err(FasmValidationError::new_err(
-                "only FASM++ version 2 has macros. Name a file that starts with `fasmpp 2`",
+                "only FASM++ has macros. Name a file that starts with `design NAME for \"PART\"`",
             ));
         };
         let macros = macros.iter().map(|text| {

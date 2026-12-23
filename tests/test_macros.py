@@ -39,7 +39,6 @@ _CASES = {
     "two_tile": _Case(
         chipdb="chipdb",
         text="""\
-fasmpp 2
 design d for "part-1"
 
 macro m(at: Bel<PAD>) {
@@ -63,7 +62,6 @@ macro m(at: Bel<PAD>) {
     "source_first": _Case(
         chipdb="source_first_chipdb",
         text="""\
-fasmpp 2
 design d for "part-b"
 
 macro m(at: Bel<LUT4>) {
@@ -219,10 +217,8 @@ def test_faults_are_design_errors(
     assert (result.exit_code, result.stderr) == (1, f"{file}: {message}\n")
 
 
-def test_macros_are_in_version_2_only(device: Device, tmp_path: Path) -> None:
+def test_plain_fasm_has_no_macros(device: Device, tmp_path: Path) -> None:
     file = tmp_path / "m.fasm"
     file.write_text("INT_X0Y0.LUT.INIT[0]\n")
-    with pytest.raises(
-        FasmValidationError, match="only FASM\\+\\+ version 2 has macros"
-    ):
+    with pytest.raises(FasmValidationError, match="only FASM\\+\\+ has macros"):
         anchors("m", file, device=device)

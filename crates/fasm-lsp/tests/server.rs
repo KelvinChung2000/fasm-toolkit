@@ -17,7 +17,7 @@ use tempfile::TempDir;
 mod common;
 use common::names::{COLUMN, Names, ROW, SOURCE_FIRST, TWO_TILE};
 
-const HEAD: &str = "fasmpp 2\ndesign d for \"PART\"\n\n";
+const HEAD: &str = "design d for \"PART\"\n\n";
 const HEAD_1: &str = "fasmpp 1\ndesign \"d\" part \"PART\"\n";
 
 /// A Bel with a value of `CLOCK` that it does not have.
@@ -193,8 +193,8 @@ fn labels(found: &Value) -> Vec<&str> {
 #[case::syntax(format!("{HEAD}n = [\n  A.Z §B.Z§\n]\n"), "syntax", 1)]
 #[case::text(format!("{HEAD}§TILE.CLOCK[1:3]§\n"), "invalid-text", 1)]
 #[case::first_line_of_a_statement(format!("{HEAD}macro m(a: Int) {{\n}}\n§m(§\n  1,\n)\n"), "unnamed-instance", 1)]
-#[case::header("fasmpp 2\ndesign d for §\"other\"§\n".to_owned(), "wrong-part", 1)]
-#[case::comment_after_the_version("fasmpp 2# note\ndesign d for §\"other\"§\n".to_owned(), "wrong-part", 1)]
+#[case::header("design d for §\"other\"§\n".to_owned(), "wrong-part", 1)]
+#[case::comment_above_the_header("# note\n\ndesign d for §\"other\"§\n".to_owned(), "wrong-part", 1)]
 #[case::option(format!("{HEAD}MIX_SITE {{ CLOCK = §BLUE§ }} # é\n"), "unknown-option", 1)]
 #[case::missing_file(format!("{HEAD}§import \"none.fasmpp\"§\n"), "load", 1)]
 #[case::file_that_imports_itself(format!("{HEAD}§import \"main.fasmpp\"§\n"), "load", 1)]
@@ -411,7 +411,7 @@ v = stage(MIX4)
 
 /// `use_of` and `definition` are parts of a file with a `§` in the word.
 #[rstest]
-#[case::import_path("import \"l§ib", "lib.fasmpp", "fasmpp 2")]
+#[case::import_path("import \"l§ib", "lib.fasmpp", "design d")]
 #[case::imported_file("cp§u.v.a", "main.fasmpp", "as §cpu§")]
 #[case::parameter("mix = a§t", "main.fasmpp", "(§at§: Bel")]
 #[case::own_name("§n = pad", "main.fasmpp", "\n§n§ = pad")]
@@ -903,8 +903,7 @@ fn each_word_has_its_role(
     let text = fabric.fill(&format!("{HEAD}{statements}"));
     editor.open("main.fasmpp", 1, &text);
     let found = roles(&mut editor, "main.fasmpp", &text).replace("# é", "#_é");
-    let head = fabric
-        .fill("fasmpp:keyword 2:number design:keyword d:variable for:keyword \"PART\":string");
+    let head = fabric.fill("design:keyword d:variable for:keyword \"PART\":string");
     let found = found.strip_prefix(&head).unwrap().trim_start();
     assert_eq!(found, fabric.fill(expected));
     editor.stop();
@@ -923,7 +922,7 @@ fn without_a_device_there_are_syntax_faults_and_definitions(
     };
     assert_eq!(log.method, "window/logMessage");
     assert!(log.params["message"].as_str().unwrap().contains("--chipdb"));
-    editor.open("fault.fasmpp", 1, "fasmpp 2\ndesign d for \"P\"\nnet =\n");
+    editor.open("fault.fasmpp", 1, "design d for \"P\"\nnet =\n");
     assert_eq!(
         codes(&editor.diagnostics("fault.fasmpp", Some(1))),
         ["syntax"]
@@ -936,7 +935,7 @@ fn without_a_device_there_are_syntax_faults_and_definitions(
     let found = editor.ask_after_change("main.fasmpp", &marked, "textDocument/definition");
     assert_eq!(
         found["range"]["start"],
-        json!({ "line": 3, "character": 0 })
+        json!({ "line": 2, "character": 0 })
     );
     editor.stop();
 }

@@ -20,7 +20,7 @@ const AROUND: &str = "`( )` around a comparison in `< >`";
 const TYPE: &str = "a type, which is `Int`, `Bool`, `Str`, `Bits`, `Loc`, `Offset`, `Bel`, `Bel<KIND>`, \
                     `Wire`, `Pip`, `Pin`, `Net`, `Macro`, `Instance` or `List<TYPE>`";
 
-/// Parses a file of FASM++ version 2 whose spans refer to `file`. Returns the first fault.
+/// Parses a file of FASM++ whose spans refer to `file`. Returns the first fault.
 pub fn parse_program(text: &str, file: FileId) -> Result<Program, ParseError> {
     check_length(text)?;
     program(text, file).map_err(|error| *error)
@@ -66,21 +66,13 @@ fn without_last_blank(mut lines: Vec<Margin>) -> Vec<Margin> {
 }
 
 fn header(cursor: &mut Cursor<'_>) -> Parsed<Header> {
-    cursor.expect_word("fasmpp")?;
-    cursor.skip();
-    if cursor.digits() != "2" {
-        return Err(cursor.fault("`2`"));
-    }
-    cursor.advance(1);
-    let version_comment = cursor.end_of_statement()?;
-    let lines = without_last_blank(cursor.margin(true));
+    let lines = cursor.margin(true);
     cursor.expect_word("design")?;
     let name = cursor.name()?;
     cursor.expect_word("for")?;
     let part = quoted(cursor, "the name of a part in double quotes")?;
     let comment = cursor.end_of_statement()?;
     Ok(Header {
-        version_comment,
         name,
         part,
         notes: Notes::new(lines, comment),

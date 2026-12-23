@@ -255,8 +255,7 @@ net "q" {
     two_tile::file(FormatVersion::V6),
     "part-1",
     FASM,
-    r#"fasmpp 2
-design top for "part-1"
+    r#"design top for "part-1"
 
 SLICE_X2Y0 {
   AFF.ZINI = ON
@@ -272,8 +271,7 @@ q = SLICE_X2Y0.AQ -> INT_X0Y0/B -> SLICE_X3Y0.AX
     source_first::file(FormatVersion::V6),
     "part-a",
     SOURCE_FIRST_FASM,
-    r#"fasmpp 2
-design top for "part-a"
+    r#"design top for "part-a"
 
 X0Y0.`A.FF` {
   ENABLE = ON

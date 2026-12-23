@@ -264,8 +264,6 @@ impl Writer {
     }
 
     fn header(&mut self, header: &Header) -> fmt::Result {
-        self.write_str("fasmpp 2")?;
-        self.end_line(header.version_comment.as_ref())?;
         self.margin(header.notes.lines())?;
         let (name, part) = (&header.name.value, Quoted(&header.part.value));
         write!(self, "design {name} for {part}")?;

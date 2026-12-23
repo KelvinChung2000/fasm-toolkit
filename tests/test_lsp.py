@@ -58,7 +58,7 @@ def serve(*args: str) -> Generator[Server]:
 def test_process_reports_a_fault_and_stops(
     tmp_path: Path, database: str, part: str
 ) -> None:
-    text = f'fasmpp 2\ndesign d for "{part}"\n\na = NONE {{}}\n'
+    text = f'design d for "{part}"\n\na = NONE {{}}\n'
     document = {
         "uri": (tmp_path / "new.fasmpp").as_uri(),
         "languageId": "fasmpp",

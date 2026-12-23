@@ -178,7 +178,7 @@ pub struct Block<T> {
     pub notes: Notes,
 }
 
-/// A file of version 2. `end` has the lines below the last statement.
+/// A file of FASM++. `end` has the lines below the last statement.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Program {
     pub file: FileId,
@@ -188,10 +188,9 @@ pub struct Program {
     pub end: Vec<Margin>,
 }
 
-/// `fasmpp 2` and `design NAME for "PART"`. `notes` is that of the `design` line.
+/// `design NAME for "PART"`, below comments and blank lines only.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Header {
-    pub version_comment: Option<Comment>,
     pub name: Located<Name>,
     pub part: Located<Box<str>>,
     pub notes: Notes,

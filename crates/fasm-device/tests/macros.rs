@@ -100,7 +100,7 @@ fn anchors_agree_with_a_design(#[values(COLUMN, ROW)] fabric: Names, #[case] exp
     STAGE.to_owned(),
     "macro `line<stage, 9>` fits at no Bel. The other faults here are those at MIX1. Correct the \
      macro, or give it other arguments\n\
-     line 12 (via line(...)): the grid has only 3 more MIX from MIX1 in the direction of \
+     line 11 (via line(...)): the grid has only 3 more MIX from MIX1 in the direction of \
      FOUR_ON. Start at another Bel, or use a smaller offset",
     &["no-anchor", "too-few-bels"]
 )]

@@ -203,13 +203,6 @@ impl<'t> Reader<'t> {
     }
 
     fn header(&mut self) {
-        let is_word =
-            |this: &Self, word: &str| this.peek().is_some_and(|token| this.text_of(token) == word);
-        if !is_word(self, "fasmpp") {
-            return;
-        }
-        self.push(Role::Keyword);
-        self.end_of_statement();
         while let Some(token) = self.peek() {
             match token.kind {
                 TokenKind::LineEnd => self.at += 1,
@@ -217,7 +210,7 @@ impl<'t> Reader<'t> {
                 _ => break,
             }
         }
-        if is_word(self, "design") {
+        if (self.peek()).is_some_and(|token| self.text_of(token) == "design") {
             self.push(Role::Keyword);
             self.end_of_statement();
         }

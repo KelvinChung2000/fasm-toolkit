@@ -327,18 +327,19 @@ pub(crate) fn unexpected(start: &str, rest: &str, line: usize, expected: String)
     }
 }
 
-/// Whether the first line of `text` is the header of FASM++ version 2.
+/// Whether `text` is FASM++ and not FASM. The first line that is not blank or a comment tells it:
+/// `design` and a name start a program, but `design` alone is a feature.
 pub fn is_program(text: &str) -> bool {
-    let Some(rest) = text
-        .trim_start_matches([' ', '\t'])
-        .strip_prefix("fasmpp")
-        .filter(|rest| rest.starts_with([' ', '\t']))
-    else {
+    const SPACES: [char; 2] = [' ', '\t'];
+    let first = (text.lines())
+        .map(|line| line.trim_start_matches(SPACES))
+        .find(|line| !line.is_empty() && !line.starts_with('#'));
+    let Some(after) = first.and_then(|line| line.strip_prefix("design")) else {
         return false;
     };
-    let version = rest.trim_start_matches([' ', '\t']);
-    let end = version.find(|digit: char| !digit.is_ascii_digit());
-    version[..end.unwrap_or(version.len())].trim_start_matches('0') == "2"
+    let name = after.trim_start_matches(SPACES);
+    let starts_name = |c: char| c.is_ascii_alphabetic() || matches!(c, '_' | '`');
+    name.len() < after.len() && name.starts_with(starts_name)
 }
 
 /// Fails if a place in `text` does not fit in a [`Span`](crate::Span).

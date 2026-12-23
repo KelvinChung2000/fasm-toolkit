@@ -140,7 +140,6 @@ def test_statements_become_typed_items() -> None:
 
 
 _VERSION_2 = """\
-fasmpp 2
 design top for "part-1"
 
 INT_X0Y0.LUT.INIT[0]
@@ -236,11 +235,11 @@ def test_version_2_statements_keep_their_lines(device: Device, tmp_path: Path) -
     mix, pad, lut = (item for item in design.items if isinstance(item, Instance))
     data, zero = (item for item in design.items if isinstance(item, Net))
     prohibits = [item.line for item in design.items if isinstance(item, Prohibit)]
-    assert [item.line for item in (mix, pad, lut)] == [6, 11, 14]
+    assert [item.line for item in (mix, pad, lut)] == [5, 10, 13]
     settings = [s.line for s in mix.statements if isinstance(s, Setting)]
-    assert settings == [7, 8]
-    assert (data.line, [s.line for s in data.statements]) == (23, [23, 23])
-    assert (zero.line, prohibits) == (24, [18, 19, 20, 21])
+    assert settings == [6, 7]
+    assert (data.line, [s.line for s in data.statements]) == (22, [22, 22])
+    assert (zero.line, prohibits) == (23, [17, 18, 19, 20])
 
 
 def test_version_2_without_a_device_is_a_fault(device: Device) -> None:
@@ -250,9 +249,7 @@ def test_version_2_without_a_device_is_a_fault(device: Device) -> None:
     design = Design(Header(Version.V2, "top", "part-1"), items=())
     with pytest.raises(FasmValidationError, match="Write it with `write_design"):
         design.to_string()
-    assert write_design(design, device=device).text == (
-        'fasmpp 2\ndesign top for "part-1"\n'
-    )
+    assert write_design(design, device=device).text == 'design top for "part-1"\n'
 
 
 def test_version_1_cannot_write_a_part_of_version_2(device: Device) -> None:
@@ -321,7 +318,7 @@ def _write_files(folder: Path, files: dict[str, str]) -> Path:
     """Write version 2 files with these statements. Return the path of the first."""
     for name, statements in files.items():
         path = folder / name
-        path.write_text(f'fasmpp 2\ndesign top for "part-1"\n{statements}')
+        path.write_text(f'design top for "part-1"\n{statements}')
     return folder / next(iter(files))
 
 
@@ -332,7 +329,7 @@ def _write_files(folder: Path, files: dict[str, str]) -> Path:
             {"a.fasmpp": 'import "b.fasmpp" as b\n'},
             FasmLoadError,
             "load",
-            ["b.fasmpp: the file cannot be read", "a.fasmpp imports it on line 3"],
+            ["b.fasmpp: the file cannot be read", "a.fasmpp imports it on line 2"],
             id="missing",
         ),
         pytest.param(
@@ -349,14 +346,14 @@ def _write_files(folder: Path, files: dict[str, str]) -> Path:
             {"a.fasmpp": 'import "b.fasmpp" as b\n', "b.fasmpp": "a = = 5\n"},
             FasmSyntaxError,
             "syntax",
-            ["b.fasmpp: unexpected '='", "a.fasmpp imports it on line 3"],
+            ["b.fasmpp: unexpected '='", "a.fasmpp imports it on line 2"],
             id="syntax",
         ),
         pytest.param(
             {"a.fasmpp": "a = = 5\n"},
             FasmSyntaxError,
             "syntax",
-            ["unexpected '=' at line 3"],
+            ["unexpected '=' at line 2"],
             id="syntax-of-the-main-file",
         ),
     ],
@@ -395,7 +392,6 @@ def _write_library(folder: Path, entry: str) -> Path:
 
 
 _FLAT = """\
-fasmpp 2
 design top for "part-1"
 
 u.i = PAD_X0Y0 {
@@ -428,13 +424,12 @@ def test_calls_of_a_design_are_typed(device: Device, tmp_path: Path) -> None:
     assert isinstance(cell, Instance)
     assert isinstance(net, Net)
     assert design.files == (main, tmp_path / "lib.fasmpp")
-    assert design.calls == (Call(text="u = m(...)", line=4),)
-    assert (cell.file, cell.line, cell.call) == (1, 4, 0)
-    assert (net.file, net.line, net.call) == (0, 5, None)
+    assert design.calls == (Call(text="u = m(...)", line=3),)
+    assert (cell.file, cell.line, cell.call) == (1, 3, 0)
+    assert (net.file, net.line, net.call) == (0, 4, None)
 
 
 _OPEN = """\
-fasmpp 2
 design d for "part-1"
 
 i = PAD_X0Y0 {}
@@ -467,7 +462,7 @@ def test_route_fills_the_gaps_of_the_named_nets(
 @pytest.mark.parametrize(
     ("nets", "line", "code", "message"),
     [
-        pytest.param([], 8, "no-path", _NO_PATH, id="no-path"),
+        pytest.param([], 7, "no-path", _NO_PATH, id="no-path"),
         pytest.param(
             ["x*"],
             None,
@@ -511,23 +506,23 @@ def test_fault_in_a_macro_names_the_call(
     )
     with pytest.raises(DesignError) as caught:
         compile_design(load_design(main, device=device), device=device)
-    place = f"line 5 of {library} (via u = m(...) on line 4)"
+    place = f"line 4 of {library} (via u = m(...) on line 3)"
     assert str(caught.value) == f"{place}: {message}"
     (fault,) = caught.value.diagnostics
-    assert (fault.file, fault.via) == (library, (Via(call="u = m(...)", line=4),))
+    assert (fault.file, fault.via) == (library, (Via(call="u = m(...)", line=3),))
 
     command = ["compile", str(main), "--chipdb", str(chipdb)]
     result = CliRunner().invoke(app, command)
-    assert result.stderr == f"{library}:5 (via u = m(...) on line 4): {message}\n"
+    assert result.stderr == f"{library}:4 (via u = m(...) on line 3): {message}\n"
     result = CliRunner().invoke(app, [*command, "--json"])
     assert json.loads(result.stderr) == [
         {
             "message": message,
-            "line": 5,
+            "line": 4,
             "code": "unknown-option",
             "suggestions": [],
             "file": str(library),
-            "via": [{"call": "u = m(...)", "line": 4}],
+            "via": [{"call": "u = m(...)", "line": 3}],
         }
     ]
 
@@ -538,14 +533,14 @@ def test_fault_in_a_macro_names_the_call(
         pytest.param(
             "compile",
             "a = MIX_X0Y0 {}\nb = MIX_X0Y0 {}\n",
-            ":4: Bel MIX_X0Y0 is already configured on line 3. "
+            ":3: Bel MIX_X0Y0 is already configured on line 2. "
             "Put all its entries there",
             id="second-configuration",
         ),
         pytest.param(
             "compile",
             "a = PAD_X0Y0 {}\na.Z ~> INT_X0Y0/MEET\n",
-            ":4: the path from a.Z to INT_X0Y0/MEET is open. Run `route` to fill it, "
+            ":3: the path from a.Z to INT_X0Y0/MEET is open. Run `route` to fill it, "
             "or write its steps",
             id="open-gap",
         ),
@@ -621,7 +616,6 @@ _VERSION_2_DESIGNS = [
     pytest.param(
         "device",
         """\
-fasmpp 2
 design demo for "part-1"
 ff = SLICE_X2Y0 {
   AFF.ZINI = ON
@@ -644,7 +638,6 @@ INT_X0Y0.C.B
     pytest.param(
         "source_first",
         """\
-fasmpp 2
 design demo for "part-b"
 ff = X0Y0.`A.FF` {
   ENABLE = ON
@@ -701,7 +694,7 @@ def test_occupancy_names_what_is_prohibited(
     sites: list[str],
 ) -> None:
     device: Device = request.getfixturevalue(fabric)
-    header = f'fasmpp 2\ndesign d for "{part}"\n'
+    header = f'design d for "{part}"\n'
     nodes = [device.node(device.wire(tile=device.tile(tile), name=wire))]
     named = [device.site(site) for site in sites]
     prohibit = f"prohibit(region({tile}, {tile}))\n"

@@ -23,7 +23,6 @@ _BUFFER = 'inst "buffer" BUFHCE at BUFHCE_X1Y13 {\n}\n'
 _NET = 'net "q" {\n  outpin "a" AQ\n  pip INT_X0Y0 A -> B\n}\n'
 _VERSION_1 = f"{_HEADER}{_INSTANCES}{_NET}"
 _VERSION_2 = """\
-fasmpp 2
 design top for "part-1"
 a = SLICE_X2Y0 {}
 b = SLICE_X3Y0 {}

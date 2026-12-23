@@ -156,7 +156,7 @@ fn input_that_must_be_high(#[case] equation: &str, #[case] net: &str, #[case] us
         return;
     };
     let fault = format!(
-        "line 5: output O6 of LUT ALUT of Bel SLICE_X3Y0 is right only while input A2 is high, \
+        "line 4: output O6 of LUT ALUT of Bel SLICE_X3Y0 is right only while input A2 is high, \
          but net `{user}` uses that pin. Tie A2 to a `1'b1` net, or write A2 in the equation, \
          such as `A2 & f | ~A2 & g`"
     );
@@ -251,12 +251,12 @@ fn step_takes_the_pip_of_any_tile_of_the_node(
 #[rstest]
 #[case::several_pips_of_another_tile(
     "TILE2/MIX_I0",
-    "line 4: 2 PIPs lead from TILE1/PAD_OUT to TILE2/MIX_I0: TILE1/TWIN0 -> MEET, TILE1/TWIN1 -> MEET. Write the source wire of one of them as a step before it",
+    "line 3: 2 PIPs lead from TILE1/PAD_OUT to TILE2/MIX_I0: TILE1/TWIN0 -> MEET, TILE1/TWIN1 -> MEET. Write the source wire of one of them as a step before it",
     "several-pips-for-step"
 )]
 #[case::no_pip_from_the_wire(
     "TILE1/TAP -> TILE2/MIX_I0",
-    "line 4: no PIP leads from TILE1/TAP to TILE2/MIX_I0. Write the steps to one of the PIPs that drive TILE2/MIX_I0: TILE1/TWIN0 -> MEET, TILE1/TWIN1 -> MEET",
+    "line 3: no PIP leads from TILE1/TAP to TILE2/MIX_I0. Write the steps to one of the PIPs that drive TILE2/MIX_I0: TILE1/TWIN0 -> MEET, TILE1/TWIN1 -> MEET",
     "no-pip-for-step"
 )]
 fn faulty_step_lists_the_pips_of_each_tile(
@@ -272,92 +272,92 @@ fn faulty_step_lists_the_pips_of_each_tile(
 #[rstest]
 #[case::unknown_name_with_a_value(
     "TYPO = 1",
-    "line 4: Bel MIX_SITE has no setting, LUT output or feature `TYPO`. It has `CLOCK`, `TABLE`, `LEVEL`, `TABLE.LOW`, `TABLE.HIGH`, `INIT`, `L0`, `L1` and `BYPASS`",
+    "line 3: Bel MIX_SITE has no setting, LUT output or feature `TYPO`. It has `CLOCK`, `TABLE`, `LEVEL`, `TABLE.LOW`, `TABLE.HIGH`, `INIT`, `L0`, `L1` and `BYPASS`",
     "unknown-entry"
 )]
 #[case::closest_setting(
     "TABL = 1",
-    "line 4: Bel MIX_SITE has no setting, LUT output or feature `TABL`. The closest one is `TABLE`",
+    "line 3: Bel MIX_SITE has no setting, LUT output or feature `TABL`. The closest one is `TABLE`",
     "unknown-entry"
 )]
 #[case::closest_feature(
     "INITT = 1",
-    "line 4: Bel MIX_SITE has no setting, LUT output or feature `INITT`. The closest one is `INIT`",
+    "line 3: Bel MIX_SITE has no setting, LUT output or feature `INITT`. The closest one is `INIT`",
     "unknown-entry"
 )]
 #[case::unknown_option(
     "CLOCK = TYPO",
-    "line 4: setting CLOCK of Bel MIX_SITE has no option TYPO. Its options are RISING, FALLING",
+    "line 3: setting CLOCK of Bel MIX_SITE has no option TYPO. Its options are RISING, FALLING",
     "unknown-option"
 )]
 #[case::number_for_an_option(
     "CLOCK = 1",
-    "line 4: setting CLOCK of Bel MIX_SITE has no option 1. Its options are RISING, FALLING",
+    "line 3: setting CLOCK of Bel MIX_SITE has no option 1. Its options are RISING, FALLING",
     "unknown-option"
 )]
 #[case::unknown_quoted_option(
     "LEVEL = \"2.5\"",
-    "line 4: setting LEVEL of Bel MIX_SITE has no option \"2.5\". Its options are \"1.0\", \"1.8\"",
+    "line 3: setting LEVEL of Bel MIX_SITE has no option \"2.5\". Its options are \"1.0\", \"1.8\"",
     "unknown-option"
 )]
 #[case::option_for_a_number(
     "TABLE = \"RISING\"",
-    "line 4: setting TABLE of Bel MIX_SITE is a number of 8 bits, not RISING",
+    "line 3: setting TABLE of Bel MIX_SITE is a number of 8 bits, not RISING",
     "option-for-number"
 )]
 #[case::number_too_wide(
     "TABLE = 256",
-    "line 4: 256 does not fit in the 8 bits of setting TABLE of Bel MIX_SITE",
+    "line 3: 256 does not fit in the 8 bits of setting TABLE of Bel MIX_SITE",
     "number-too-wide"
 )]
 #[case::width_too_wide(
     "TABLE = 9'h1",
-    "line 4: 9'h1 does not fit in the 8 bits of setting TABLE of Bel MIX_SITE",
+    "line 3: 9'h1 does not fit in the 8 bits of setting TABLE of Bel MIX_SITE",
     "number-too-wide"
 )]
 #[case::setting_twice(
     "CLOCK = RISING\nCLOCK = FALLING",
-    "line 5: setting CLOCK of cell `mix` is FALLING here, but RISING on line 4. Keep one of them",
+    "line 4: setting CLOCK of cell `mix` is FALLING here, but RISING on line 3. Keep one of them",
     "setting-twice"
 )]
 #[case::unknown_lut(
     "TYPO.LOW = I0",
-    "line 4: Bel MIX_SITE has no setting 'TYPO.LOW'. Its settings are CLOCK, TABLE, LEVEL",
+    "line 3: Bel MIX_SITE has no setting 'TYPO.LOW'. Its settings are CLOCK, TABLE, LEVEL",
     "unknown-setting"
 )]
 #[case::unknown_output(
     "TABLE.TYPO = I0",
-    "line 4: LUT TABLE of Bel MIX_SITE has no output TYPO. Its outputs are LOW, HIGH",
+    "line 3: LUT TABLE of Bel MIX_SITE has no output TYPO. Its outputs are LOW, HIGH",
     "unknown-lut-output"
 )]
 #[case::unknown_input(
     "TABLE.LOW = I0 & TYPO",
-    "line 4: output LOW of LUT TABLE of Bel MIX_SITE has no input TYPO. Its inputs are I0, I1",
+    "line 3: output LOW of LUT TABLE of Bel MIX_SITE has no input TYPO. Its inputs are I0, I1",
     "unknown-lut-input"
 )]
 #[case::equations_disagree(
     "TABLE.LOW = I0\nTABLE.LOW = I1",
-    "line 5: `TABLE.LOW` and `TABLE.LOW` on line 4 disagree on bit 1 of TILE.MIX_NAME.INIT, which is entry 1 of LOW (I0=1, I1=0). Change one of them",
+    "line 4: `TABLE.LOW` and `TABLE.LOW` on line 3 disagree on bit 1 of TILE.MIX_NAME.INIT, which is entry 1 of LOW (I0=1, I1=0). Change one of them",
     "word-conflict"
 )]
 #[case::equation_after_a_number(
     "TABLE = 0\nTABLE.HIGH = I0",
-    "line 5: `TABLE.HIGH` and `TABLE` on line 4 disagree on bit 6 of TILE.MIX_NAME.INIT, which is entry 2 of HIGH (I1=0, I0=1). Change one of them",
+    "line 4: `TABLE.HIGH` and `TABLE` on line 3 disagree on bit 6 of TILE.MIX_NAME.INIT, which is entry 2 of HIGH (I1=0, I0=1). Change one of them",
     "word-conflict"
 )]
 #[case::number_after_an_equation(
     "TABLE.HIGH = I0\nTABLE = 0",
-    "line 5: `TABLE` and `TABLE.HIGH` on line 4 disagree on bit 6 of TILE.MIX_NAME.INIT, which is entry 2 of HIGH (I1=0, I0=1). Change one of them",
+    "line 4: `TABLE` and `TABLE.HIGH` on line 3 disagree on bit 6 of TILE.MIX_NAME.INIT, which is entry 2 of HIGH (I1=0, I0=1). Change one of them",
     "word-conflict"
 )]
 #[case::line_after_a_number(
     "TABLE = 0\nINIT[3:2] = 2'b10",
-    "line 5: `TILE.MIX_NAME.INIT[3:2]` and `TABLE` on line 4 disagree on bit 3 of TILE.MIX_NAME.INIT. Change one of them",
+    "line 4: `TILE.MIX_NAME.INIT[3:2]` and `TABLE` on line 3 disagree on bit 3 of TILE.MIX_NAME.INIT. Change one of them",
     "word-conflict"
 )]
 #[case::unknown_feature(
     "TYPO",
-    "line 4: tile type KIND has no feature 'MIX_NAME.TYPO' (from TILE.MIX_NAME.TYPO)",
+    "line 3: tile type KIND has no feature 'MIX_NAME.TYPO' (from TILE.MIX_NAME.TYPO)",
     "unknown-feature"
 )]
 fn faulty_instance(
@@ -372,57 +372,57 @@ fn faulty_instance(
 #[rstest]
 #[case::no_driver(
     "TILE/TWIN0 -> TAP",
-    "line 6: no net reaches wire TILE/TWIN0, where this path starts. Start it at a pin, or write a path to that wire",
+    "line 5: no net reaches wire TILE/TWIN0, where this path starts. Start it at a pin, or write a path to that wire",
     "no-net-at-wire"
 )]
 #[case::unknown_wire(
     "pad.Z -> TILE/TYPO",
-    "line 6: tile TILE has no wire `TYPO`. Correct the name, or choose another tile",
+    "line 5: tile TILE has no wire `TYPO`. Correct the name, or choose another tile",
     "unknown-wire"
 )]
 #[case::no_pip(
     "pad.Z -> TILE/MIX_I0",
-    "line 6: no PIP leads from TILE/PAD_OUT to TILE/MIX_I0. The device has no PIP that drives TILE/MIX_I0. Choose another wire",
+    "line 5: no PIP leads from TILE/PAD_OUT to TILE/MIX_I0. The device has no PIP that drives TILE/MIX_I0. Choose another wire",
     "no-pip-for-step"
 )]
 #[case::no_pip_from_a_constant(
     "1'b0 -> TILE/TAP",
-    "line 6: no PIP leads from 1'b0 to TILE/TAP. Write the steps to one of the PIPs that drive TILE/TAP: TILE/TWIN0 -> TAP",
+    "line 5: no PIP leads from 1'b0 to TILE/TAP. Write the steps to one of the PIPs that drive TILE/TAP: TILE/TWIN0 -> TAP",
     "no-pip-for-step"
 )]
 #[case::pips_from_elsewhere(
     "pad.Z -> TILE/TAP -> MEET",
-    "line 6: no PIP leads from TILE/TAP to TILE/MEET. Write the steps to one of the PIPs that drive TILE/MEET: TILE/TWIN0 -> MEET, TILE/TWIN1 -> MEET",
+    "line 5: no PIP leads from TILE/TAP to TILE/MEET. Write the steps to one of the PIPs that drive TILE/MEET: TILE/TWIN0 -> MEET, TILE/TWIN1 -> MEET",
     "no-pip-for-step"
 )]
 #[case::several_pips(
     "pad.Z -> TILE/MEET",
-    "line 6: 2 PIPs lead from TILE/PAD_OUT to TILE/MEET: TILE/TWIN0 -> MEET, TILE/TWIN1 -> MEET. Write the source wire of one of them as a step before it",
+    "line 5: 2 PIPs lead from TILE/PAD_OUT to TILE/MEET: TILE/TWIN0 -> MEET, TILE/TWIN1 -> MEET. Write the source wire of one of them as a step before it",
     "several-pips-for-step"
 )]
 #[case::several_pips_to_a_pin(
     "pad.Z -> pad.D",
-    "line 6: 2 PIPs lead from TILE/PAD_OUT to pad.D: TILE/TWIN0 -> MEET, TILE/TWIN1 -> MEET. Write the source wire of one of them as a step before it",
+    "line 5: 2 PIPs lead from TILE/PAD_OUT to pad.D: TILE/TWIN0 -> MEET, TILE/TWIN1 -> MEET. Write the source wire of one of them as a step before it",
     "several-pips-for-step"
 )]
 #[case::hidden_through(
     "pad.Z -> TILE/TAP -> TAP_OUT",
-    "line 6: PIP TILE/TAP -> TAP_OUT passes through a Bel. Write it in a path as `MIX_SITE.I -> MIX_SITE.O`",
+    "line 5: PIP TILE/TAP -> TAP_OUT passes through a Bel. Write it in a path as `MIX_SITE.I -> MIX_SITE.O`",
     "hidden-through"
 )]
 #[case::site_without_paths(
     "pad.Z -> PAD_SITE.D -> PAD_SITE.Z",
-    "line 6: Bel PAD_SITE has no path from D to Z. It has no paths. Choose another Bel",
+    "line 5: Bel PAD_SITE has no path from D to Z. It has no paths. Choose another Bel",
     "no-path-through"
 )]
 #[case::unreached_start(
     "pad.Z -> TILE/TWIN0\nTILE/MEET -> MEET",
-    "line 7: net `n` does not reach wire TILE/MEET. To connect it, add `TILE/TWIN0 -> MEET` or `TILE/TWIN1 -> MEET`",
+    "line 6: net `n` does not reach wire TILE/MEET. To connect it, add `TILE/TWIN0 -> MEET` or `TILE/TWIN1 -> MEET`",
     "unreached-wire"
 )]
 #[case::second_driver(
     "pad.Z -> TILE/TWIN0 -> MEET\npad.Z -> TILE/TWIN0 -> TWIN1 -> MEET",
-    "line 7: PIP TILE/TWIN1 -> MEET of net `n` drives a wire that PIP TILE/TWIN0 -> MEET of net `n` already drives",
+    "line 6: PIP TILE/TWIN1 -> MEET of net `n` drives a wire that PIP TILE/TWIN0 -> MEET of net `n` already drives",
     "second-driver"
 )]
 fn faulty_route(
@@ -438,35 +438,35 @@ const TWO_CLOCKS: &str = "mix = MIX_SITE {\n  CLOCK = RISING\n}\n\
                           pad = PAD_SITE {\n  CLOCK = FALLING\n}\n";
 
 #[rstest]
-#[case::settings_of_two_instances(TWO_CLOCKS.to_owned(), "line 7: feature TILE.CLOCK.FALLING and TILE.CLOCK.RISING on line 4 disagree on bit 53 of tile TILE. Remove one of them", &["bit-conflict"])]
+#[case::settings_of_two_instances(TWO_CLOCKS.to_owned(), "line 6: feature TILE.CLOCK.FALLING and TILE.CLOCK.RISING on line 3 disagree on bit 53 of tile TILE. Remove one of them", &["bit-conflict"])]
 #[case::line_and_setting(
     format!("TILE.CLOCK.FALLING\n{}", mix("CLOCK = RISING")),
-    "line 5: feature TILE.CLOCK.RISING and TILE.CLOCK.FALLING on line 3 disagree on bit 53 of tile TILE. Remove one of them",
+    "line 4: feature TILE.CLOCK.RISING and TILE.CLOCK.FALLING on line 2 disagree on bit 53 of tile TILE. Remove one of them",
     &["bit-conflict"]
 )]
 #[case::line_and_pip_disagree_on_two_bits(
     format!("TILE.CLOCK.GATED\n{}", net("pad.Z -> TILE/TWIN0 -> MEET")),
-    "line 7: feature TILE.TWIN0>MEET and TILE.CLOCK.GATED on line 3 disagree on bit 50 of tile TILE. Remove one of them",
+    "line 6: feature TILE.TWIN0>MEET and TILE.CLOCK.GATED on line 2 disagree on bit 50 of tile TILE. Remove one of them",
     &["bit-conflict"]
 )]
 #[case::line_and_word(
     format!("TILE.MIX_NAME.INIT[5]\n{}", mix("TABLE = 1")),
-    "line 3: `TILE.MIX_NAME.INIT[5]` and `TABLE` on line 5 disagree on bit 5 of TILE.MIX_NAME.INIT. Change one of them",
+    "line 2: `TILE.MIX_NAME.INIT[5]` and `TABLE` on line 4 disagree on bit 5 of TILE.MIX_NAME.INIT. Change one of them",
     &["word-conflict"]
 )]
 #[case::line_and_pip_drive_one_wire(
     format!("TILE.TWIN1>MEET\n{}", net("pad.Z -> TILE/TWIN0 -> MEET")),
-    "line 7: PIP TILE/TWIN0 -> MEET of net `n` drives a wire that TILE.TWIN1>MEET already drives",
+    "line 6: PIP TILE/TWIN0 -> MEET of net `n` drives a wire that TILE.TWIN1>MEET already drives",
     &["second-driver"]
 )]
 #[case::through_a_used_site(
     mix("") + &net("pad.Z -> MIX_SITE.I -> MIX_SITE.O"),
-    "line 9: PIP TILE/TAP -> TAP_OUT passes through the Bel of `mix`",
+    "line 8: PIP TILE/TAP -> TAP_OUT passes through the Bel of `mix`",
     &["through-used-site"]
 )]
 #[case::every_statement(
     mix("TYPO = 1\nCLOCK = TYPO") + &net("pad.Z -> TILE/TYPO"),
-    "line 4: Bel MIX_SITE has no setting, LUT output or feature `TYPO`. It has `CLOCK`, `TABLE`, `LEVEL`, `TABLE.LOW`, `TABLE.HIGH`, `INIT`, `L0`, `L1` and `BYPASS`\nline 5: setting CLOCK of Bel MIX_SITE has no option TYPO. Its options are RISING, FALLING\nline 10: tile TILE has no wire `TYPO`. Correct the name, or choose another tile",
+    "line 3: Bel MIX_SITE has no setting, LUT output or feature `TYPO`. It has `CLOCK`, `TABLE`, `LEVEL`, `TABLE.LOW`, `TABLE.HIGH`, `INIT`, `L0`, `L1` and `BYPASS`\nline 4: setting CLOCK of Bel MIX_SITE has no option TYPO. Its options are RISING, FALLING\nline 9: tile TILE has no wire `TYPO`. Correct the name, or choose another tile",
     &["unknown-entry", "unknown-option", "unknown-wire"]
 )]
 fn statements_that_disagree(
@@ -482,7 +482,7 @@ fn statements_that_disagree(
 fn undocumented_pip_of_a_route_is_a_fault() {
     TWO_TILE.assert_faults(
         "n = 1'b1 -> TILE/C\n",
-        "line 3: the database has no feature for PIP TILE/VCC -> C",
+        "line 2: the database has no feature for PIP TILE/VCC -> C",
         &["undocumented-pip"],
     );
 }
@@ -541,7 +541,7 @@ fn step_without_a_tile_is_a_fault(#[values(TWO_TILE, SOURCE_FIRST)] fabric: Name
     let error = compile(&design, &fabric.device()).unwrap_err();
     assert_eq!(
         error.to_string(),
-        "line 6: wire TAP of the path has no tile. Write it as `TILE/TAP`"
+        "line 5: wire TAP of the path has no tile. Write it as `TILE/TAP`"
     );
     assert_eq!(error.diagnostics[0].fault.code(), "step-without-tile");
 }
@@ -549,20 +549,20 @@ fn step_without_a_tile_is_a_fault(#[values(TWO_TILE, SOURCE_FIRST)] fabric: Name
 #[rstest]
 #[case::whole_route(
     "pad.Z ~> TILE/TAP",
-    "line 6: the path from pad.Z to TILE/TAP is open. FILL"
+    "line 5: the path from pad.Z to TILE/TAP is open. FILL"
 )]
 #[case::to_a_pin(
     "pad.Z -> TILE/TWIN0 ~> pad.D",
-    "line 6: the path from TILE/TWIN0 to pad.D is open. FILL"
+    "line 5: the path from TILE/TWIN0 to pad.D is open. FILL"
 )]
 #[case::to_a_path_through_a_site(
     "pad.Z ~> MIX_SITE.I -> MIX_SITE.O",
-    "line 6: the path from pad.Z to MIX_SITE.I is open. FILL"
+    "line 5: the path from pad.Z to MIX_SITE.I is open. FILL"
 )]
 #[case::two_gaps(
     "TILE/TWIN1 ~> TAP ~> MEET\npad.Z -> TILE/TWIN0",
-    "line 6: the path from TILE/TWIN1 to TILE/TAP is open. FILL\n\
-     line 6: the path from TILE/TAP to TILE/MEET is open. FILL"
+    "line 5: the path from TILE/TWIN1 to TILE/TAP is open. FILL\n\
+     line 5: the path from TILE/TAP to TILE/MEET is open. FILL"
 )]
 fn gap_is_a_fault(
     #[values(TWO_TILE, SOURCE_FIRST)] fabric: Names,
@@ -580,12 +580,12 @@ fn gap_is_a_fault(
 #[rstest]
 #[case::cells(
     "`n/1` = `pad/1`.Z ~> `mix 1`.I",
-    "line 5: the path from `pad/1`.Z to `mix 1`.I is open. Run `route` to fill it, or write its steps",
+    "line 4: the path from `pad/1`.Z to `mix 1`.I is open. Run `route` to fill it, or write its steps",
     "open-gap"
 )]
 #[case::net(
     "`n/1` = `pad/1`.Z -> TILE/TWIN0 -> MEET\nTILE.TWIN1>MEET",
-    "line 5: PIP TILE/TWIN0 -> MEET of net `n/1` drives a wire that TILE.TWIN1>MEET already drives",
+    "line 4: PIP TILE/TWIN0 -> MEET of net `n/1` drives a wire that TILE.TWIN1>MEET already drives",
     "second-driver"
 )]
 fn fault_shows_names_as_a_program_writes_them(
