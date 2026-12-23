@@ -103,7 +103,7 @@ pub(crate) struct Checked<'a> {
     pub(crate) placement: Placement<'a>,
     pub(crate) nets: Vec<RoutedNet<'a>>,
     pub(crate) occupancy: Occupancy<'a>,
-    /// `None` in version 1.
+    /// `None` by the rules of version 1.
     pub(crate) bits: Option<Bits<'a>>,
     pub(crate) open: Vec<Diagnostic>,
 }
@@ -213,7 +213,7 @@ struct Compiler<'a, 'd> {
     words: Words<'a>,
     annotations: Annotations,
     occupancy: Occupancy<'d>,
-    /// `None` in version 1, which does not compare bits.
+    /// `None` by the rules of version 1, which do not compare bits.
     bits: Option<Bits<'a>>,
     nets: Vec<RoutedNet<'a>>,
 }
