@@ -76,6 +76,16 @@ pub(crate) struct Arc<'a> {
     pub(crate) destination: NodeId,
 }
 
+impl<'a> Arc<'a> {
+    pub(crate) fn new(pip: Placed<'a, PipId>, device: &Device) -> Self {
+        Self {
+            pip,
+            source: device.source_node(pip.part),
+            destination: device.destination_node(pip.part),
+        }
+    }
+}
+
 pub(crate) struct RoutedNet<'a> {
     pub(crate) net: &'a str,
     pub(crate) driver: Driver<'a>,
@@ -170,6 +180,18 @@ impl<'a> Bits<'a> {
         }
         self.uses.push(feature);
         faults
+    }
+
+    /// Gives the bits of each feature that switches `pip` on, as [`Bits::set`] does.
+    pub(crate) fn set_pip(
+        &mut self,
+        Placed { part: pip, span }: Placed<'a, PipId>,
+        device: &Device,
+    ) -> Vec<Fault> {
+        let one = BigUint::from(1u8);
+        (device.pip_features(pip))
+            .flat_map(|part| self.set(Placed { part, span }, &one, device))
+            .collect()
     }
 }
 
@@ -447,25 +469,18 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
         }
         for placed in net.pips {
             let Placed { part: pip, span } = placed;
-            let (source_wire, destination_wire) = self.device.endpoints(pip);
-            let (source, destination) = (
-                self.device.node(source_wire),
-                self.device.node(destination_wire),
-            );
-            arcs.push(Arc {
-                pip: placed,
-                source,
-                destination,
-            });
+            let arc = Arc::new(placed, self.device);
+            let (source_wire, _) = self.device.endpoints(pip);
             if driver.ties(source_wire, self.device) {
-                roots.insert(source);
+                roots.insert(arc.source);
             }
             let driver = WireDriver::Pip {
                 pip: self.device.pip_name(pip),
                 net: net.name.to_owned(),
                 version: self.version,
             };
-            let is_only_driver = self.drive(destination, driver, span);
+            let is_only_driver = self.drive(arc.destination, driver, span);
+            arcs.push(arc);
             if let Some(through) = self.device.site_through(pip)
                 && let Some(holder) = self.occupancy.sites.get(&through)
             {
@@ -480,9 +495,9 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
                 .map_err(|unsupported| DeviceError::from(unsupported.written_in(self.version)));
             if let Some(features) = self.faults.reporting(span, configuration) {
                 lines.extend(features.into_iter().map(Line::from));
-                if self.bits.is_some() && is_only_driver {
-                    for feature in self.device.pip_features(pip) {
-                        self.set_bits(feature, &BigUint::from(1u8), span);
+                if is_only_driver && let Some(bits) = &mut self.bits {
+                    for fault in bits.set_pip(placed, self.device) {
+                        self.faults.report(fault, span);
                     }
                 }
             }

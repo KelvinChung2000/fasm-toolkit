@@ -5,7 +5,6 @@ use crate::route::{Search, Space};
 use crate::route_reader::{Hop, Position};
 use crate::{Constant, Device, NodeId, Obstacle, Occupancy, PipId, PipKind, WireDriver, WireId};
 use fasm::{Link, Route, Version};
-use num_bigint::BigUint;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, VecDeque};
@@ -217,25 +216,20 @@ impl<'a> Router<'a> {
 
     fn add(&mut self, pip: PipId, net: usize) {
         let device = self.device;
-        let (source, destination) = (device.source_node(pip), device.destination_node(pip));
+        let placed = Placed {
+            part: pip,
+            span: None,
+        };
+        let arc = Arc::new(placed, device);
         let driver = WireDriver::Pip {
             pip: device.pip_name(pip),
             net: self.nets[net].net.to_owned(),
             version: Version::V2,
         };
-        self.occupancy.drivers.insert(destination, driver);
-        self.users.insert(destination, net);
-        for part in device.pip_features(pip) {
-            (self.bits).set(Placed { part, span: None }, &BigUint::from(1u8), device);
-        }
-        self.nets[net].arcs.push(Arc {
-            pip: Placed {
-                part: pip,
-                span: None,
-            },
-            source,
-            destination,
-        });
+        self.occupancy.drivers.insert(arc.destination, driver);
+        self.users.insert(arc.destination, net);
+        self.bits.set_pip(placed, device);
+        self.nets[net].arcs.push(arc);
     }
 
     /// The nodes that the net of `gap` reaches from its start.
