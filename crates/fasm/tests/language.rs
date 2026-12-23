@@ -321,7 +321,9 @@ fn a_part_of_the_tree_knows_its_place() {
     let place = |range: TextRange| {
         let span = range.in_file(program.file);
         assert_eq!(span.file, FileId(3));
-        (span.line, span.of(&text).unwrap().to_owned())
+        let bytes = span.bytes.unwrap();
+        let written = &text[bytes.start as usize..bytes.end as usize];
+        (span.line, written.to_owned())
     };
     let item = &program.statements[0];
     let Statement::Assign(assign) = &item.value else {

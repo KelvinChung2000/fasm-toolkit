@@ -1,8 +1,7 @@
 use super::fault::{Part, ProgramFault, closest_name};
 use super::values::{AnyOf, Kind, List, PARTS, Region, Value};
-use crate::layout::{offset, step};
+use crate::direction::{Direction, offset, step};
 use crate::{Device, Fault, SiteId, TileId};
-use fasm::Direction;
 use std::fmt::{self, Display, Formatter};
 use std::rc::Rc;
 

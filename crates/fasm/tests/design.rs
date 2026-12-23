@@ -1,9 +1,9 @@
-use fasm::Expression::{self, And, Not, Or, Xor};
+use fasm::Expression::{self, And, Not, Or};
 
 use fasm::{
     Constant, Design, Header, Instance, InstanceStatement, Item, Net, NetStatement,
-    NetStatementKind, Number, ParseError, Pin, PipName, Place, Span, ValidationError, Value,
-    ValueFormat, Version, is_name, is_site_name, parse, parse_design,
+    NetStatementKind, Number, ParseError, Pin, PipName, Span, ValidationError, Value, ValueFormat,
+    Version, is_name, is_site_name, parse, parse_design,
 };
 use rstest::rstest;
 
@@ -89,7 +89,7 @@ fn statements_become_typed_items() {
             Item::Instance(Instance {
                 name: "a\"b".into(),
                 kind: "SLICEL".into(),
-                place: Place::Site("SLICE_X0Y0".into()),
+                site: "SLICE_X0Y0".into(),
                 comment: None,
                 statements: instance_lines("AFF.ZINI"),
                 closing_comment: None,
@@ -98,7 +98,6 @@ fn statements_become_typed_items() {
             Item::Net(Net {
                 name: "zero".into(),
                 constant: Some(Constant::Gnd),
-                port: None,
                 comment: None,
                 statements: vec![
                     statement(NetStatementKind::Inpin(pin("a\"b", "A1"))),
@@ -137,7 +136,7 @@ fn spans(design: &Design) -> Vec<&Option<Span>> {
             Item::Line(line) => vec![&line.span],
             Item::Instance(instance) => instance_spans(instance),
             Item::Net(net) => net_spans(net),
-            item => panic!("version 1 has no {item:?}"),
+            Item::Prohibit(prohibit) => vec![&prohibit.span],
         })
         .collect()
 }
@@ -161,7 +160,10 @@ fn spans(design: &Design) -> Vec<&Option<Span>> {
 fn every_statement_keeps_its_span(#[case] text: &str, #[case] expected: &[(u32, &str)]) {
     let design = parse_design(text).unwrap();
     let found: Vec<_> = (spans(&design).into_iter().flatten())
-        .map(|span| (span.line, span.of(text).unwrap()))
+        .map(|span| {
+            let bytes = span.bytes.as_ref().unwrap();
+            (span.line, &text[bytes.start as usize..bytes.end as usize])
+        })
         .collect();
     assert_eq!(found, expected);
 }
@@ -175,14 +177,13 @@ fn every_statement_keeps_its_span(#[case] text: &str, #[case] expected: &[(u32, 
 #[case::unclosed_instance("inst \"a\" S at X {\n  A\n")]
 #[case::keyword_joined_to_a_name("net \"a\" gnd {\n  pipT X -> Y\n}\n")]
 #[case::comment_before_outpin("net \"a\" {\n  # c\n  outpin \"x\" A\n}\n")]
-#[case::setting_in_version_1("inst \"a\" S at X {\n  A: B\n}\n")]
+#[case::setting_in_version_1("inst \"a\" S at X {\n  A = B\n}\n")]
 #[case::equation_in_version_1("inst \"a\" S at X {\n  A.O = A1\n}\n")]
 #[case::path_in_version_1("net \"a\" gnd {\n  T/A -> B\n}\n")]
-#[case::instance_of_version_2_in_version_1("inst a = S(X)\n")]
-#[case::net_of_version_2_in_version_1("net a = 1'b0 {\n}\n")]
+#[case::configuration_in_version_1("a = X {}\n")]
 #[case::import_in_version_1("import \"f\"\n")]
-#[case::macro_in_version_1("macro m {\n}\n")]
-#[case::reserve_in_version_1("reserve X\n")]
+#[case::macro_in_version_1("macro m() {\n}\n")]
+#[case::prohibit_in_version_1("prohibit(X)\n")]
 fn malformed_statements_are_rejected(#[case] text: &str) {
     assert!(matches!(parse_design(text), Err(ParseError::Syntax { .. })));
 }
@@ -311,66 +312,14 @@ fn input(name: &str) -> Box<Expression> {
     Box::new(Expression::Input(name.into()))
 }
 
-#[rstest]
-#[case::constant("1'b0", Expression::Constant(false))]
-#[case::operators_from_tight_to_loose(
-    "~A | B ^ C & D",
-    Or(
-        Box::new(Not(input("A"))),
-        Box::new(Xor(input("B"), Box::new(And(input("C"), input("D")))))
-    )
-)]
-#[case::and_groups_from_the_left(
-    "A & B & C",
-    And(Box::new(And(input("A"), input("B"))), input("C"))
-)]
-#[case::xor_groups_from_the_left(
-    "A ^ B ^ C",
-    Xor(Box::new(Xor(input("A"), input("B"))), input("C"))
-)]
-#[case::or_groups_from_the_left("A | B | C", Or(Box::new(Or(input("A"), input("B"))), input("C")))]
-#[case::and_on_the_right("A & (B & C)", And(input("A"), Box::new(And(input("B"), input("C")))))]
-#[case::xor_on_the_right("A ^ (B ^ C)", Xor(input("A"), Box::new(Xor(input("B"), input("C")))))]
-#[case::or_on_the_right("A | (B | C)", Or(input("A"), Box::new(Or(input("B"), input("C")))))]
-#[case::or_inside_and(
-    "(A | B) & 1'b1",
-    And(
-        Box::new(Or(input("A"), input("B"))),
-        Box::new(Expression::Constant(true))
-    )
-)]
-#[case::xor_inside_and("A & (B ^ C)", And(input("A"), Box::new(Xor(input("B"), input("C")))))]
-#[case::or_inside_xor("(A | B) ^ C", Xor(Box::new(Or(input("A"), input("B"))), input("C")))]
-#[case::not_of_a_pair("~(A & B)", Not(Box::new(And(input("A"), input("B")))))]
-#[case::double_not("~~A", Not(Box::new(Not(input("A")))))]
-fn function_has_no_bracket_that_it_does_not_need(#[case] text: &str, #[case] function: Expression) {
-    assert_eq!(function.to_string(), text);
-}
-
-#[rstest]
-#[case::not(|inner| Not(inner), "~".repeat(10_000) + "A")]
-#[case::left(|inner| And(inner, input("B")), "A".to_owned() + &" & B".repeat(10_000))]
-#[case::right(
-    |inner| Or(input("B"), inner),
-    "B | (".repeat(9_999) + "B | A" + &")".repeat(9_999)
-)]
-fn function_of_any_depth_is_written(
-    #[case] grow: fn(Box<Expression>) -> Expression,
-    #[case] text: String,
-) {
-    let function = (0..10_000).fold(*input("A"), |inner, _| grow(Box::new(inner)));
-    assert_eq!(function.to_string(), text);
-}
-
 #[test]
 fn postorder_gives_operands_first() {
-    let or = Or(input("B"), Box::new(Expression::Constant(true)));
-    let function = And(Box::new(Not(input("A"))), Box::new(or));
-    let parts: Vec<_> = (function.postorder().iter())
-        .map(ToString::to_string)
-        .collect();
+    let constant = Expression::Constant(true);
+    let or = Or(input("B"), Box::new(constant.clone()));
+    let not = Not(input("A"));
+    let function = And(Box::new(not.clone()), Box::new(or.clone()));
     assert_eq!(
-        parts,
-        ["A", "~A", "B", "1'b1", "B | 1'b1", "~A & (B | 1'b1)"]
+        function.postorder(),
+        [&*input("A"), &not, &*input("B"), &constant, &or, &function]
     );
 }

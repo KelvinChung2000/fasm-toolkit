@@ -5,7 +5,7 @@ use crate::{
 };
 use fasm::{
     Annotation, Constant, Design, Header, Instance, InstanceStatement, Item, Line, Net,
-    NetStatement, NetStatementKind, Pin, Place, SetFeature, Version,
+    NetStatement, NetStatementKind, Pin, SetFeature, Version,
 };
 use indexmap::IndexMap;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -120,8 +120,8 @@ impl Lifter<'_> {
         for pip in near {
             let needed: HashSet<String> = match self.device.configuration(pip) {
                 Ok(features) => features.iter().map(|f| f.feature().to_owned()).collect(),
-                Err(Unsupported::UndocumentedPip { name }) => {
-                    return Err(Unsupported::UndocumentedPip { name }.into());
+                Err(undocumented @ Unsupported::UndocumentedPip { .. }) => {
+                    return Err(undocumented.into());
                 }
                 Err(_) => continue,
             };
@@ -297,7 +297,6 @@ impl Lifter<'_> {
             self.nets.push(Net {
                 name: net_name,
                 constant,
-                port: None,
                 comment: None,
                 statements,
                 closing_comment: None,
@@ -399,7 +398,7 @@ pub fn lift(
             let lines = lifter.features.remove(&site).unwrap_or_default();
             Item::Instance(Instance {
                 kind: device.site_type(site).to_owned(),
-                place: Place::Site(name.clone()),
+                site: name.clone(),
                 name,
                 comment: None,
                 statements: (lines.into_iter())

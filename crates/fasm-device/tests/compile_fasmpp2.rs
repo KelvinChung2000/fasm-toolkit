@@ -229,10 +229,20 @@ fn route_on_one_fabric_compiles(#[case] fabric: Names, #[case] design: &str, #[c
 }
 
 #[rstest]
-#[case::unknown_setting(
+#[case::unknown_name_with_a_value(
     "TYPO = 1",
-    "line 4: tile type KIND has no feature 'MIX_NAME.TYPO' (from TILE.MIX_NAME.TYPO)",
-    "unknown-feature"
+    "line 4: Bel MIX_SITE has no setting, LUT output or feature `TYPO`. It has `CLOCK`, `TABLE`, `LEVEL`, `TABLE.LOW`, `TABLE.HIGH`, `INIT`, `L0`, `L1` and `BYPASS`",
+    "unknown-entry"
+)]
+#[case::closest_setting(
+    "TABL = 1",
+    "line 4: Bel MIX_SITE has no setting, LUT output or feature `TABL`. The closest one is `TABLE`",
+    "unknown-entry"
+)]
+#[case::closest_feature(
+    "INITT = 1",
+    "line 4: Bel MIX_SITE has no setting, LUT output or feature `INITT`. The closest one is `INIT`",
+    "unknown-entry"
 )]
 #[case::unknown_option(
     "CLOCK = TYPO",
@@ -415,8 +425,8 @@ const TWO_CLOCKS: &str = "mix = MIX_SITE {\n  CLOCK = RISING\n}\n\
 )]
 #[case::every_statement(
     mix("TYPO = 1\nCLOCK = TYPO") + &net("pad.Z -> TILE/TYPO"),
-    "line 5: setting CLOCK of Bel MIX_SITE has no option TYPO. Its options are RISING, FALLING\nline 10: tile TILE has no wire `TYPO`. Correct the name, or choose another tile",
-    &["unknown-option", "unknown-wire"]
+    "line 4: Bel MIX_SITE has no setting, LUT output or feature `TYPO`. It has `CLOCK`, `TABLE`, `LEVEL`, `TABLE.LOW`, `TABLE.HIGH`, `INIT`, `L0`, `L1` and `BYPASS`\nline 5: setting CLOCK of Bel MIX_SITE has no option TYPO. Its options are RISING, FALLING\nline 10: tile TILE has no wire `TYPO`. Correct the name, or choose another tile",
+    &["unknown-entry", "unknown-option", "unknown-wire"]
 )]
 fn statements_that_disagree(
     #[values(TWO_TILE, SOURCE_FIRST)] fabric: Names,
@@ -431,7 +441,7 @@ fn statements_that_disagree(
 fn undocumented_pip_of_a_route_is_a_fault() {
     TWO_TILE.assert_faults(
         "n = 1'b1 -> TILE/C\n",
-        "line 3: the database has no feature for PIP TILE VCC -> C",
+        "line 3: the database has no feature for PIP TILE/VCC -> C",
         &["undocumented-pip"],
     );
 }

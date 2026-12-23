@@ -1,4 +1,4 @@
-use fasm::language::{LoadedProgram, load_program, load_program_from, parse_program};
+use fasm::language::{LoadedProgram, load_program_from, parse_program};
 use fasm::{
     FileId, Files, ImportPlace, LoadError, LoadFault, Source, format, load_source, parse_design,
 };
@@ -34,6 +34,13 @@ impl Folder {
 
     fn load(&self) -> Result<Source, LoadError> {
         load_source(&self.main)
+    }
+
+    fn program(&self) -> LoadedProgram {
+        match self.load().unwrap() {
+            Source::Program(program) => program,
+            design => panic!("{design:?} is not a program"),
+        }
     }
 
     /// The message of the fault, with paths from the root of the folder.
@@ -88,6 +95,10 @@ fn source_of_version_2_is_a_program(#[case] first: &str) {
     "fasmpp  2\ndesign d for\"p\"\nx=1",
     "fasmpp 2\ndesign d for \"p\"\n\nx = 1\n"
 )]
+#[case::version_2_of_windows(
+    "fasmpp 2\r\ndesign d for \"p\"\r\nimport \"no/such/file\"as a#b\r\n\r\nx=1\r\n# c\r\n",
+    "fasmpp 2\ndesign d for \"p\"\n\nimport \"no/such/file\" as a #b\n\nx = 1\n# c\n"
+)]
 fn every_kind_of_text_is_formatted(#[case] text: &str, #[case] expected: &str) {
     assert_eq!(format(text).unwrap(), expected);
 }
@@ -102,7 +113,7 @@ fn program_has_each_file_once() {
         ("b.fasmpp", &v2("import \"lib/../lib/c.fasmpp\"\n")),
         ("lib/c.fasmpp", &v2("y = 2\n")),
     ]);
-    let program = load_program(&folder.main).unwrap();
+    let program = folder.program();
     let imports: Vec<_> = program
         .files()
         .iter()
@@ -216,7 +227,7 @@ fn every_line_end_is_read(#[case] end: &str, #[values("lib.fasmpp", "top.fasmpp"
     let main = v2("import \"lib.fasmpp\"\n");
     let folder = Folder::new(&[("top.fasmpp", &main), ("lib.fasmpp", "")]);
     fs::write(folder.path(name), text.replace('\n', end)).unwrap();
-    let program = load_program(&folder.main).unwrap();
+    let program = folder.program();
     let last = program.files().last().unwrap();
     assert_eq!(
         last.program.to_string(),

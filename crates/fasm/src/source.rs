@@ -1,7 +1,7 @@
 use crate::design::Design;
-use crate::design_loader::{Disk, Files, LoadError, LoadFault};
 use crate::design_parser::parse_design;
 use crate::error::ParseError;
+use crate::files::{Files, LoadError, LoadFault, with_line_feeds};
 use crate::language::{LoadedProgram, load_program_from, parse_program};
 use std::path::{Path, PathBuf};
 use std::{fs, io};
@@ -44,13 +44,13 @@ struct AfterMain {
 
 impl Files for AfterMain {
     fn identity(&mut self, path: &Path) -> io::Result<PathBuf> {
-        Disk.identity(path)
+        path.canonicalize()
     }
 
     fn text(&mut self, path: &Path) -> io::Result<impl AsRef<str>> {
         match self.main.take() {
             Some(main) => Ok(main),
-            None => fs::read_to_string(path).map(crate::with_line_feeds),
+            None => fs::read_to_string(path).map(with_line_feeds),
         }
     }
 }
@@ -63,7 +63,7 @@ pub fn load_source(path: &Path) -> Result<Source, LoadError> {
         imported_by: None,
     };
     let text = fs::read_to_string(path).map_err(|error| failed(error.into()))?;
-    let text = crate::with_line_feeds(text);
+    let text = with_line_feeds(text);
     if is_program(&text) {
         let files = AfterMain { main: Some(text) };
         return load_program_from(path, files).map(Source::Program);

@@ -1,6 +1,6 @@
 use crate::compile::{Checked, RoutedNet, check};
 use crate::device::FeatureId;
-use crate::flat::{Driver, Placement, same_value, site_of};
+use crate::flat::{Driver, Placement, same_value};
 use crate::prepare::prepared;
 use crate::route_writer::routes;
 use crate::{DesignError, Device, Fault, SettingKind, SiteId, WireId};
@@ -45,7 +45,7 @@ pub fn upgrade(design: &Design, device: &Device) -> Result<Design, DesignError> 
                 let routed = routed.next();
                 Item::Net(upgrader.net(net, routed.expect("the check gives every net")))
             }
-            Item::Import(_) | Item::Macro(_) | Item::Reserve(_) | Item::Prohibit(_) => item.clone(),
+            Item::Prohibit(_) => item.clone(),
         })
         .filter(|item| !matches!(item, Item::Net(net) if net.statements.is_empty()))
         .collect();
@@ -57,7 +57,7 @@ pub fn upgrade(design: &Design, device: &Device) -> Result<Design, DesignError> 
         }),
         items,
         files: design.files.clone(),
-        copies: Vec::new(),
+        calls: Vec::new(),
     })
 }
 
@@ -85,16 +85,12 @@ fn uses(design: &Design, device: &Device) -> FxHashMap<FeatureId, usize> {
                 statement.line.set_feature.iter().for_each(&mut count);
             }
             Item::Instance(instance) => {
-                let site = device.site(site_of(instance)).expect(CHECKED);
+                let site = device.site(&instance.site).expect(CHECKED);
                 for feature in features(instance) {
                     count(&full(feature, site, device));
                 }
             }
-            Item::Net(_)
-            | Item::Import(_)
-            | Item::Macro(_)
-            | Item::Reserve(_)
-            | Item::Prohibit(_) => {}
+            Item::Net(_) | Item::Prohibit(_) => {}
         }
     }
     uses
@@ -120,7 +116,7 @@ fn sets_whole_word(feature: &SetFeature, width: u32) -> bool {
 
 impl Upgrader<'_> {
     fn instance(&self, instance: &Instance) -> Instance {
-        let site = self.device.site(site_of(instance)).expect(CHECKED);
+        let site = self.device.site(&instance.site).expect(CHECKED);
         let candidates: Vec<_> = (instance.statements.iter())
             .map(|statement| match statement {
                 InstanceStatement::Line(statement) => self.setting(&statement.line, site),
@@ -159,7 +155,7 @@ impl Upgrader<'_> {
         Instance {
             name: instance.name.clone(),
             kind: instance.kind.clone(),
-            place: instance.place.clone(),
+            site: instance.site.clone(),
             comment: instance.comment.clone(),
             statements,
             closing_comment: instance.closing_comment.clone(),
@@ -238,7 +234,6 @@ impl Upgrader<'_> {
                 Driver::Constant(constant) if !starts_at_constant => Some(constant),
                 Driver::Constant(_) | Driver::Pin { .. } => None,
             },
-            port: None,
             comment: None,
             statements: statements.collect(),
             closing_comment: None,

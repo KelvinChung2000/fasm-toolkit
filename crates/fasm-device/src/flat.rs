@@ -5,8 +5,7 @@ use crate::words::{Claim, Words, table};
 use crate::{Constant, Device, DeviceError, Fault, PipId, SettingKind, SiteId, WireId};
 use fasm::{
     Annotation, Design, Instance, InstanceStatement, Item, Line, Link, Lut, Net, NetStatement,
-    NetStatementKind, Pin, Place, Route, RouteStart, Setting, SettingValue, Span, Step, Version,
-    WireName,
+    NetStatementKind, Pin, Route, RouteStart, Setting, SettingValue, Span, Step, Version, WireName,
 };
 use num_bigint::BigUint;
 use rustc_hash::FxHashMap;
@@ -113,6 +112,9 @@ pub(crate) fn flatten<'a>(
     faults: &mut Faults<'a>,
 ) -> FlatDesign<'a> {
     let sources = Sources::of(design);
+    if design.version() == Version::V1 {
+        faults.report_newer_parts(design);
+    }
     let mut flattener = Flattener {
         device,
         placement,
@@ -176,15 +178,6 @@ impl<'a> NetParts<'a> {
 }
 
 const CHECKED: &str = "the names of a route without faults are known";
-const PREPARED: &str = "a prepared design has only flat parts";
-
-/// The site of an instance of a prepared design.
-pub(crate) fn site_of(instance: &Instance) -> &str {
-    match &instance.place {
-        Place::Site(site) => site,
-        Place::Sites(_) | Place::Steps(_) => unreachable!("{PREPARED}"),
-    }
-}
 
 fn wire(device: &Device, tile: &str, wire: &str) -> Result<WireId, DeviceError> {
     device.wire(device.tile(tile)?, wire)
@@ -198,7 +191,6 @@ pub(crate) fn read_hop<'a>(
     tile: &mut Option<&'a str>,
 ) -> Result<Hop, Box<Fault>> {
     Ok(match step {
-        Step::Ends(_) => unreachable!("{PREPARED}"),
         Step::Pin(pin) => Hop::Pin(placement.pin(pin, device)?),
         Step::Wire { tile: named, wire } => {
             *tile = named.as_deref().or(*tile);
@@ -263,7 +255,6 @@ pub(crate) fn step_name(step: &Step, tile: Option<&str>) -> String {
         Step::Pin(pin) => pin.to_string(),
         Step::Wire { wire, .. } => format!("{}/{wire}", tile.unwrap_or_default()),
         Step::Through { site, entry, .. } => format!("{site}.{entry}"),
-        Step::Ends(_) => unreachable!("{PREPARED}"),
     }
 }
 
@@ -284,20 +275,8 @@ impl<'a> Flattener<'a, '_> {
             })),
             Item::Instance(instance) => self.instance(instance).map(FlatItem::Instance),
             Item::Net(net) => self.net(net).map(FlatItem::Net),
-            Item::Prohibit(prohibit) => {
-                self.has("prohibit(...)", prohibit.span.as_ref());
-                None
-            }
-            Item::Import(_) | Item::Macro(_) | Item::Reserve(_) => unreachable!("{PREPARED}"),
+            Item::Prohibit(_) => None,
         }
-    }
-
-    /// Whether the version of the design has `statement`. Reports a fault if not.
-    fn has(&mut self, statement: &'static str, span: Option<&Span>) -> bool {
-        if self.version == Version::V1 {
-            self.faults.report(Fault::NeedsVersion2 { statement }, span);
-        }
-        self.version == Version::V2
     }
 
     fn instance(&mut self, instance: &'a Instance) -> Option<Vec<Placed<'a, InstancePart<'a>>>> {
@@ -317,9 +296,6 @@ impl<'a> Flattener<'a, '_> {
                 }
                 InstanceStatement::Setting(setting) => {
                     let span = setting.span.as_ref();
-                    if !self.has("SETTING = VALUE", span) {
-                        continue;
-                    }
                     let other = settings.entry(&setting.name).or_insert(setting);
                     if !same_value(&setting.value, &other.value) {
                         let fault = Fault::SettingTwice {
@@ -480,9 +456,6 @@ impl<'a> Flattener<'a, '_> {
     fn equation(&mut self, lut: &'a Lut, site: SiteId) -> Option<Equation<'a>> {
         let device = self.device;
         let span = lut.span.as_ref();
-        if !self.has("LUT.OUTPUT = FUNCTION", span) {
-            return None;
-        }
         let found = self.faults.reporting(span, device.lut(site, &lut.name))?;
         let output = (found.outputs.iter()).find(|output| output.name == lut.output);
         let output = output.ok_or_else(|| Fault::UnknownLutOutput {
@@ -518,12 +491,6 @@ impl<'a> Flattener<'a, '_> {
     }
 
     fn net(&mut self, net: &'a Net) -> Option<FlatNet<'a>> {
-        for statement in &net.statements {
-            if let Some(NetStatementKind::Route(_)) = &statement.kind {
-                let span = statement.span.as_ref();
-                self.has("START -> STEP", span);
-            }
-        }
         let driver = self.driver(net)?;
         let mut parts = NetParts {
             sinks: Vec::new(),

@@ -1,8 +1,6 @@
 use crate::evaluate::ProgramFault;
-use crate::{DeviceError, Repr};
-use fasm::{
-    Design, Direction, FileId, Pin, PipName, PlacedCopy, SettingValue, Span, Version, WireName,
-};
+use crate::{DeviceError, Direction, Repr};
+use fasm::{Call, Design, FileId, Pin, PipName, SettingValue, Span, Version, WireName};
 use std::fmt::{self, Display, Formatter};
 use std::ops::Range;
 use std::path::PathBuf;
@@ -173,42 +171,39 @@ fn paths(known: &[Through]) -> String {
 }
 
 /// The file and the line of a statement. `file` is `None` for the main file.
-fn write_place(f: &mut Formatter<'_>, file: &Option<PathBuf>, line: Option<u32>) -> fmt::Result {
-    match (line, file) {
-        (Some(line), None) => write!(f, "line {line}"),
-        (Some(line), Some(file)) => write!(f, "line {line} of {}", file.display()),
-        (None, Some(file)) => write!(f, "{}", file.display()),
-        (None, None) => f.write_str("the main file"),
+fn write_place(f: &mut Formatter<'_>, file: &Option<PathBuf>, line: u32) -> fmt::Result {
+    match file {
+        None => write!(f, "line {line}"),
+        Some(file) => write!(f, "line {line} of {}", file.display()),
     }
 }
 
-/// The call of a macro or a function that a statement is part of, in `copy`. It prints as
+/// The call of a macro or a function that a statement is part of. It prints as
 /// `sr = column(...) on line 9`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Via {
-    pub copy: String,
+    pub call: String,
     pub file: Option<PathBuf>,
     pub line: Option<u32>,
 }
 
 impl Display for Via {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.copy)?;
-        if self.line.is_some() {
+        f.write_str(&self.call)?;
+        if let Some(line) = self.line {
             f.write_str(" on ")?;
-            write_place(f, &self.file, self.line)?;
+            write_place(f, &self.file, line)?;
         }
         Ok(())
     }
 }
 
-/// Where a statement is. `file` is `None` for the main file, and `line` for the header of
-/// an imported one that is built in code. `via` has the calls that the statement is part of,
-/// the inner one first. It prints as `line 7 (via sr = column(...) on line 9)`.
+/// Where a statement is. `file` is `None` for the main file. `via` has the calls that the
+/// statement is part of, the inner one first. It prints as `line 7 (via sr = column(...) on line 9)`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Location {
     pub file: Option<PathBuf>,
-    pub line: Option<u32>,
+    pub line: u32,
     pub bytes: Option<Range<u32>>,
     pub via: Vec<Via>,
 }
@@ -227,14 +222,14 @@ impl Display for Location {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Sources<'a> {
     pub(crate) files: &'a [PathBuf],
-    pub(crate) copies: &'a [PlacedCopy],
+    pub(crate) calls: &'a [Call],
 }
 
 impl<'a> Sources<'a> {
     pub(crate) fn of(design: &'a Design) -> Self {
         Self {
             files: &design.files,
-            copies: &design.copies,
+            calls: &design.calls,
         }
     }
 
@@ -248,27 +243,22 @@ impl<'a> Sources<'a> {
     pub(crate) fn locate(self, span: &Span) -> Location {
         let mut via = Vec::new();
         let mut inner = span.via;
-        while let Some(copy) = inner {
-            let PlacedCopy { name, span } = &self.copies[copy.index()];
+        while let Some(call) = inner {
+            let Call { text, span } = &self.calls[call.index()];
             via.push(Via {
-                copy: name.clone(),
+                call: text.clone(),
                 file: span.as_ref().and_then(|span| self.file(span.file)),
-                line: span.as_ref().and_then(written_line),
+                line: span.as_ref().map(|span| span.line),
             });
             inner = span.as_ref().and_then(|span| span.via);
         }
         Location {
             file: self.file(span.file),
-            line: written_line(span),
+            line: span.line,
             bytes: span.bytes.clone(),
             via,
         }
     }
-}
-
-/// The line of a statement, unless it is built in code.
-fn written_line(span: &Span) -> Option<u32> {
-    (span.line > 0).then_some(span.line)
 }
 
 pub(crate) fn located(place: &Option<Location>) -> String {
@@ -323,11 +313,6 @@ pub enum Fault {
         Version::V2
     )]
     NeedsVersion2 { statement: &'static str },
-    #[error(
-        "`{statement}` is not part of a flat design. Read the text of version {} with `load_design`",
-        Version::V2
-    )]
-    NotFlat { statement: &'static str },
     #[error(
         "the design already has version {}. Use the design as it is",
         Version::V2
@@ -621,7 +606,6 @@ impl Fault {
     pub fn code(&self) -> &'static str {
         match self {
             Self::NeedsVersion2 { .. } => "needs-version-2",
-            Self::NotFlat { .. } => "not-flat",
             Self::AlreadyUpgraded => "already-upgraded",
             Self::OpenGap { .. } => "open-gap",
             Self::UnreadImport { .. } => "unread-import",
@@ -708,7 +692,7 @@ pub struct Diagnostic {
 
 impl Diagnostic {
     pub fn line(&self) -> Option<u32> {
-        self.location.as_ref().and_then(|location| location.line)
+        self.location.as_ref().map(|location| location.line)
     }
 
     /// Whether `route` can add what is missing.
@@ -786,6 +770,13 @@ impl<'a> Faults<'a> {
             fault: fault.into(),
             location: span.map(|span| self.sources.locate(span)),
         });
+    }
+
+    /// Reports each part of `design` that version 1 does not have.
+    pub(crate) fn report_newer_parts(&mut self, design: &Design) {
+        for (statement, span) in design.newer_parts() {
+            self.report(Fault::NeedsVersion2 { statement }, span);
+        }
     }
 
     pub(crate) fn reporting<T>(

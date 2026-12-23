@@ -1,5 +1,4 @@
 use crate::design::Version;
-use crate::design_writer::ChosenName;
 use num_bigint::BigUint;
 use thiserror::Error;
 
@@ -55,20 +54,6 @@ pub enum ValidationError {
         u32::MAX
     )]
     TextTooLong { bytes: usize },
-    #[error("macro {} has no instance that it is placed by. Add an `inst`", ChosenName(.name))]
-    NoInstance { name: String },
-    #[error(
-        "macro {} has {count} instances. Name the one that it is placed by, as in \
-         `macro {}<{}> {{`",
-        ChosenName(.name),
-        ChosenName(.name),
-        ChosenName(.first)
-    )]
-    SeveralInstances {
-        name: String,
-        count: usize,
-        first: String,
-    },
 }
 
 /// The first fault in a FASM text. Lines and columns count from one, columns in characters.

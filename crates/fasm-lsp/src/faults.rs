@@ -2,7 +2,7 @@ use crate::files::{Documents, Reader, Source, uri};
 use crate::text::{Encoding, Text};
 use crate::tree::Tree;
 use fasm::{LoadError, LoadFault, ParseError};
-use fasm_device::{Location, Via};
+use fasm_device::Via;
 use ls_types::{Diagnostic, DiagnosticRelatedInformation, DiagnosticSeverity, NumberOrString};
 use std::ops::Range;
 use std::path::PathBuf;
@@ -75,21 +75,18 @@ impl Client<'_> {
                 uri(path, self.open),
                 text.range(&bytes, self.encoding),
             ),
-            message: format!("this call, `{}`, has the fault", via.copy),
+            message: format!("this call, `{}`, has the fault", via.call),
         }
     }
 
     pub(crate) fn design_fault(self, tree: &Tree, found: &fasm_device::Diagnostic) -> Found {
-        let nowhere = Location {
-            file: None,
-            line: None,
-            bytes: None,
-            via: Vec::new(),
-        };
-        let location = found.location.as_ref().unwrap_or(&nowhere);
-        let Source { path, text } = tree.source(location.file.as_deref());
-        let bytes = place(text, location.line, location.bytes.as_ref());
-        let calls = location.via.iter().take(MOST_CALLS);
+        let location = found.location.as_ref();
+        let file = location.and_then(|location| location.file.as_deref());
+        let Source { path, text } = tree.source(file);
+        let bytes = location.and_then(|location| location.bytes.as_ref());
+        let bytes = place(text, found.line(), bytes);
+        let calls = location.into_iter().flat_map(|location| &location.via);
+        let calls = calls.take(MOST_CALLS);
         let calls: Vec<_> = calls.map(|via| self.call(tree, via)).collect();
         let diagnostic = Diagnostic {
             related_information: (!calls.is_empty()).then_some(calls),
@@ -107,9 +104,7 @@ impl Client<'_> {
             (LoadFault::Parse(ParseError::Invalid { .. }), _) => {
                 (&error.file, None, "invalid-text")
             }
-            (LoadFault::ImportedVersion { .. } | LoadFault::Read(_) | LoadFault::Cycle(_), _) => {
-                (&error.file, None, "load")
-            }
+            (LoadFault::Read(_) | LoadFault::Cycle(_), _) => (&error.file, None, "load"),
         };
         let Source { path, text } = &reader.sources[file];
         let bytes = match &error.fault {

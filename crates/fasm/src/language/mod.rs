@@ -17,7 +17,7 @@ mod tree;
 mod writer;
 
 pub use lexer::{Token, TokenKind, tokens};
-pub use loader::{LoadedFile, LoadedProgram, load_program, load_program_from};
+pub use loader::{LoadedFile, LoadedProgram, load_program_from};
 pub use parser::{parse_expression, parse_program};
 pub use tree::{
     Argument, Assign, Assigned, Binary, BinaryOperator, Block, Branch, Call, Comment,

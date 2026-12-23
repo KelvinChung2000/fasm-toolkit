@@ -1,9 +1,8 @@
 use crate::error::ValidationError;
 use crate::model::{Annotation, Line, Value, ValueFormat};
-use std::iter;
 use std::num::NonZeroU32;
 use std::ops::Range;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// A version of the FASM++ language.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -21,37 +20,29 @@ impl FileId {
     pub const MAIN: Self = Self(0);
 }
 
-/// The place of a copy in [`Design::copies`].
+/// The place of a call in [`Design::calls`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct CopyId(NonZeroU32);
+pub struct CallId(NonZeroU32);
 
-/// Where a statement sits in its text. `line` counts from one, and is 0 in a copy of a macro
-/// that is built in code. `bytes` is known when the statement was parsed from that text. `via`
-/// is the copy of a macro that it is part of.
+/// Where a statement sits in its text. `line` counts from one. `bytes` is known when the
+/// statement was parsed from that text. `via` is the call that it is part of.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Span {
     pub line: u32,
     pub bytes: Option<Range<u32>>,
     pub file: FileId,
-    pub via: Option<CopyId>,
+    pub via: Option<CallId>,
 }
 
-impl CopyId {
-    /// The ID of `Design::copies[index]`.
+impl CallId {
+    /// The ID of `Design::calls[index]`.
     pub fn new(index: usize) -> Self {
         let number = u32::try_from(index + 1).ok().and_then(NonZeroU32::new);
-        Self(number.expect("fewer copies than `u32::MAX`"))
+        Self(number.expect("fewer calls than `u32::MAX`"))
     }
 
     pub fn index(self) -> usize {
         self.0.get() as usize - 1
-    }
-}
-
-impl Span {
-    /// The part of `text` that the span covers, if its `bytes` are known.
-    pub fn of<'t>(&self, text: &'t str) -> Option<&'t str> {
-        (self.bytes.as_ref()).map(|bytes| &text[bytes.start as usize..bytes.end as usize])
     }
 }
 
@@ -94,62 +85,19 @@ pub struct LineStatement {
     pub span: Option<Span>,
 }
 
-/// `inst NAME = KIND(PLACE)`, a site in use or the copies of a macro. `kind` is the name of the
-/// site type or the macro, as its file writes it. A copy has no `statements`.
+/// A site in use. `kind` is the name of its type, as the text of version 1 writes it.
 ///
 /// `comment`, here and below, is the text after a `#` on the same line. `closing_comment` is
-/// the one after the `}`.
+/// the one after the `}`. Only version 1 has them.
 #[derive(Debug, Clone)]
 pub struct Instance {
     pub name: String,
     pub kind: String,
-    pub place: Place,
+    pub site: String,
     pub comment: Option<String>,
     pub statements: Vec<InstanceStatement>,
     pub closing_comment: Option<String>,
     pub span: Option<Span>,
-}
-
-/// Where an instance is. Version 1 has one site only.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum Place {
-    Site(String),
-    /// `[SITE, SITE]`, one copy of a macro for each site.
-    Sites(Vec<String>),
-    Steps(Steps),
-}
-
-/// `<up: 2>(START)`, or `<4, up: 2>(START)` for `count` copies of a macro, of which the first is
-/// at the start. A step counts sites like the one of `start` along its row or column. `start` is
-/// a site, or an instance or a copy above in the same file or macro, as its file writes it.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Steps {
-    pub count: Option<NonZeroU32>,
-    pub direction: Direction,
-    pub distance: NonZeroU32,
-    pub start: String,
-}
-
-/// A direction in the grid of tiles. `Up` goes to the smaller rows, `Left` to the smaller columns.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Direction {
-    Up,
-    Down,
-    Left,
-    Right,
-}
-
-impl Direction {
-    pub const ALL: [Self; 4] = [Self::Up, Self::Down, Self::Left, Self::Right];
-
-    pub fn keyword(self) -> &'static str {
-        match self {
-            Self::Up => "up",
-            Self::Down => "down",
-            Self::Left => "left",
-            Self::Right => "right",
-        }
-    }
 }
 
 /// A statement of an instance. A line names its feature without the site's prefix.
@@ -161,7 +109,7 @@ pub enum InstanceStatement {
     Lut(Lut),
 }
 
-/// `NAME: VALUE`, a setting of a site.
+/// `NAME = VALUE`, a setting of a site.
 #[derive(Debug, Clone)]
 pub struct Setting {
     pub name: String,
@@ -252,7 +200,7 @@ impl Expression {
     }
 }
 
-/// `INSTANCE.NAME`, a pin of an instance or a port of a copy.
+/// `INSTANCE.NAME`, a pin of an instance.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Pin {
     pub instance: String,
@@ -275,29 +223,15 @@ pub struct PipName {
 }
 
 /// A routed net. `constant` is set when the net says that tie-off sites drive it. The start of
-/// a route can say it too. Only a net of a macro has a `port`.
+/// a route can say it too.
 #[derive(Debug, Clone)]
 pub struct Net {
     pub name: String,
     pub constant: Option<Constant>,
-    pub port: Option<Port>,
     pub comment: Option<String>,
     pub statements: Vec<NetStatement>,
     pub closing_comment: Option<String>,
     pub span: Option<Span>,
-}
-
-/// `port NAME = PLACE`, where nets outside a macro join a net of the macro.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Port {
-    pub name: String,
-    pub at: PortPlace,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum PortPlace {
-    Wire(WireName),
-    Pin(Pin),
 }
 
 /// A statement of a net. A comment on its own line has no `kind`.
@@ -353,86 +287,11 @@ pub enum Step {
         tile: Option<String>,
         wire: String,
     },
-    /// `SITE(ENTRY -> EXIT)`, a path through the inside of `site`.
+    /// `SITE.ENTRY -> SITE.EXIT`, a path through the inside of `site`.
     Through {
         site: String,
         entry: String,
         exit: String,
-    },
-    /// `[END, END]`, a path to each end. It can only be the last step.
-    Ends(Vec<RouteEnd>),
-}
-
-/// Where the paths of [`Step::Ends`] go.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum RouteEnd {
-    Pin(Pin),
-    /// `ARRAY[*].PORT`, the port of each copy. The `instance` of the pin is the array.
-    EveryCopy(Pin),
-}
-
-impl RouteEnd {
-    pub(crate) fn pin_mut(&mut self) -> &mut Pin {
-        match self {
-            Self::Pin(pin) | Self::EveryCopy(pin) => pin,
-        }
-    }
-}
-
-/// `import PATH as PREFIX`. `path` is relative to the file with the statement. `imported` is
-/// `None` until a loader reads that file.
-#[derive(Debug, Clone)]
-pub struct Import {
-    pub path: String,
-    pub prefix: Option<String>,
-    pub comment: Option<String>,
-    pub imported: Option<Box<Imported>>,
-    pub span: Option<Span>,
-}
-
-/// Instances and nets to copy. A copy moves by the distance between the first site of the
-/// instance `anchor` and its new site. The text names the anchor if there are several instances.
-#[derive(Debug, Clone)]
-pub struct Macro {
-    pub name: String,
-    pub anchor: String,
-    pub comment: Option<String>,
-    pub items: Vec<MacroItem>,
-    pub closing_comment: Option<String>,
-    pub span: Option<Span>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum MacroItem {
-    Instance(Instance),
-    Net(Net),
-    Comment(Comment),
-}
-
-/// A comment on its own line. `text` is the part after the `#`.
-#[derive(Debug, Clone)]
-pub struct Comment {
-    pub text: String,
-    pub span: Option<Span>,
-}
-
-/// `reserve`, a part of the device that the nets and instances of its file stay out of.
-#[derive(Debug, Clone)]
-pub struct Reserve {
-    pub kind: ReserveKind,
-    pub comment: Option<String>,
-    pub span: Option<Span>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum ReserveKind {
-    Site(String),
-    Wire(WireName),
-    /// The tiles between two corners. The wires in `except` stay free in each of them.
-    Region {
-        from: String,
-        to: String,
-        except: Vec<String>,
     },
 }
 
@@ -456,47 +315,33 @@ pub enum ProhibitKind {
     },
 }
 
-/// Version 1 has only lines, instances and nets.
+/// Version 1 has no `Prohibit`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Item {
     Line(LineStatement),
     Instance(Instance),
     Net(Net),
-    Import(Import),
-    Macro(Macro),
-    Reserve(Reserve),
     Prohibit(Prohibit),
 }
 
 /// A FASM++ file. A plain FASM file has no header and holds only lines.
 ///
 /// Spans refer to `files`, the main file first and empty for a text without a path, and to
-/// `copies`. Equality ignores both. An item of an imported file is in its [`Import`].
+/// `calls`. Equality ignores both.
 #[derive(Debug, Clone, Default)]
 pub struct Design {
     pub header: Option<Header>,
     pub items: Vec<Item>,
     pub files: Vec<PathBuf>,
-    pub copies: Vec<PlacedCopy>,
+    pub calls: Vec<Call>,
 }
 
-/// A copy of a macro whose parts are written out. `span` is its `inst` statement, which is
-/// itself in a copy if the macros are nested.
+/// A call of a macro or a function whose parts are written out, such as `u = column(...)`. The
+/// `span` is that of its statement, which is itself in a call if the calls are nested.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PlacedCopy {
-    pub name: String,
+pub struct Call {
+    pub text: String,
     pub span: Option<Span>,
-}
-
-/// What an `import` adds to a design. The names of the instances, nets and macros in `items`
-/// start with `prefix`, which has those of the imports around it too. There are no items if the
-/// file is already there with the same prefix.
-#[derive(Debug, Clone)]
-pub struct Imported {
-    pub header: Header,
-    pub items: Vec<Item>,
-    pub file: FileId,
-    pub prefix: String,
 }
 
 impl Design {
@@ -507,52 +352,28 @@ impl Design {
             .map_or(Version::V1, |header| header.version)
     }
 
-    /// The path of `file`, or `None` for a text without a path.
-    pub fn path(&self, file: FileId) -> Option<&Path> {
-        self.files.get(file.0 as usize).map(PathBuf::as_path)
+    /// The form and the place of each part that only version 2 has.
+    pub fn newer_parts(&self) -> impl Iterator<Item = (&'static str, Option<&Span>)> {
+        self.items.iter().flat_map(|item| match item {
+            Item::Line(_) => Vec::new(),
+            Item::Instance(instance) => (instance.statements.iter())
+                .filter_map(|statement| match statement {
+                    InstanceStatement::Line(_) => None,
+                    InstanceStatement::Setting(setting) => {
+                        Some(("SETTING = VALUE", setting.span.as_ref()))
+                    }
+                    InstanceStatement::Lut(lut) => {
+                        Some(("LUT.OUTPUT = FUNCTION", lut.span.as_ref()))
+                    }
+                })
+                .collect(),
+            Item::Net(net) => (net.statements.iter())
+                .filter(|statement| matches!(statement.kind, Some(NetStatementKind::Route(_))))
+                .map(|statement| ("START -> STEP", statement.span.as_ref()))
+                .collect(),
+            Item::Prohibit(prohibit) => vec![("prohibit(...)", prohibit.span.as_ref())],
+        })
     }
-
-    /// The items of the design and of every file that it imports, those of a file after its
-    /// `import`.
-    pub fn all_items(&self) -> impl Iterator<Item = &Item> {
-        self.items_by_file().map(|(_, item)| item)
-    }
-
-    /// [`all_items`](Self::all_items), each with the imported file that has it, or `None` for
-    /// the main file.
-    pub fn items_by_file(&self) -> impl Iterator<Item = (Option<&Imported>, &Item)> {
-        items_from(None, &self.items)
-    }
-}
-
-impl Imported {
-    /// The items of the file and of every file that it imports, those of a file after its
-    /// `import`.
-    pub fn all_items(&self) -> impl Iterator<Item = &Item> {
-        items_from(Some(self), &self.items).map(|(_, item)| item)
-    }
-}
-
-fn items_from<'d>(
-    file: Option<&'d Imported>,
-    items: &'d [Item],
-) -> impl Iterator<Item = (Option<&'d Imported>, &'d Item)> {
-    let mut open = vec![(file, items.iter())];
-    iter::from_fn(move || {
-        while let Some((file, items)) = open.last_mut() {
-            let Some(item) = items.next() else {
-                open.pop();
-                continue;
-            };
-            let file = *file;
-            if let Item::Import(import) = item {
-                let imported = import.imported.as_deref();
-                open.extend(imported.map(|file| (Some(file), file.items.iter())));
-            }
-            return Some((file, item));
-        }
-        None
-    })
 }
 
 impl From<Line> for LineStatement {
@@ -577,16 +398,11 @@ macro_rules! equality_without_place {
 equality_without_place! {
     Header { version, name, part, version_comment, design_comment } span;
     LineStatement { line } span;
-    Instance { name, kind, place, comment, statements, closing_comment } span;
+    Instance { name, kind, site, comment, statements, closing_comment } span;
     Setting { name, value, annotations, comment } span;
     Lut { name, output, function, annotations, comment } span;
-    Net { name, constant, port, comment, statements, closing_comment } span;
+    Net { name, constant, comment, statements, closing_comment } span;
     NetStatement { kind, comment } span;
-    Import { path, prefix, comment, imported } span;
-    Macro { name, anchor, comment, items, closing_comment } span;
-    Comment { text } span;
-    Reserve { kind, comment } span;
     Prohibit { kind } span;
-    Design { header, items } files copies;
-    Imported { header, items, prefix } file;
+    Design { header, items } files calls;
 }

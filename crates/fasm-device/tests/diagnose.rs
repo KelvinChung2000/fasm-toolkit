@@ -1,5 +1,4 @@
-use fasm::{Item, NetStatementKind};
-use fasm_device::{Routing, diagnose};
+use fasm_device::diagnose;
 use rstest::rstest;
 
 mod common;
@@ -39,46 +38,4 @@ fn a_text_without_a_header_is_plain_fasm(
     let found = diagnose(&design, &fabric.device());
     let found: Vec<_> = found.iter().map(|found| found.fault.code()).collect();
     assert_eq!(found, codes);
-}
-
-#[rstest]
-#[case::after_a_pin("pad.Z -> TILE/TWIN0", 0, &["TILE/TWIN0", "TILE/TAP", "mix.I"])]
-#[case::after_a_wire(
-    "pad.Z -> TILE/TWIN0 -> TAP",
-    1,
-    &["MEET", "TAP", "pad.D", "mix.I"]
-)]
-#[case::through_a_site("pad.Z -> TILE/TAP -> MIX_SITE.I -> MIX_SITE.O", 1, &["MIX_SITE(I -> O)", "mix.I"])]
-#[case::after_a_constant("1'b1 -> TILE/MEET", 0, &[])]
-fn next_steps_are_those_that_compile_takes(
-    #[values(TWO_TILE, SOURCE_FIRST)] fabric: Names,
-    #[case] route: &str,
-    #[case] hops: usize,
-    #[case] expected: &[&str],
-) {
-    let device = fabric.device();
-    let statements = mix("") + &net(route);
-    let design = fabric.design(&statements);
-    let instances = || {
-        design.items.iter().filter_map(|item| match item {
-            Item::Instance(instance) => Some(("", instance)),
-            _ => None,
-        })
-    };
-    let Some(Item::Net(net)) = design.items.last() else {
-        panic!("the last item is the net");
-    };
-    let Some(NetStatementKind::Route(route)) = &net.statements[0].kind else {
-        panic!("the net has a route");
-    };
-    let routing = Routing::new(&device, instances());
-    let steps = routing.next_steps(&route.start, &route.hops[..hops]);
-    let found: Vec<_> = steps.iter().map(|step| step.step.to_string()).collect();
-    let expected: Vec<_> = expected.iter().map(|step| fabric.fill(step)).collect();
-    assert_eq!(found, expected);
-    let known = routing.pips(route, hops);
-    let taken = steps.iter().find(|step| step.step == route.hops[hops].step);
-    if let Some(taken) = taken {
-        assert_eq!(Some(&taken.pips), known.as_ref());
-    }
 }

@@ -2,8 +2,8 @@ use crate::fault::{Faults, Sources, settled};
 use crate::flat::Placement;
 use crate::{DesignError, Device, Fault};
 use fasm::{
-    Design, Hop, Item, Link, Net, NetStatement, NetStatementKind, Pin, Place, Route, RouteStart,
-    Step, Version,
+    Design, Hop, Item, Link, Net, NetStatement, NetStatementKind, Pin, Route, RouteStart, Step,
+    Version,
 };
 use std::borrow::Cow;
 
@@ -17,7 +17,6 @@ pub(crate) fn prepared<'a>(
 ) -> Result<Cow<'a, Design>, DesignError> {
     let mut faults = Faults::new(Sources::of(design));
     check_part(design, device, &mut faults);
-    check_flat(design, &mut faults);
     settled(faults.found)?;
     let has_open_pins = |item: &Item| matches!(item, Item::Net(net) if pin_driver(net).is_some());
     if design.version() == Version::V1 || !design.items.iter().any(has_open_pins) {
@@ -26,8 +25,7 @@ pub(crate) fn prepared<'a>(
     let mut placement = Placement::default();
     for item in &design.items {
         if let Item::Instance(instance) = item
-            && let Place::Site(site) = &instance.place
-            && let Ok(site) = device.site(site)
+            && let Ok(site) = device.site(&instance.site)
         {
             placement.add(instance, site);
         }
@@ -52,30 +50,6 @@ fn check_part(design: &Design, device: &Device, faults: &mut Faults<'_>) {
         };
         faults.report(fault, header.span.as_ref());
     }
-}
-
-/// Reports the parts of the older version 2 that no flat design has.
-fn check_flat(design: &Design, faults: &mut Faults<'_>) {
-    for item in &design.items {
-        let (statement, span) = match item {
-            Item::Import(import) => ("import", &import.span),
-            Item::Macro(source) => ("macro", &source.span),
-            Item::Reserve(reserve) => ("reserve", &reserve.span),
-            Item::Instance(instance) if !matches!(instance.place, Place::Site(_)) => {
-                ("inst", &instance.span)
-            }
-            Item::Net(net) if net.port.is_some() || net.statements.iter().any(has_ends) => {
-                ("net", &net.span)
-            }
-            _ => continue,
-        };
-        faults.report(Fault::NotFlat { statement }, span.as_ref());
-    }
-}
-
-fn has_ends(statement: &NetStatement) -> bool {
-    matches!(&statement.kind, Some(NetStatementKind::Route(route))
-        if route.hops.iter().any(|hop| matches!(hop.step, Step::Ends(_))))
 }
 
 /// The driver of a net that has pins to reach, but no `pip` and no path. `None` if the

@@ -1,7 +1,7 @@
 use super::parser::parse_program;
 use super::tree::{Item, Program};
 use crate::design::FileId;
-use crate::design_loader::{Disk, Files, ImportPlace, LoadError, LoadFault};
+use crate::files::{Files, ImportPlace, LoadError, LoadFault};
 use std::path::{Path, PathBuf};
 
 /// A program and every file that it imports, each once and by its [`FileId`].
@@ -122,12 +122,7 @@ fn file_id(place: usize) -> FileId {
 }
 
 /// Reads a program and each file that it imports. The path of an `import` is relative to the
-/// file that has it.
-pub fn load_program(path: &Path) -> Result<LoadedProgram, LoadError> {
-    load_program_from(path, Disk)
-}
-
-/// Does the work of [`load_program`] on the files of `source`, such as those open in an editor.
+/// file that has it. `source` has the files, such as those open in an editor.
 pub fn load_program_from(path: &Path, source: impl Files) -> Result<LoadedProgram, LoadError> {
     let mut loader = Loader {
         source,

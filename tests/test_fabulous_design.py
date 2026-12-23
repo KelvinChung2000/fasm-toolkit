@@ -137,6 +137,13 @@ def test_lut_equation_gives_the_init_of_a_logic_cell(
     assert (init.name, init.value) == ("X1Y1.A.INIT", 0xAA00)
 
 
+def test_unknown_entry_lists_each_name_once(device: Device, tmp_path: Path) -> None:
+    text = 'fasmpp 2\ndesign d for "eFPGA"\nX1Y1.A { X = 1 }\n'
+    known = "`INIT`, `FF`, `I0mux`, `SET_NORESET` and `LUT.O`"
+    with pytest.raises(DesignError, match=re.escape(f"`X`. It has {known}")):
+        load_text(text, folder=tmp_path, device=device)
+
+
 @pytest.mark.parametrize(
     ("command", "tile", "wire"),
     [("downhill", "X1Y1", "LF_O"), ("uphill", "X1Y1", "JW2BEG7")],

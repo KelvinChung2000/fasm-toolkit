@@ -1,3 +1,4 @@
+use crate::Direction;
 use crate::fault::{Location, located};
 use fasm::language::BinaryOperator;
 use fasm::{ValidationError, WireName};
@@ -301,6 +302,17 @@ pub enum ProgramFault {
     UnusedResult { function: String },
     #[error("`{function}` gives no value. Write the call on a line of its own")]
     NoResult { function: String },
+    #[error(
+        "Bel {bel} has no setting, LUT output or feature `{name}`. {}",
+        closest(.similar, &names(.known, "It has none"))
+    )]
+    UnknownEntry {
+        bel: String,
+        name: String,
+        similar: Option<String>,
+        /// The settings, then the LUT outputs, then the other features.
+        known: Vec<String>,
+    },
     #[error("Bel {bel} is already configured{}. Put all its entries there", located(.other))]
     ConfiguredTwice {
         bel: String,
@@ -359,7 +371,7 @@ pub enum ProgramFault {
     )]
     OutsideGrid {
         from: String,
-        direction: fasm::Direction,
+        direction: Direction,
         found: u64,
         needed: u64,
     },
@@ -413,6 +425,7 @@ impl ProgramFault {
             Self::UnnamedInstance { .. } => "unnamed-instance",
             Self::UnusedResult { .. } => "unused-result",
             Self::NoResult { .. } => "no-result",
+            Self::UnknownEntry { .. } => "unknown-entry",
             Self::ConfiguredTwice { .. } => "configured-twice",
             Self::SharedName { .. } => "shared-name",
             Self::TwoNetNames { .. } => "two-net-names",

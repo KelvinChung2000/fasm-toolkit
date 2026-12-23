@@ -1,3 +1,4 @@
+use crate::fault::{Faults, Sources, settled};
 use crate::{DesignError, Device, Renamed, evaluate, flat_program};
 use fasm::{Design, LoadError, Source, Version, load_source};
 use std::path::Path;
@@ -31,8 +32,13 @@ pub struct WrittenDesign {
 
 /// Writes `design` in the language of its version. Version 2 has no place for comments, so its
 /// text is without them. [`load_design`] reads the same design from the text.
+///
+/// Fails for a part that the version does not have.
 pub fn write_design(design: &Design, device: &Device) -> Result<WrittenDesign, DesignError> {
     if design.version() == Version::V1 {
+        let mut faults = Faults::new(Sources::of(design));
+        faults.report_newer_parts(design);
+        settled(faults.found)?;
         return Ok(WrittenDesign {
             text: design.to_string(),
             renamed: Vec::new(),

@@ -1,8 +1,8 @@
-use fasm::language::{LoadedProgram, load_program, parse_expression, parse_program};
+use fasm::language::{LoadedProgram, parse_expression, parse_program};
 use fasm::{Design, FileId};
 use fasm_device::{
     DesignError, LIBRARY, NameMeaning, NamedValue, Reachable, RouteOptions, Subject, compile,
-    evaluate, flat_program, name_at, names_at, route,
+    evaluate, flat_program, load_design, name_at, names_at, route,
 };
 use rstest::rstest;
 use std::fs;
@@ -10,7 +10,7 @@ use std::fs;
 mod common;
 
 use common::names::{COLUMN, Names, ROW, codes};
-use common::program::{HEADER, STAGE};
+use common::program::{HEADER, LONG_TEXT, STAGE};
 
 /// The design of a program whose first statement is on line 4.
 fn evaluated(fabric: &Names, statements: &str) -> Result<Design, DesignError> {
@@ -541,8 +541,7 @@ fn import_brings_the_names_of_a_file(
         let text = fabric.fill(&format!("{HEADER}{statements}"));
         fs::write(folder.path().join(name), text).unwrap();
     }
-    let program = load_program(&folder.path().join("main.fasmpp")).unwrap();
-    let design = evaluate(&program, &fabric.device()).unwrap();
+    let design = load_design(&folder.path().join("main.fasmpp"), &fabric.device()).unwrap();
     assert_eq!(flat(&design, &fabric), fabric.fill(expected));
 }
 
@@ -639,17 +638,6 @@ fn library_lists_each_function() {
         "prohibit(what: Bel | Wire | Pip | List<Bel | Wire | Pip>)"
     );
 }
-
-/// A text of a mebibyte, which costs more steps than a name.
-const LONG_TEXT: &str = "\
-fn long(n: Int) -> Str {
-  if n == 0 {
-    return \"0123456789012345678901234567890123456789012345678901234567890123\"
-  }
-  return long(n - 1) + long(n - 1)
-}
-t = long(14)
-";
 
 #[rstest]
 #[case::loop_of_a_file("for i in 0..2000 {\n  x = t + t\n}\ny = NONE\n")]

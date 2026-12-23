@@ -9,8 +9,7 @@ use crate::{
 };
 use fasm::language::{Expression, ExpressionKind, Hop, Name, Path, TextRange};
 use fasm::{
-    Instance, Item, Link, Net, NetStatement, NetStatementKind, Place as SitePlace, Route,
-    RouteStart, Span, WireName,
+    Instance, Item, Link, Net, NetStatement, NetStatementKind, Route, RouteStart, Span, WireName,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::iter;
@@ -499,7 +498,6 @@ impl<'a> Evaluator<'a> {
                     None => self.default_name(driver, &cells),
                 },
                 constant: None,
-                port: None,
                 comment: None,
                 statements: Vec::with_capacity(paths.len()),
                 closing_comment: None,
@@ -518,7 +516,7 @@ impl<'a> Evaluator<'a> {
             Item::Instance(Instance {
                 name: name.to_string(),
                 kind: device.site_type(bel).to_owned(),
-                place: SitePlace::Site(device.site_name(bel).to_owned()),
+                site: device.site_name(bel).to_owned(),
                 comment: None,
                 statements,
                 closing_comment: None,

@@ -4,7 +4,7 @@ use rstest::rstest;
 
 mod common;
 use common::names::{COLUMN, Names, ROW, codes};
-use common::program::STAGE;
+use common::program::{LONG_TEXT, STAGE};
 
 /// Every site of the grid that has a name in both fabrics.
 const SITES: &str = "MIX0 MIX1 PAD1 MIX2 PAD2 MIX3 PAD3 MIX4 PAD4 LAST_SITE";
@@ -57,6 +57,11 @@ fn at_a_mix(statements: &str) -> String {
     "stage",
     format!("prohibit(MIX2)\nc = MIX1 {{}}\n{STAGE}"),
     "MIX1 MIX2 MIX3 MIX4"
+)]
+#[case::long_run_at_each_bel(
+    "m",
+    LONG_TEXT.to_owned() + &at_a_mix("for i in 0..150 {\n  x = t + t\n}\na = at {}"),
+    "MIX0 MIX1 MIX2 MIX3 MIX4"
 )]
 #[case::name_of_the_file("m", "c = MIX1 {}\n".to_owned() + &at_a_mix("at.O ~> c.I0"), "MIX1 MIX2 MIX3 MIX4")]
 fn anchors_are_the_bels_where_a_call_fits(

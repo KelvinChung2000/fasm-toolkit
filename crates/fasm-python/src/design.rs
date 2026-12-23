@@ -1,10 +1,10 @@
 use crate::FasmValidationError;
 use crate::convert::{LineTypes, read_annotations, read_line};
 use fasm::{
-    Constant, CopyId, Design, Expression, FileId, Header, Hop, Instance, InstanceStatement, Item,
-    LineStatement, Link, Lut, Net, NetStatement, NetStatementKind, Number, Pin, PipName, Place,
-    PlacedCopy, Prohibit, ProhibitKind, Route, RouteStart, Setting, SettingValue, Span, Step,
-    Value, Version, WireName,
+    Call, CallId, Constant, Design, Expression, FileId, Header, Hop, Instance, InstanceStatement,
+    Item, LineStatement, Link, Lut, Net, NetStatement, NetStatementKind, Number, Pin, PipName,
+    Prohibit, ProhibitKind, Route, RouteStart, Setting, SettingValue, Span, Step, Value, Version,
+    WireName,
 };
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::intern;
@@ -49,16 +49,6 @@ pub struct DesignTypes<'py> {
     calls: Cell<usize>,
 }
 
-const FLAT: &str = "the device layer gives only flat designs";
-
-/// The site of an instance.
-fn site_of(instance: &Instance) -> &str {
-    match &instance.place {
-        Place::Site(site) => site,
-        Place::Sites(_) | Place::Steps(_) => unreachable!("{FLAT}"),
-    }
-}
-
 enum ExpressionPart {
     Atom(Expression),
     Not,
@@ -69,7 +59,7 @@ enum ExpressionPart {
 fn place_of(span: &Option<Span>) -> (Option<u32>, u32, Option<usize>) {
     match span {
         None => (None, FileId::MAIN.0, None),
-        Some(span) => (Some(span.line), span.file.0, span.via.map(CopyId::index)),
+        Some(span) => (Some(span.line), span.file.0, span.via.map(CallId::index)),
     }
 }
 
@@ -150,9 +140,9 @@ impl<'py> DesignTypes<'py> {
         let header = header.map(|header| self.header(header)).transpose()?;
         let items = self.tuple(&design.items, |item| self.item(item))?;
         let files = PyTuple::new(self.design.py(), &design.files)?;
-        let calls = self.tuple(&design.copies, |PlacedCopy { name, span }| {
+        let calls = self.tuple(&design.calls, |Call { text, span }| {
             let (line, file, call) = place_of(span);
-            self.call.call1((name, line, file, call))
+            self.call.call1((text, line, file, call))
         })?;
         self.design.call1((header, items, files, calls))
     }
@@ -181,9 +171,6 @@ impl<'py> DesignTypes<'py> {
                 };
                 let (line, file, call) = place_of(&prohibit.span);
                 self.prohibit.call1((kind, line, file, call))
-            }
-            Item::Import(_) | Item::Macro(_) | Item::Reserve(_) => {
-                unreachable!("{FLAT}")
             }
         }
     }
@@ -219,7 +206,7 @@ impl<'py> DesignTypes<'py> {
         self.instance.call1((
             &instance.name,
             &instance.kind,
-            site_of(instance),
+            &instance.site,
             statements,
             &instance.comment,
             &instance.closing_comment,
@@ -313,7 +300,6 @@ impl<'py> DesignTypes<'py> {
                         Step::Through { site, entry, exit } => {
                             self.through.call1((site, entry, exit))?
                         }
-                        Step::Ends(_) => unreachable!("{FLAT}"),
                     };
                     self.hop.call1((step, self.link(*link)))
                 })?;
@@ -337,19 +323,19 @@ impl<'py> DesignTypes<'py> {
         let py = source.py();
         let header: Option<Bound<'py, PyAny>> = source.getattr(intern!(py, "header"))?.extract()?;
         self.calls.set(0);
-        let copies = read_all(source, intern!(py, "calls"), |call| {
-            let copy = PlacedCopy {
-                name: call.getattr(intern!(py, "text"))?.extract()?,
+        let calls = read_all(source, intern!(py, "calls"), |call| {
+            let call = Call {
+                text: call.getattr(intern!(py, "text"))?.extract()?,
                 span: self.read_span(call)?,
             };
             self.calls.update(|calls| calls + 1);
-            Ok(copy)
+            Ok(call)
         })?;
         Ok(Design {
             header: header.map(|header| self.read_header(&header)).transpose()?,
             items: read_all(source, intern!(py, "items"), |item| self.read_item(item))?,
             files: source.getattr(intern!(py, "files"))?.extract()?,
-            copies,
+            calls,
         })
     }
 
@@ -423,7 +409,7 @@ impl<'py> DesignTypes<'py> {
             line,
             bytes: None,
             file: FileId(source.getattr(intern!(py, "file"))?.extract()?),
-            via: call.map(CopyId::new),
+            via: call.map(CallId::new),
         }))
     }
 
@@ -436,7 +422,7 @@ impl<'py> DesignTypes<'py> {
         Ok(Instance {
             name: source.getattr(intern!(py, "name"))?.extract()?,
             kind: source.getattr(intern!(py, "kind"))?.extract()?,
-            place: Place::Site(source.getattr(intern!(py, "place"))?.extract()?),
+            site: source.getattr(intern!(py, "place"))?.extract()?,
             comment: source.getattr(intern!(py, "comment"))?.extract()?,
             statements: read_all(source, intern!(py, "statements"), |statement| {
                 self.read_instance_statement(statement)
@@ -568,7 +554,6 @@ impl<'py> DesignTypes<'py> {
         Ok(Net {
             name: source.getattr(intern!(py, "name"))?.extract()?,
             constant,
-            port: None,
             comment: source.getattr(intern!(py, "comment"))?.extract()?,
             statements: read_all(source, intern!(py, "statements"), |statement| {
                 self.read_net_statement(statement)

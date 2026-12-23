@@ -1,4 +1,4 @@
-use super::fault::{Hardware, Meaning, ProgramFault, Role};
+use super::fault::{Hardware, Meaning, ProgramFault, Role, closest_name};
 use super::nets::NetText;
 use super::values::{List, Region, Value};
 use super::{Evaluated, Evaluator, Flow, Place, Reported};
@@ -207,7 +207,32 @@ impl<'a> Evaluator<'a> {
             let unknown = unknown.expect_err("the Bel does not have the setting");
             return Err(self.report(range, unknown));
         }
+        if device.has_site_feature(bel, &name) == Ok(false) {
+            let fault = self.unknown_entry(bel, name);
+            return Err(self.report(range, fault));
+        }
         self.feature_entry(entry, name, range)
+    }
+
+    fn unknown_entry(&self, bel: SiteId, name: String) -> ProgramFault {
+        let device = self.device;
+        let settings = device.settings(bel).iter().map(|setting| &setting.name);
+        let outputs = (device.luts(bel).iter()).flat_map(|lut| {
+            (lut.outputs.iter()).map(|output| format!("{}.{}", lut.name, output.name))
+        });
+        let mut known: Vec<_> = settings.cloned().chain(outputs).collect();
+        let named = known.len();
+        for feature in device.site_features(bel) {
+            if !known[..named].iter().any(|name| name == feature) {
+                known.push(feature.to_owned());
+            }
+        }
+        ProgramFault::UnknownEntry {
+            bel: device.site_name(bel).to_owned(),
+            similar: closest_name(&name, known.iter().map(String::as_str)),
+            name,
+            known,
+        }
     }
 
     /// A feature relative to the Bel.

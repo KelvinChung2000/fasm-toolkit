@@ -163,7 +163,7 @@ def parse(file: FileArg) -> None:
 
 
 def _fault_keys(items: list[tuple[str, object]]) -> dict[str, object]:
-    """Leave out ``file`` for the main file, and ``via`` for a fault in no copy.
+    """Leave out ``file`` for the main file, and ``via`` for a fault in no call.
 
     ``version`` is only for the text of a fault.
     """

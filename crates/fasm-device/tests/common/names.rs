@@ -6,8 +6,7 @@ use himbaechel_chipdb::chipdb::FormatVersion;
 /// `MIX_SITE`, `PAD_SITE`, `MIX_NAME` and `KIND`, and the feature of a PIP `source>destination`.
 /// In a grid, the inner tiles are `TILE1` to `TILE4` with the sites `MIX1` and `PAD1` to `MIX4`
 /// and `PAD4`. The first tile has the site `MIX0`, and the last tile is `LAST` with `LAST_SITE`
-/// in the place of `MIX`. `AHEAD` is the direction from `MIX1` to `MIX2`, `BEHIND` is the other
-/// way, and `ASIDE` leads out of the grid.
+/// in the place of `MIX`. `AHEAD` is the direction from `MIX1` to `MIX2`.
 pub struct Names {
     file: fn(FormatVersion) -> Vec<u8>,
     words: &'static [(&'static str, &'static str)],
@@ -57,11 +56,7 @@ pub const COLUMN: Names = Names {
         ("MIX_NAME", "MIX_Y0"),
         ("LAST_SITE", "KNOB_X4Y5"),
         ("LAST", "ODD_X0Y5"),
-        ("GRID", "1 by 6"),
-        ("PLACE_7", "column 0, row 6"),
         ("AHEAD", "down"),
-        ("BEHIND", "up"),
-        ("ASIDE", "right"),
     ],
     source_first: false,
 };
@@ -86,38 +81,10 @@ pub const ROW: Names = Names {
         ("MIX_NAME", "M"),
         ("LAST_SITE", "X5Y0.K2"),
         ("LAST", "X5Y0"),
-        ("GRID", "6 by 1"),
-        ("PLACE_7", "column 6, row 0"),
         ("AHEAD", "right"),
-        ("BEHIND", "left"),
-        ("ASIDE", "down"),
     ],
     source_first: true,
 };
-
-/// A cell that is written in the first inner tile. `co` is on one node with `ci` of a copy in
-/// the next tile, and `en` is an input that the first inner tile can drive.
-pub const CELL: &str = "\
-macro cell<mix> {
-  inst mix = MIX(MIX1) {
-    CLOCK: RISING
-  }
-  inst pad = PAD(PAD1) {
-  }
-  port ci = mix.I0 {
-  }
-  port en = mix.I1 {
-  }
-  port co = TILE1/MEET {
-    pad.Z -> TILE1/TWIN0 -> MEET
-  }
-}
-";
-
-/// A macro `m` with `parts`, anchored at a `MIX` in the first inner tile.
-pub fn anchored(parts: &str) -> String {
-    format!("macro m<a> {{\ninst a = MIX(MIX1) {{\n}}\n{parts}\n}}\n")
-}
 
 pub fn codes(error: &DesignError) -> Vec<&'static str> {
     let codes = error.diagnostics.iter().map(|found| found.fault.code());
@@ -144,15 +111,4 @@ impl Names {
                 text.replace(pip, &name)
             })
     }
-}
-
-pub fn mix(statements: &str) -> String {
-    format!("inst mix = MIX(MIX_SITE) {{\n{statements}\n}}\n")
-}
-
-pub fn net(statements: &str) -> String {
-    format!(
-        "inst pad = PAD(PAD_SITE) {{\n}}\n\
-         net n {{\n{statements}\n}}\n"
-    )
 }

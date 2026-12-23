@@ -2,7 +2,7 @@ use crate::device::FeatureId;
 use crate::fault::{Faults, Location, Sources, settled, settled_but_open};
 use crate::flat::{
     Annotations, Driver, FlatItem, FlatNet, HighInput, InstancePart, Placed, Placement, StartWire,
-    flatten, site_of,
+    flatten,
 };
 use crate::prepare::prepared;
 use crate::prohibit::{Prohibited, Prohibition};
@@ -227,7 +227,7 @@ fn reachable(roots: &HashSet<NodeId>, arcs: &[Arc<'_>]) -> HashSet<NodeId> {
 impl<'a, 'd: 'a> Compiler<'a, 'd> {
     fn place(&mut self, instance: &'a Instance) {
         let span = instance.span.as_ref();
-        let found = self.device.site(site_of(instance));
+        let found = self.device.site(&instance.site);
         let Some(site) = self.faults.reporting(span, found) else {
             return;
         };
@@ -248,7 +248,7 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
         }
         if let Some(holder) = self.occupancy.sites.get(&site) {
             let fault = Fault::SiteTaken {
-                site: site_of(instance).to_owned(),
+                site: instance.site.clone(),
                 holder: holder.clone(),
             };
             self.faults.report(fault, span);
@@ -486,7 +486,8 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
                 };
                 self.faults.report(fault, span);
             }
-            let configuration = self.device.configuration(pip).map_err(DeviceError::from);
+            let configuration = (self.device.configuration(pip))
+                .map_err(|unsupported| DeviceError::from(unsupported.written_in(self.version)));
             if let Some(features) = self.faults.reporting(span, configuration) {
                 lines.extend(features.into_iter().map(Line::from));
                 if self.bits.is_some() && is_only_driver {

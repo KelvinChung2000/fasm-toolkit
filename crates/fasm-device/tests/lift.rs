@@ -1,5 +1,5 @@
 use fasm::Version;
-use fasm_device::{Device, LiftError, LiftWarning, lift, upgrade};
+use fasm_device::{Device, LiftError, LiftWarning, lift, upgrade, write_design};
 use himbaechel_chipdb::chipdb::FormatVersion;
 use rstest::{fixture, rstest};
 
@@ -262,14 +262,14 @@ net "q" {
     r#"fasmpp 2
 design top for "part-1"
 
-inst SLICE_X2Y0 = SLICEL(SLICE_X2Y0) {
-  AFF.ZINI: ON
+SLICE_X2Y0 {
+  AFF.ZINI = ON
 }
-inst SLICE_X3Y0 = SLICEL(SLICE_X3Y0)
+SLICE_X3Y0 {}
 
 INT_X0Y0.LUT.INIT[0]
 
-net q = SLICE_X2Y0.AQ -> INT_X0Y0/B -> SLICE_X3Y0.AX
+q = SLICE_X2Y0.AQ -> INT_X0Y0/B -> SLICE_X3Y0.AX
 "#
 )]
 #[case::source_first(
@@ -279,14 +279,14 @@ net q = SLICE_X2Y0.AQ -> INT_X0Y0/B -> SLICE_X3Y0.AX
     r#"fasmpp 2
 design top for "part-a"
 
-inst X0Y0.A.FF = FF(X0Y0.A.FF) {
-  ENABLE: ON
+X0Y0.`A.FF` {
+  ENABLE = ON
 }
-inst X1Y0.A = LUT4(X1Y0.A) {
-  INIT: 16'h8000
+X1Y0.A {
+  INIT = 16'h8000
 }
 
-net q = X0Y0.A.FF.Q -> X0Y0/OUT -> X1Y0/I0 -> X1Y0.A.I0
+q = X0Y0.`A.FF`.Q -> X0Y0/OUT -> X1Y0/I0 -> X1Y0.A.I0
 "#
 )]
 fn version_2_is_the_upgrade_of_version_1(
@@ -299,7 +299,7 @@ fn version_2_is_the_upgrade_of_version_1(
     let lines = fasm::parse(fasm).unwrap();
     let [first, second] = [Version::V1, Version::V2]
         .map(|version| lift(&lines, &device, "top", Some(part), version).unwrap());
-    assert_eq!(second.design.to_string(), text);
+    assert_eq!(write_design(&second.design, &device).unwrap().text, text);
     assert_eq!(second.design, upgrade(&first.design, &device).unwrap());
     assert_eq!(second.warnings, first.warnings);
 }

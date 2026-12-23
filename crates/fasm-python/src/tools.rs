@@ -54,7 +54,7 @@ fn design_error(py: Python<'_>, error: &DesignError) -> PyResult<PyErr> {
                 .map(|location| (location.file.as_ref(), location.via.as_slice()))
                 .unwrap_or_default();
             let via: Vec<_> = (via.iter())
-                .map(|via| via_type.call1((&via.copy, via.line, &via.file)))
+                .map(|via| via_type.call1((&via.call, via.line, &via.file)))
                 .collect::<PyResult<_>>()?;
             let via = PyTuple::new(py, via)?;
             let code = found.fault.code();

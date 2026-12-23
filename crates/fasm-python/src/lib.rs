@@ -9,6 +9,7 @@ mod tools;
 use convert::{LineTypes, read_annotation, read_feature, read_line};
 use design::DesignTypes;
 use fasm::{Line, LoadError, LoadFault, ParseError, Value, Version};
+use fasm_device::Fault;
 use num_bigint::BigUint;
 use pyo3::prelude::*;
 use pyo3::types::PyTuple;
@@ -36,9 +37,7 @@ fn load_error(error: LoadError) -> PyErr {
     match error.fault {
         LoadFault::Parse(fault) if error.imported_by.is_none() => parse_error(fault),
         LoadFault::Parse(fault) => parse_error_with(&fault, &text),
-        LoadFault::Read(_) | LoadFault::Cycle(_) | LoadFault::ImportedVersion { .. } => {
-            FasmLoadError::new_err(text)
-        }
+        LoadFault::Read(_) | LoadFault::Cycle(_) => FasmLoadError::new_err(text),
     }
 }
 
@@ -134,6 +133,10 @@ fn design_to_str(design: &Bound<'_, PyAny>) -> PyResult<String> {
             "a design of FASM++ version 2 needs a device. Write it with \
              `write_design(design, device=device)`",
         ));
+    }
+    if let Some((statement, _)) = design.newer_parts().next() {
+        let fault = Fault::NeedsVersion2 { statement };
+        return Err(FasmValidationError::new_err(fault.to_string()));
     }
     Ok(design.to_string())
 }

@@ -28,7 +28,7 @@ use fasm::language::{
     Assign, Assigned, Block, Call, Configure, Expression, ExpressionKind, Feature, For, If, Import,
     Item, LoadedProgram, Parameter, Statement, Step, Target, TargetStep, TextRange,
 };
-use fasm::{CopyId, Design, FileId, Header, PlacedCopy, Span, ValidationError, Version};
+use fasm::{CallId, Design, FileId, Header, Span, ValidationError, Version};
 use fault::{MOST_CALLS, MOST_STEPS, MOST_WORK};
 use hardware::Parts;
 use look::{Look, Moment};
@@ -79,8 +79,8 @@ struct Body<'a> {
     number: usize,
     /// The text of the call and where it is, or `None` for a file.
     call: Option<(Rc<str>, Option<Origin>)>,
-    /// The call in the chain that spans have, once a span needs it.
-    copy: Option<CopyId>,
+    /// The call in `span_calls`, once a span needs it.
+    id: Option<CallId>,
 }
 
 /// Where an assignment puts its value.
@@ -106,7 +106,8 @@ struct Evaluator<'a> {
     similar: HashMap<&'a str, Option<String>>,
     bodies: Vec<Body<'a>>,
     files: Vec<PathBuf>,
-    copies: Vec<PlacedCopy>,
+    /// The calls that spans refer to.
+    span_calls: Vec<fasm::Call>,
     found: Vec<Diagnostic>,
     parts: Parts,
     /// The number of nets that are not in `parts`, because only a macro is evaluated.
@@ -160,7 +161,7 @@ impl<'a> Body<'a> {
             loops: Vec::new(),
             number: 0,
             call: None,
-            copy: None,
+            id: None,
         }
     }
 }
@@ -177,7 +178,7 @@ impl<'a> Evaluator<'a> {
             similar: HashMap::new(),
             bodies: Vec::new(),
             files: paths.collect(),
-            copies: Vec::new(),
+            span_calls: Vec::new(),
             found: Vec::new(),
             parts: Parts::default(),
             outer_nets: 0,
@@ -210,7 +211,7 @@ impl<'a> Evaluator<'a> {
     fn sources(&self) -> Sources<'_> {
         Sources {
             files: &self.files,
-            copies: &self.copies,
+            calls: &self.span_calls,
         }
     }
 
@@ -228,27 +229,25 @@ impl<'a> Evaluator<'a> {
 
     /// The span of `range`, with the chain of calls that lead to it.
     fn span(&mut self, range: TextRange) -> Option<Span> {
-        let has_copy = |body: &Body<'_>| body.copy.is_some() || body.call.is_none();
-        let first = self.bodies.iter().rposition(has_copy).unwrap_or(0);
+        let is_ready = |body: &Body<'_>| body.id.is_some() || body.call.is_none();
+        let first = self.bodies.iter().rposition(is_ready).unwrap_or(0);
         for index in first..self.bodies.len() {
-            let via = index
-                .checked_sub(1)
-                .and_then(|outer| self.bodies[outer].copy);
+            let via = index.checked_sub(1).and_then(|outer| self.bodies[outer].id);
             let body = &mut self.bodies[index];
-            if let (None, Some((name, origin))) = (body.copy, &body.call) {
+            if let (None, Some((text, origin))) = (body.id, &body.call) {
                 let span = origin.map(|Origin { file, range }| Span {
                     via,
                     ..range.in_file(file)
                 });
-                body.copy = Some(CopyId::new(self.copies.len()));
-                self.copies.push(PlacedCopy {
-                    name: name.to_string(),
+                body.id = Some(CallId::new(self.span_calls.len()));
+                self.span_calls.push(fasm::Call {
+                    text: text.to_string(),
                     span,
                 });
             }
         }
         let body = self.body();
-        let (file, via) = (body.file?, body.copy);
+        let (file, via) = (body.file?, body.id);
         Some(Span {
             via,
             ..range.in_file(file)
@@ -779,7 +778,7 @@ impl<'a> Evaluator<'a> {
             loops: Vec::new(),
             number: self.calls,
             call: Some((name, origin)),
-            copy: None,
+            id: None,
         });
         if self.look.is_some() {
             self.note_parameters();
@@ -803,7 +802,7 @@ impl<'a> Evaluator<'a> {
             }),
             items,
             files: self.files.clone(),
-            copies: std::mem::take(&mut self.copies),
+            calls: std::mem::take(&mut self.span_calls),
         })
     }
 }

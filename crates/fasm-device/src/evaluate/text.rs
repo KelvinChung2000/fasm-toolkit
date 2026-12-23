@@ -10,8 +10,8 @@ use fasm::language::{
 };
 use fasm::{
     Design, FileId, Instance, InstanceStatement, Item as FlatItem, Line, LineStatement, Link, Net,
-    NetStatementKind, Number, Pin, PipName, Place, ProhibitKind, ReserveKind, Route, RouteStart,
-    SettingValue, Span, ValueFormat, WireName,
+    NetStatementKind, Number, Pin, PipName, ProhibitKind, Route, RouteStart, SettingValue, Span,
+    ValueFormat, WireName,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::borrow::Cow;
@@ -36,7 +36,7 @@ pub struct Renamed {
 /// Writes a flat design as assignments, paths, `prohibit` calls and lines of FASM. Comments are
 /// left out.
 ///
-/// Fails for a design that is not elaborated and for a part that has no text in FASM++ 2.
+/// Fails for a part that has no text in FASM++ 2.
 pub fn flat_program(design: &Design, device: &Device) -> Result<FlatProgram, DesignError> {
     let mut writer = Writer {
         device,
@@ -243,7 +243,6 @@ struct Writer<'a> {
     statements: Vec<Item<Statement>>,
 }
 
-const ELABORATE: &str = "Run `elaborate` first";
 const ANNOTATIONS: &str = "a line with annotations only";
 
 impl<'a> Writer<'a> {
@@ -292,10 +291,7 @@ impl<'a> Writer<'a> {
         let (written, span) = match item {
             FlatItem::Line(line) => (self.line(&line.line), &line.span),
             FlatItem::Instance(instance) => (self.instance(instance), &instance.span),
-            FlatItem::Reserve(reserve) => (self.reserve(&reserve.kind), &reserve.span),
             FlatItem::Prohibit(prohibit) => (self.prohibit(&prohibit.kind), &prohibit.span),
-            FlatItem::Import(import) => (Err(no_text("an `import`", ELABORATE)), &import.span),
-            FlatItem::Macro(source) => (Err(no_text("a macro", ELABORATE)), &source.span),
             FlatItem::Net(_) => return,
         };
         self.reporting(span.as_ref(), written);
@@ -312,20 +308,6 @@ impl<'a> Writer<'a> {
             return Err(no_text(ANNOTATIONS, "Remove it"));
         }
         Ok(())
-    }
-
-    fn reserve(&mut self, kind: &ReserveKind) -> Written<()> {
-        self.prohibit(&match kind.clone() {
-            ReserveKind::Site(site) => ProhibitKind::Bel(site),
-            ReserveKind::Wire(wire) => ProhibitKind::Wire(wire),
-            ReserveKind::Region { from, to, except } if except.is_empty() => {
-                ProhibitKind::Region { from, to }
-            }
-            ReserveKind::Region { .. } => {
-                let way_out = "Prohibit smaller regions around the wires that stay free";
-                return Err(no_text("`except`", way_out));
-            }
-        })
     }
 
     fn prohibit(&mut self, kind: &ProhibitKind) -> Written<()> {
@@ -357,9 +339,7 @@ impl<'a> Writer<'a> {
     }
 
     fn instance(&mut self, instance: &'a Instance) -> Written<()> {
-        let Place::Site(site_name) = &instance.place else {
-            return Err(no_text("an instance of a macro", ELABORATE));
-        };
+        let site_name = &instance.site;
         let site = self.device.site(site_name)?;
         let place = bel(self.device, site)?;
         let is_named = instance.name != *site_name;
@@ -662,7 +642,6 @@ impl<'a> Writer<'a> {
                     hops.push(Hop { link, to });
                     continue;
                 }
-                fasm::Step::Ends(_) => return Err(no_text("a path with several ends", ELABORATE)),
             };
             hops.push(Hop { link: *link, to });
         }

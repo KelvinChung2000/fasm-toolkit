@@ -255,6 +255,16 @@ def test_version_2_without_a_device_is_a_fault(device: Device) -> None:
     )
 
 
+def test_version_1_cannot_write_a_part_of_version_2(device: Device) -> None:
+    pad = Instance("pad", "PAD", "PAD_X0Y0", statements=(Setting("LEVEL", "LOW"),))
+    design = Design(Header(Version.V1, "top", "part-1"), items=(pad,))
+    fault = "^`SETTING = VALUE` needs FASM"
+    with pytest.raises(FasmValidationError, match=fault):
+        design.to_string()
+    with pytest.raises(DesignError, match=fault):
+        write_design(design, device=device)
+
+
 @pytest.mark.parametrize("text", [_DESIGN, "a.b[0]\n"], ids=["version 1", "FASM"])
 def test_every_kind_of_file_loads_and_is_written(
     device: Device, tmp_path: Path, text: str

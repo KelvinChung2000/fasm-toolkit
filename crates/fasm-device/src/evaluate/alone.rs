@@ -83,7 +83,7 @@ impl LoneMacro<'_> {
             range,
         } = self;
         evaluator.parts = Parts::default();
-        evaluator.copies.clear();
+        evaluator.span_calls.clear();
         evaluator.budget = Some(MOST_WORK);
         let arguments = vec![(Value::Bel(bel), *range)];
         let instance = evaluator.instance(value, arguments, *range, "".into());

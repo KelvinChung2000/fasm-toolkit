@@ -27,6 +27,17 @@ macro line<M: Macro, N: Int>(base: Bel) {
 }
 ";
 
+/// A text of a mebibyte, which costs more steps than a name.
+pub const LONG_TEXT: &str = "\
+fn long(n: Int) -> Str {
+  if n == 0 {
+    return \"0123456789012345678901234567890123456789012345678901234567890123\"
+  }
+  return long(n - 1) + long(n - 1)
+}
+t = long(14)
+";
+
 impl Names {
     pub fn program(&self, statements: &str) -> LoadedProgram {
         let text = self.fill(&format!("{HEADER}{statements}"));
