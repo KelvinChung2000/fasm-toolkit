@@ -11,7 +11,7 @@ use winnow::prelude::*;
 use winnow::token::{one_of, take_till, take_while};
 
 pub(crate) struct ValueText<'s> {
-    pub declared: Option<&'s str>,
+    declared: Option<&'s str>,
     digits: &'s str,
     radix: u32,
     format: ValueFormat,
@@ -46,13 +46,13 @@ pub(crate) fn identifier<'s>(input: &mut &'s str) -> ModalResult<&'s str> {
         .parse_next(input)
 }
 
-pub(crate) fn feature_name<'s>(input: &mut &'s str) -> ModalResult<&'s str> {
+fn feature_name<'s>(input: &mut &'s str) -> ModalResult<&'s str> {
     (identifier, repeat::<_, _, (), _, _>(0.., ('.', identifier)))
         .take()
         .parse_next(input)
 }
 
-pub(crate) fn decimal<'s>(input: &mut &'s str) -> ModalResult<&'s str> {
+fn decimal<'s>(input: &mut &'s str) -> ModalResult<&'s str> {
     (
         one_of(|c: char| c.is_ascii_digit()),
         take_while(0.., |c: char| c.is_ascii_digit() || c == '_'),
@@ -142,7 +142,7 @@ fn annotation_value<'s>(input: &mut &'s str) -> ModalResult<&'s str> {
     .parse_next(input)
 }
 
-pub(crate) fn annotation_name<'s>(input: &mut &'s str) -> ModalResult<&'s str> {
+fn annotation_name<'s>(input: &mut &'s str) -> ModalResult<&'s str> {
     (
         one_of(|c: char| c.is_ascii_alphabetic() || c == '.'),
         take_while(0.., is_word),

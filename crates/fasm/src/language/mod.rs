@@ -22,7 +22,7 @@ pub use parser::{parse_expression, parse_program};
 pub use tree::{
     Argument, Assign, Assigned, Binary, BinaryOperator, Block, Branch, Call, Comment,
     ConfigStatement, Configure, Entry, EntryBits, Expression, ExpressionKind, Feature, For,
-    Function, Header, Hop, If, Import, Item, Level, Located, Macro, Margin, Name, NonEmpty, Notes,
+    Function, Header, Hop, If, Import, Item, Located, Macro, Margin, Name, NonEmpty, Notes,
     Parameter, Path, Postfix, Program, Statement, Step, Target, TargetStep, TextRange, Type,
     UnaryOperator,
 };

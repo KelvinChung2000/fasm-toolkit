@@ -228,7 +228,7 @@ impl Line {
         })
     }
 
-    pub fn is_blank(&self) -> bool {
+    pub(crate) fn is_blank(&self) -> bool {
         self.set_feature.is_none() && self.annotations.is_empty() && self.comment.is_none()
     }
 }

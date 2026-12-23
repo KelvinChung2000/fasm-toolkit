@@ -432,7 +432,7 @@ pub enum BinaryOperator {
 
 /// How tight an expression binds. A later one binds tighter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum Level {
+pub(super) enum Level {
     Loosest,
     Or,
     Xor,
@@ -461,7 +461,7 @@ impl Binary {
         &self.rest
     }
 
-    pub fn level(&self) -> Level {
+    pub(super) fn level(&self) -> Level {
         self.rest.first.0.level()
     }
 }
@@ -475,7 +475,7 @@ impl BinaryOperator {
         )
     }
 
-    pub fn level(self) -> Level {
+    pub(super) fn level(self) -> Level {
         match self {
             Self::Or => Level::Or,
             Self::Xor => Level::Xor,
