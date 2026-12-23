@@ -555,7 +555,8 @@ pub fn diagnose(design: &Design, device: &Device) -> Vec<Diagnostic> {
     }
 }
 
-/// Fails with the faults that [`compile`] finds, unless they are all gaps. Gives each line of the FASM of the prepared `design` to `write`.
+/// Gives each line of the FASM of the prepared `design` to `write`. Fails with the faults that
+/// [`compile`] finds, unless they are all gaps.
 pub(crate) fn check<'a>(
     design: &'a Design,
     device: &'a Device,
