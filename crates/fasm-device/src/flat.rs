@@ -171,8 +171,8 @@ struct NetParts<'a> {
     known: HashSet<PipId>,
     starts: Vec<StartWire<'a>>,
     loose_wires: Vec<StartWire<'a>>,
-    /// The gaps of the last route.
-    gaps: Vec<Fault>,
+    /// Whether a gap or a fault in version 2 left out a part.
+    incomplete: bool,
 }
 
 impl<'a> NetParts<'a> {
@@ -231,17 +231,14 @@ pub(crate) fn way_points(
     placement: &Placement<'_>,
     route: &Route,
 ) -> (Position, Vec<Hop>) {
-    let (start, mut tile) = match &route.start {
-        RouteStart::Pin(pin) => {
-            let wire = placement.pin(pin, device).expect(CHECKED);
-            (Position::Wire(wire), None)
-        }
-        RouteStart::Constant(constant) => (Position::Constant(*constant), None),
+    let start = match &route.start {
+        RouteStart::Pin(pin) => Position::Wire(placement.pin(pin, device).expect(CHECKED)),
+        RouteStart::Constant(constant) => Position::Constant(*constant),
         RouteStart::Wire(name) => {
-            let wire = wire(device, &name.tile, &name.wire).expect(CHECKED);
-            (Position::Wire(wire), Some(name.tile.as_str()))
+            Position::Wire(wire(device, &name.tile, &name.wire).expect(CHECKED))
         }
     };
+    let mut tile = route.start.tile();
     let hops = (route.hops.iter())
         .map(|hop| read_hop(device, placement, &hop.step, &mut tile).expect(CHECKED));
     (start, hops.collect())
@@ -498,19 +495,18 @@ impl<'a> Flattener<'a, '_> {
 
     fn net(&mut self, net: &'a Net) -> Option<FlatNet<'a>> {
         let driver = self.driver(net)?;
+        let start = match driver.part {
+            Driver::Pin { wire, .. } => wire.map(Position::Wire),
+            Driver::Constant(constant) => Some(Position::Constant(constant)),
+        };
         let mut parts = NetParts {
             sinks: Vec::new(),
             pips: Vec::with_capacity(net.statements.len()),
             known: HashSet::new(),
             starts: Vec::new(),
             loose_wires: Vec::new(),
-            gaps: Vec::new(),
+            incomplete: self.version == Version::V2 && start.is_none(),
         };
-        let start = match driver.part {
-            Driver::Pin { wire, .. } => wire.map(Position::Wire),
-            Driver::Constant(constant) => Some(Position::Constant(constant)),
-        };
-        let mut incomplete = self.version == Version::V2 && start.is_none();
         for statement in &net.statements {
             let span = statement.span.as_ref();
             match &statement.kind {
@@ -532,12 +528,7 @@ impl<'a> Flattener<'a, '_> {
                 Some(NetStatementKind::Route(_)) if self.version == Version::V1 => {}
                 Some(NetStatementKind::Route(route)) => {
                     let read = self.route(route, start, span, &mut parts);
-                    let gaps = std::mem::take(&mut parts.gaps);
-                    incomplete |= !gaps.is_empty();
-                    for gap in gaps {
-                        self.faults.report(gap, span);
-                    }
-                    incomplete |= self.faults.reporting(span, read).is_none();
+                    parts.incomplete |= self.faults.reporting(span, read).is_none();
                 }
             }
         }
@@ -548,7 +539,7 @@ impl<'a> Flattener<'a, '_> {
             loose_wires: parts.loose_wires,
             sinks: parts.sinks,
             pips: parts.pips,
-            incomplete,
+            incomplete: parts.incomplete,
         })
     }
 
@@ -626,22 +617,23 @@ impl<'a> Flattener<'a, '_> {
         }
     }
 
-    /// Adds the PIPs and sinks of `route` up to its first fault. A pin or a constant at its
-    /// start is the driver of the net, which is at `driver`.
+    /// Adds the PIPs and sinks of `route` up to its first fault, and reports its gaps. A pin or
+    /// a constant at its start is the driver of the net, which is at `driver`.
     fn route(
-        &self,
+        &mut self,
         route: &'a Route,
         driver: Option<Position>,
         span: Option<&'a Span>,
         net: &mut NetParts<'a>,
     ) -> Result<(), Box<Fault>> {
-        let (start, mut tile) = match &route.start {
-            RouteStart::Pin(_) | RouteStart::Constant(_) => (None, None),
+        let start = match &route.start {
+            RouteStart::Pin(_) | RouteStart::Constant(_) => None,
             RouteStart::Wire(name) => {
                 let part = (wire(self.device, &name.tile, &name.wire)?, name);
-                (Some(Placed { part, span }), Some(name.tile.as_str()))
+                Some(Placed { part, span })
             }
         };
+        let mut tile = route.start.tile();
         net.starts.extend(start);
         let position = start.map(|start| Position::Wire(start.part.0));
         let Some(mut position) = position.or(driver) else {
@@ -658,7 +650,8 @@ impl<'a> Flattener<'a, '_> {
                     |(step, tile)| exit_name(step, tile),
                 );
                 let to = step_name(step, tile);
-                net.gaps.push(Fault::OpenGap { from, to });
+                self.faults.report(Fault::OpenGap { from, to }, span);
+                net.incomplete = true;
                 position = Position::Wire(hop.entry(self.device));
             }
             let reached = read_step(self.device, position, hop)
