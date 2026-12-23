@@ -1,21 +1,19 @@
 use super::expressions::before_step;
 use super::scopes::{Binding, Key, Origin};
-use super::values::{List, MacroValue, NetId, Value};
+use super::values::{NetId, Value};
 use super::{Evaluator, Place, on_large_stack};
 use crate::{Device, Lut, LutOutput, PipId, SiteId, SitePin, TileId, WireId};
+use fasm::FileId;
 use fasm::language::{
     Block, Entry, Expression, ExpressionKind, If, Item, LoadedProgram, Name, Postfix, Statement,
     Step, TextRange,
 };
-use fasm::{FileId, SettingValue};
 use rustc_hash::FxHashSet;
 
 /// The most different values of one name in an answer.
 const MOST_VALUES: usize = 4;
 /// The most times that a name is read to find different values.
 const MOST_READS: usize = 1 << 10;
-/// The most items of a list in the text of its value.
-const MOST_ITEMS: usize = 4;
 
 /// What the name at one place of a program stands for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -231,15 +229,6 @@ pub fn names_at(
     })
 }
 
-/// A list of the first of `texts`.
-fn list_text(count: u64, texts: impl Iterator<Item = String>) -> String {
-    let mut texts: Vec<_> = texts.take(MOST_ITEMS).collect();
-    if count > MOST_ITEMS as u64 {
-        texts.push(format!("... {count} items"));
-    }
-    format!("[{}]", texts.join(", "))
-}
-
 impl<'a> Evaluator<'a> {
     fn looking(
         program: &'a LoadedProgram,
@@ -250,54 +239,6 @@ impl<'a> Evaluator<'a> {
             look: Some(Box::new(look)),
             ..Self::new(program, device)?
         })
-    }
-
-    fn macro_text(&self, value: &MacroValue<'a>) -> String {
-        let name = &value.source.name.value;
-        match value.generics.as_slice() {
-            [] => name.to_string(),
-            values => {
-                let values: Vec<_> = values.iter().map(|value| self.text_of(value)).collect();
-                format!("{name}<{}>", values.join(", "))
-            }
-        }
-    }
-
-    fn text_of(&self, value: &Value<'a>) -> String {
-        let device = self.device;
-        match value {
-            Value::Int(int) => int.to_string(),
-            Value::Bool(value) => value.to_string(),
-            Value::Str(text) => format!("{text:?}"),
-            Value::Bits(number) => SettingValue::Number((*number).clone()).to_string(),
-            Value::Loc(tile) => device.tile_name(*tile).to_owned(),
-            Value::Offset(offset) => offset.to_string(),
-            Value::Bel(bel) => device.site_name(*bel).to_owned(),
-            Value::Wire(wire) => device.wire_name(*wire).to_string(),
-            Value::Pip(pip) => device.pip_name(*pip).text(fasm::Version::V2),
-            Value::Pin(pin) => device.pin_text(*pin),
-            Value::Macro(value) => self.macro_text(value),
-            Value::Instance(instance) => instance.name.to_string(),
-            Value::List(list) => match &**list {
-                List::Range(range) => format!("{}..{}", range.start, range.end),
-                List::Items { values, .. } => {
-                    let texts = values.iter().map(|value| self.text_of(value));
-                    list_text(values.len() as u64, texts)
-                }
-                List::Region(_) => format!("{} items", list.len(device)),
-            },
-            Value::Group(group) => match group.items() {
-                Some(items) => {
-                    let texts = items.map(|item| {
-                        let value = item.value.as_ref();
-                        value.map_or_else(|| "?".to_owned(), |value| self.text_of(value))
-                    });
-                    list_text(group.items.len() as u64, texts)
-                }
-                None => String::new(),
-            },
-            Value::Net(_) | Value::Function(_) | Value::Import(_) => String::new(),
-        }
     }
 
     fn subject_of(&self, value: &Value<'a>) -> Subject {
@@ -327,32 +268,10 @@ impl<'a> Evaluator<'a> {
     }
 
     fn named(&self, name: String, value: &Value<'a>) -> NamedValue {
-        let kind = match value {
-            Value::Bel(bel) => format!("Bel<{}>", self.device.site_type(*bel)),
-            Value::Function(_) => "function".to_owned(),
-            Value::Import(_) => "file".to_owned(),
-            Value::Group(_) => "List".to_owned(),
-            Value::List(_)
-            | Value::Int(_)
-            | Value::Bool(_)
-            | Value::Str(_)
-            | Value::Bits(_)
-            | Value::Loc(_)
-            | Value::Offset(_)
-            | Value::Wire(_)
-            | Value::Pip(_)
-            | Value::Pin(_)
-            | Value::Net(_)
-            | Value::Macro(_)
-            | Value::Instance(_) => value
-                .kind()
-                .map(|kind| kind.to_string())
-                .unwrap_or_default(),
-        };
         NamedValue {
             name,
-            kind,
-            text: self.text_of(value),
+            kind: value.type_text(self.device),
+            text: value.text(self.device),
             subject: self.subject_of(value),
         }
     }

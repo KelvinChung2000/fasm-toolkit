@@ -10,6 +10,9 @@ use std::fmt::{self, Display, Formatter};
 use std::ops::{Range, RangeInclusive};
 use std::rc::Rc;
 
+/// The most items of a list in the text of its value.
+const MOST_ITEMS: usize = 4;
+
 /// The place of an imported file, under one name, in the files that a program evaluates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) struct ModuleId(pub(super) usize);
@@ -224,33 +227,54 @@ impl<'a> Value<'a> {
         })
     }
 
-    /// The value and its type, for a fault.
-    pub(super) fn described(&self, device: &Device) -> String {
+    /// The type, such as `Bel<LUT4>`.
+    pub(super) fn type_text(&self, device: &Device) -> String {
         match self {
-            Self::Int(int) => format!("the Int {int}"),
-            Self::Bool(value) => format!("the Bool {value}"),
-            Self::Str(text) => format!("the Str {text:?}"),
-            Self::Bits(number) => {
-                let number = SettingValue::Number((*number).clone());
-                format!("the Bits {number}")
-            }
-            Self::Loc(tile) => format!("the Loc {}", device.tile_name(*tile)),
-            Self::Offset(offset) => format!("the Offset {offset}"),
-            Self::Bel(site) => {
-                let (name, kind) = (device.site_name(*site), device.site_type(*site));
-                format!("the Bel<{kind}> {name}")
-            }
-            Self::Wire(wire) => format!("the Wire {}", device.wire_name(*wire)),
-            Self::Pip(pip) => {
-                format!("the Pip {}", device.pip_name(*pip).text(fasm::Version::V2))
-            }
-            Self::Pin(pin) => format!("the Pin {}", device.pin_text(*pin)),
+            Self::Bel(bel) => format!("Bel<{}>", device.site_type(*bel)),
+            Self::Group(_) => "List".to_owned(),
+            Self::Function(_) => "function".to_owned(),
+            Self::Import(_) => "file".to_owned(),
+            other => (other.kind().expect("every other value has a type")).to_string(),
+        }
+    }
+
+    /// The value as a program writes it, or nothing for a value without a text.
+    pub(super) fn text(&self, device: &'a Device) -> String {
+        match self {
+            Self::Int(int) => int.to_string(),
+            Self::Bool(value) => value.to_string(),
+            Self::Str(text) => format!("{text:?}"),
+            Self::Bits(number) => SettingValue::Number((*number).clone()).to_string(),
+            Self::Loc(tile) => device.tile_name(*tile).to_owned(),
+            Self::Offset(offset) => offset.to_string(),
+            Self::Bel(bel) => device.site_name(*bel).to_owned(),
+            Self::Wire(wire) => device.wire_name(*wire).to_string(),
+            Self::Pip(pip) => device.pip_name(*pip).text(fasm::Version::V2),
+            Self::Pin(pin) => device.pin_text(*pin),
+            Self::Macro(value) => value.text(device),
+            Self::Instance(instance) => instance.name.to_string(),
+            Self::List(list) => list.text(device),
+            Self::Group(group) => group.items().map_or_else(String::new, |items| {
+                let texts = items.map(|item| match &item.value {
+                    Some(value) => value.text(device),
+                    None => "?".to_owned(),
+                });
+                list_text(group.items.len(), texts)
+            }),
+            Self::Net(_) | Self::Function(_) | Self::Import(_) => String::new(),
+        }
+    }
+
+    /// The value and its type, for a fault.
+    pub(super) fn described(&self, device: &'a Device) -> String {
+        match self {
             Self::Net(_) => "a Net".to_owned(),
             Self::Macro(value) => format!("the Macro {}", value.source.name.value),
             Self::Instance(instance) => format!("the Instance {}", Spelled(&instance.name)),
             Self::List(_) | Self::Group(_) => "a List".to_owned(),
             Self::Function(_) => "a function".to_owned(),
             Self::Import(_) => "an imported file".to_owned(),
+            other => format!("the {} {}", other.type_text(device), other.text(device)),
         }
     }
 
@@ -277,7 +301,39 @@ impl<'a> Value<'a> {
     }
 }
 
+/// A list of the first of `texts`, which has `count` items in the program.
+fn list_text(count: usize, texts: impl Iterator<Item = String>) -> String {
+    let mut texts: Vec<_> = texts.take(MOST_ITEMS).collect();
+    if count > MOST_ITEMS {
+        texts.push(format!("... {count} items"));
+    }
+    format!("[{}]", texts.join(", "))
+}
+
+impl<'a> MacroValue<'a> {
+    fn text(&self, device: &'a Device) -> String {
+        let name = &self.source.name.value;
+        match self.generics.as_slice() {
+            [] => name.to_string(),
+            values => {
+                let values: Vec<_> = values.iter().map(|value| value.text(device)).collect();
+                format!("{name}<{}>", values.join(", "))
+            }
+        }
+    }
+}
+
 impl<'a> List<'a> {
+    fn text(&self, device: &'a Device) -> String {
+        match self {
+            Self::Range(range) => format!("{}..{}", range.start, range.end),
+            Self::Items { values, .. } => {
+                list_text(values.len(), values.iter().map(|value| value.text(device)))
+            }
+            Self::Region(_) => format!("{} items", self.len(device)),
+        }
+    }
+
     fn holds(&self, item: &Type, device: &'a Device) -> bool {
         match self {
             Self::Range(range) => *item == Type::Int || range.is_empty(),
