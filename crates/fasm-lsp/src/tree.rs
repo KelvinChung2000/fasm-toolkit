@@ -1,17 +1,9 @@
 use crate::files::Source;
 use fasm::language::LoadedProgram;
-use fasm::{Design, FileId};
+use fasm::{FileId, Source as Syntax};
 use fasm_device::{DesignError, Device, Diagnostic, diagnose, evaluate};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-
-/// The text of a file after the parser.
-#[derive(Debug)]
-pub(crate) enum Syntax {
-    /// Version 1 or plain FASM.
-    Lines(Design),
-    Program(LoadedProgram),
-}
 
 /// A file that was read, with the texts of the files that it imports.
 #[derive(Debug)]
@@ -25,7 +17,7 @@ impl Tree {
     /// `sources` has each file by the path that the program writes.
     pub(crate) fn new(syntax: Syntax, main: &Path, mut sources: HashMap<PathBuf, Source>) -> Self {
         let paths = match &syntax {
-            Syntax::Lines(_) => vec![main.to_owned()],
+            Syntax::Design(_) => vec![main.to_owned()],
             Syntax::Program(program) => {
                 let paths = program.files().iter().map(|file| file.path.clone());
                 paths
@@ -44,7 +36,7 @@ impl Tree {
     /// The program, if the file is of version 2.
     pub(crate) fn program(&self) -> Option<&LoadedProgram> {
         match &self.syntax {
-            Syntax::Lines(_) => None,
+            Syntax::Design(_) => None,
             Syntax::Program(program) => Some(program),
         }
     }
@@ -67,7 +59,7 @@ impl Tree {
 
     pub(crate) fn diagnose(&self, device: &Device) -> Vec<Diagnostic> {
         match &self.syntax {
-            Syntax::Lines(design) => diagnose(design, device),
+            Syntax::Design(design) => diagnose(design, device),
             Syntax::Program(program) => match evaluate(program, device) {
                 Ok(design) => diagnose(&design, device),
                 Err(DesignError { diagnostics }) => diagnostics,

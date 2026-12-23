@@ -3,7 +3,7 @@ use crate::files::{Documents, Reader, Reads, Source, uri};
 use crate::text::Encoding;
 use crate::tree::Tree;
 use crossbeam_channel::{Receiver, Sender};
-use fasm::LoadFault;
+use fasm::{LoadFault, load_source_from};
 use fasm_device::Device;
 use ls_types::{Diagnostic, PublishDiagnosticsParams, Uri};
 use std::collections::BTreeMap;
@@ -40,7 +40,7 @@ pub(crate) struct Loaded {
 impl Root {
     fn load(path: &Path, client: Client<'_>) -> Self {
         let mut reader = Reader::new(client.open);
-        let loaded = reader.load(path);
+        let loaded = load_source_from(path, &mut reader);
         let faults = match &loaded {
             Ok(_) => OnceLock::new(),
             Err(error) => vec![client.load_fault(&reader, error)].into(),

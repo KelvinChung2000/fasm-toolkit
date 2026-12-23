@@ -59,24 +59,16 @@ struct Loader<F> {
 }
 
 impl<F: Files> Loader<F> {
-    fn read(
-        &mut self,
-        path: PathBuf,
-        imported_by: Option<Box<ImportPlace>>,
-    ) -> Result<FileId, LoadError> {
-        let failed = |path: &Path, fault, imported_by| LoadError {
-            file: path.to_owned(),
+    /// Reads the file that an `import` names, unless it is already read.
+    fn import(&mut self, path: PathBuf, place: ImportPlace) -> Result<FileId, LoadError> {
+        let failed = |fault| LoadError {
+            file: path.clone(),
             fault,
-            imported_by,
+            imported_by: Some(place.clone().into()),
         };
-        let identity = match self.source.identity(&path) {
-            Ok(identity) => Some(identity),
-            Err(error) if imported_by.is_some() => {
-                return Err(failed(&path, error.into(), imported_by));
-            }
-            Err(_) => None,
-        };
-        let is_known = |file: &OpenFile| file.identity.is_some() && file.identity == identity;
+        let identity = self.source.identity(&path);
+        let identity = identity.map_err(|error| failed(error.into()))?;
+        let is_known = |file: &OpenFile| file.identity.as_ref() == Some(&identity);
         if let Some(known) = self.files.iter().position(is_known) {
             if self.files[known].program.is_some() {
                 return Ok(file_id(known));
@@ -85,12 +77,21 @@ impl<F: Files> Loader<F> {
                 .iter()
                 .filter(|file| file.program.is_none());
             let open = open.map(|file| file.path.clone()).chain([path.clone()]);
-            let fault = LoadFault::Cycle(open.collect());
-            return Err(failed(&path, fault, imported_by));
+            return Err(failed(LoadFault::Cycle(open.collect())));
         }
+        let program = self.parse(&path, file_id(self.files.len()));
+        let program = program.map_err(failed)?;
+        self.add(path, Some(identity), program)
+    }
+
+    /// Adds a file and reads each file that it imports.
+    fn add(
+        &mut self,
+        path: PathBuf,
+        identity: Option<PathBuf>,
+        program: Program,
+    ) -> Result<FileId, LoadError> {
         let place = self.files.len();
-        let program = self.parse(&path, file_id(place));
-        let program = program.map_err(|fault| failed(&path, fault, imported_by))?;
         self.files.push(OpenFile {
             path: path.clone(),
             identity,
@@ -104,7 +105,7 @@ impl<F: Files> Loader<F> {
                 line: range.line,
                 bytes: range.start..range.end,
             };
-            let imported = self.read(folder.join(&*value.path.value), Some(by.into()))?;
+            let imported = self.import(folder.join(&*value.path.value), by)?;
             self.files[place].imports.push(Some(imported));
         }
         self.files[place].program = Some(program);
@@ -121,14 +122,19 @@ fn file_id(place: usize) -> FileId {
     FileId(u32::try_from(place).expect("fewer files than `u32::MAX`"))
 }
 
-/// Reads a program and each file that it imports. The path of an `import` is relative to the
-/// file that has it. `source` has the files, such as those open in an editor.
-pub fn load_program_from(path: &Path, source: impl Files) -> Result<LoadedProgram, LoadError> {
+/// Reads each file that `main` imports, where `path` is the file of `main`. The path of an
+/// `import` is relative to the file that has it.
+pub(crate) fn load_imports(
+    path: &Path,
+    main: Program,
+    mut source: impl Files,
+) -> Result<LoadedProgram, LoadError> {
+    let identity = source.identity(path).ok();
     let mut loader = Loader {
         source,
         files: Vec::new(),
     };
-    loader.read(path.to_owned(), None)?;
+    loader.add(path.to_owned(), identity, main)?;
     let files = loader.files.into_iter().map(|file| LoadedFile {
         path: Some(file.path),
         program: file.program.expect("every file is read to its end"),

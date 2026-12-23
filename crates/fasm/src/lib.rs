@@ -29,5 +29,5 @@ pub use error::{ParseError, ValidationError};
 pub use files::{Files, ImportPlace, LoadError, LoadFault, with_line_feeds};
 pub use model::{Address, Annotation, Line, SetFeature, Value, ValueFormat};
 pub use parser::{is_name, is_program, is_site_name, parse};
-pub use source::{Source, format, load_source};
+pub use source::{Source, format, load_source, load_source_from};
 pub use writer::{to_canonical_text, to_text};

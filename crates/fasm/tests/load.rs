@@ -1,6 +1,7 @@
-use fasm::language::{LoadedProgram, load_program_from, parse_program};
+use fasm::language::{LoadedProgram, parse_program};
 use fasm::{
-    FileId, Files, ImportPlace, LoadError, LoadFault, Source, format, load_source, parse_design,
+    FileId, Files, ImportPlace, LoadError, LoadFault, Source, format, load_source,
+    load_source_from, parse_design,
 };
 use rstest::rstest;
 use std::collections::HashMap;
@@ -39,16 +40,20 @@ impl Folder {
     }
 
     fn program(&self) -> LoadedProgram {
-        match self.load().unwrap() {
-            Source::Program(program) => program,
-            design => panic!("{design:?} is not a program"),
-        }
+        program_of(self.load().unwrap())
     }
 
     /// The message of the fault, with paths from the root of the folder.
     fn fault(&self) -> String {
         let root = format!("{}/", self.root.path().display());
         self.load().unwrap_err().to_string().replace(&root, "")
+    }
+}
+
+fn program_of(source: Source) -> LoadedProgram {
+    match source {
+        Source::Program(program) => program,
+        design => panic!("{design:?} is not a program"),
     }
 }
 
@@ -291,7 +296,7 @@ fn open_text_wins_over_the_disk(
     ]);
     let root = folder.root.path().canonicalize().unwrap();
     let source = Open(HashMap::from([(root.join(open), text)]));
-    let program = load_program_from(&folder.main, source).unwrap();
+    let program = program_of(load_source_from(&folder.main, source).unwrap());
     assert_eq!(texts(&program), expected);
 }
 
@@ -300,6 +305,6 @@ fn file_that_is_only_open_is_imported() {
     let folder = Folder::new(&[("top.fasmpp", &v2("import \"new.fasmpp\"\n"))]);
     let root = folder.root.path().canonicalize().unwrap();
     let source = Open(HashMap::from([(root.join("new.fasmpp"), "x = 5\n")]));
-    let program = load_program_from(&folder.main, source).unwrap();
+    let program = program_of(load_source_from(&folder.main, source).unwrap());
     assert_eq!(texts(&program), ["import \"new.fasmpp\"", "x = 5"]);
 }

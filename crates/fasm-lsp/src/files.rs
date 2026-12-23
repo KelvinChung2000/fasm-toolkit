@@ -1,7 +1,5 @@
 use crate::text::Text;
-use crate::tree::Syntax;
-use fasm::language::load_program_from;
-use fasm::{Files, LoadError};
+use fasm::Files;
 use ls_types::Uri;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -72,34 +70,18 @@ impl<'a> Reader<'a> {
             sources: HashMap::new(),
         }
     }
-
-    pub(crate) fn load(&mut self, path: &Path) -> Result<Syntax, LoadError> {
-        let failed = |fault| LoadError {
-            file: path.to_owned(),
-            fault,
-            imported_by: None,
-        };
-        let text = self.text(path).map_err(|error| failed(error.into()))?;
-        if fasm::is_program(text.as_ref()) {
-            return load_program_from(path, self).map(Syntax::Program);
-        }
-        let design = fasm::parse_design(text.as_ref());
-        design
-            .map(Syntax::Lines)
-            .map_err(|error| failed(error.into()))
-    }
 }
 
-impl Reader<'_> {
-    fn identity(&self, path: &Path) -> io::Result<PathBuf> {
+impl Files for &mut Reader<'_> {
+    fn identity(&mut self, path: &Path) -> io::Result<PathBuf> {
         match self.open.contains_key(path) {
             true => Ok(path.to_owned()),
             false => identity(path),
         }
     }
 
-    fn text(&mut self, written: &Path) -> io::Result<Text> {
-        let path = Reader::identity(self, written)?;
+    fn text(&mut self, written: &Path) -> io::Result<impl AsRef<str>> {
+        let path = self.identity(written)?;
         let open = self.open.get(&path).map(|document| document.text.clone());
         self.reads.insert(path.clone(), open.clone());
         let text = match open {
@@ -112,15 +94,5 @@ impl Reader<'_> {
         };
         self.sources.insert(written.to_owned(), source);
         Ok(text)
-    }
-}
-
-impl Files for &mut Reader<'_> {
-    fn identity(&mut self, path: &Path) -> io::Result<PathBuf> {
-        Reader::identity(self, path)
-    }
-
-    fn text(&mut self, written: &Path) -> io::Result<impl AsRef<str>> {
-        Reader::text(self, written)
     }
 }

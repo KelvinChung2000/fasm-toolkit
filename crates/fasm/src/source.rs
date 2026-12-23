@@ -1,8 +1,8 @@
-use crate::design::Design;
+use crate::design::{Design, FileId};
 use crate::design_parser::parse_design;
 use crate::error::ParseError;
 use crate::files::{Files, LoadError, LoadFault, with_line_feeds};
-use crate::language::{LoadedProgram, load_program_from, parse_program};
+use crate::language::{LoadedProgram, load_imports, parse_program};
 use crate::parser::is_program;
 use std::path::{Path, PathBuf};
 use std::{fs, io};
@@ -19,42 +19,47 @@ pub enum Source {
 /// `text`, which is FASM or FASM++, in the form that this crate writes.
 pub fn format(text: &str) -> Result<String, ParseError> {
     match is_program(text) {
-        true => Ok(parse_program(text, crate::FileId::MAIN)?.to_string()),
+        true => Ok(parse_program(text, FileId::MAIN)?.to_string()),
         false => Ok(parse_design(text)?.to_string()),
     }
 }
 
-/// The files on the disk, where the text of the main file is known. A pipe gives it only once.
-struct AfterMain {
-    main: Option<String>,
-}
+/// The files on the disk.
+struct Disk;
 
-impl Files for AfterMain {
+impl Files for Disk {
     fn identity(&mut self, path: &Path) -> io::Result<PathBuf> {
         path.canonicalize()
     }
 
     fn text(&mut self, path: &Path) -> io::Result<impl AsRef<str>> {
-        match self.main.take() {
-            Some(main) => Ok(main),
-            None => fs::read_to_string(path).map(with_line_feeds),
-        }
+        fs::read_to_string(path).map(with_line_feeds)
     }
 }
 
-/// Reads the file at `path` and, for a program, each file that it imports.
+/// Reads the file at `path` and, for a program, each file that it imports. The path of an
+/// `import` is relative to the file that has it.
 pub fn load_source(path: &Path) -> Result<Source, LoadError> {
+    load_source_from(path, Disk)
+}
+
+/// Does the same as [`load_source`] with the files that `files` has, such as those open in an
+/// editor. Takes the text of the main file only once, as a pipe needs.
+pub fn load_source_from(path: &Path, mut files: impl Files) -> Result<Source, LoadError> {
     let failed = |fault: LoadFault| LoadError {
         file: path.to_owned(),
         fault,
         imported_by: None,
     };
-    let text = fs::read_to_string(path).map_err(|error| failed(error.into()))?;
-    let text = with_line_feeds(text);
-    if is_program(&text) {
-        let files = AfterMain { main: Some(text) };
-        return load_program_from(path, files).map(Source::Program);
+    let text = files.text(path).map_err(|error| failed(error.into()))?;
+    if !is_program(text.as_ref()) {
+        let design = parse_design(text.as_ref());
+        return design
+            .map(Source::Design)
+            .map_err(|error| failed(error.into()));
     }
-    let design = parse_design(&text).map_err(|error| failed(error.into()))?;
-    Ok(Source::Design(design))
+    let program = parse_program(text.as_ref(), FileId::MAIN);
+    let program = program.map_err(|error| failed(error.into()))?;
+    drop(text);
+    load_imports(path, program, files).map(Source::Program)
 }
