@@ -48,6 +48,15 @@ enum Driver {
     Constant(Constant),
 }
 
+impl Driver {
+    fn text(self, device: &Device) -> String {
+        match self {
+            Self::Pin(pin) => device.pin_text(pin),
+            Self::Constant(constant) => constant.to_string(),
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Step {
     Pin(PinId),
@@ -432,23 +441,26 @@ impl Groups {
         let (one, other) = (self.first(one), self.first(other));
         self.0[one.max(other)] = one.min(other);
     }
+
+    fn firsts(mut self) -> Vec<usize> {
+        (0..self.0.len()).map(|index| self.first(index)).collect()
+    }
 }
 
 /// Names each net without a name that several paths start at a constant. The text of a flat
 /// design needs a name for the net, because each constant without one starts its own net.
 fn name_constants(
     nets: &[NetText],
-    groups: &mut Groups,
+    firsts: &[usize],
     cells: &FxHashMap<SiteId, Cell>,
     names: &mut [Option<Rc<str>>],
 ) {
     let mut used: Option<FxHashSet<Rc<str>>> = None;
-    for (index, net) in nets.iter().enumerate() {
+    for (net, &first) in nets.iter().zip(firsts) {
         let mut constants = net.paths.iter().filter_map(|path| match path.start {
             Start::Driver(Driver::Constant(constant)) => Some(constant),
             _ => None,
         });
-        let first = groups.first(index);
         let (Some(constant), Some(_), None) = (constants.next(), constants.next(), &names[first])
         else {
             continue;
@@ -476,37 +488,15 @@ impl<'a> Evaluator<'a> {
             ..
         } = std::mem::take(&mut self.parts);
         let used = self.used_bels(&nets, &mut cells);
-        let mut groups = self.groups(&nets);
-        let drivers = self.drivers(&nets, &mut groups);
-        let mut names = self.net_names(&nets, &mut groups);
-        self.reach_every_start(&nets, &mut groups, &drivers);
+        let firsts = self.first_statements(&nets);
+        let drivers = self.drivers(&nets, &firsts);
+        let mut names = self.net_names(&nets, &firsts);
+        self.reach_every_start(&nets, &firsts, &drivers);
         if !self.found.is_empty() {
             return Vec::new();
         }
-        name_constants(&nets, &mut groups, &cells, &mut names);
-        let mut flat: Vec<_> = nets.iter().map(|_| None).collect();
-        for (index, net) in nets.iter().enumerate() {
-            let first = groups.first(index);
-            let (driver, _) = drivers[first].expect("a net without a driver is a fault");
-            let NetText { paths, .. } = net;
-            let flat = flat[first].get_or_insert_with(|| Net {
-                name: match &names[first] {
-                    Some(name) => name.to_string(),
-                    None => self.default_name(driver, &cells),
-                },
-                constant: None,
-                comment: None,
-                statements: Vec::with_capacity(paths.len()),
-                closing_comment: None,
-                span: net.span.clone(),
-            });
-            let statements = paths.iter().map(|path| NetStatement {
-                kind: Some(NetStatementKind::Route(self.route(path, driver, &cells))),
-                comment: None,
-                span: path.span.clone(),
-            });
-            flat.statements.extend(statements);
-        }
+        name_constants(&nets, &firsts, &cells, &mut names);
+        let mut nets = self.flat_nets(&nets, &firsts, &drivers, &names, &cells);
         let device = self.device;
         let cell = |bel, statements| {
             let Cell { name, span } = &cells[&bel];
@@ -527,7 +517,7 @@ impl<'a> Evaluator<'a> {
                 Part::Line(line) => others.push(Item::Line(line)),
                 Part::Prohibit(prohibit) => others.push(Item::Prohibit(prohibit)),
                 Part::Cell(bel, statements) => others.push(cell(bel, statements)),
-                Part::Net(net) => made.extend(flat[net].take().map(Item::Net)),
+                Part::Net(net) => made.extend(nets[net].take().map(Item::Net)),
             }
         }
         others.extend(used.into_iter().map(|bel| cell(bel, Vec::new())));
@@ -560,8 +550,41 @@ impl<'a> Evaluator<'a> {
         used
     }
 
-    /// Joins the statements that have one driver, start at one net or start at a wire of a net.
-    fn groups(&self, nets: &[NetText]) -> Groups {
+    /// The net of each group of statements, at the place of its first one.
+    fn flat_nets(
+        &self,
+        nets: &[NetText],
+        firsts: &[usize],
+        drivers: &Drivers<'_>,
+        names: &[Option<Rc<str>>],
+        cells: &FxHashMap<SiteId, Cell>,
+    ) -> Vec<Option<Net>> {
+        let mut flat: Vec<Option<Net>> = nets.iter().map(|_| None).collect();
+        for (NetText { paths, span, .. }, &first) in nets.iter().zip(firsts) {
+            let (driver, _) = drivers[first].expect("a net without a driver is a fault");
+            let net = flat[first].get_or_insert_with(|| Net {
+                name: match &names[first] {
+                    Some(name) => name.to_string(),
+                    None => self.default_name(driver, cells),
+                },
+                constant: None,
+                comment: None,
+                statements: Vec::with_capacity(paths.len()),
+                closing_comment: None,
+                span: span.clone(),
+            });
+            net.statements.extend(paths.iter().map(|path| NetStatement {
+                kind: Some(NetStatementKind::Route(self.route(path, driver, cells))),
+                comment: None,
+                span: path.span.clone(),
+            }));
+        }
+        flat
+    }
+
+    /// The first statement of the net that each statement is part of. A net has the statements
+    /// that have one driver, start at one net or start at a wire of a net.
+    fn first_statements(&self, nets: &[NetText]) -> Vec<usize> {
         let mut groups = Groups((0..nets.len()).collect());
         let mut net_of: FxHashMap<PinId, usize> = FxHashMap::default();
         for (index, net) in nets.iter().enumerate() {
@@ -585,7 +608,7 @@ impl<'a> Evaluator<'a> {
             .filter(|&index| !is_driven[groups.first(index)])
             .collect();
         if open.is_empty() {
-            return groups;
+            return groups.firsts();
         }
         let device = self.device;
         let mut net_at: FxHashMap<NodeId, usize> = FxHashMap::default();
@@ -613,26 +636,21 @@ impl<'a> Evaluator<'a> {
                 }
             }
         }
-        groups
+        groups.firsts()
     }
 
-    fn drivers<'p>(&mut self, nets: &'p [NetText], groups: &mut Groups) -> Drivers<'p> {
+    fn drivers<'p>(&mut self, nets: &'p [NetText], firsts: &[usize]) -> Drivers<'p> {
         let mut drivers: Drivers<'p> = vec![None; nets.len()];
-        for (index, net) in nets.iter().enumerate() {
-            let first = groups.first(index);
+        for (net, &first) in nets.iter().zip(firsts) {
             for path in &net.paths {
                 let Start::Driver(driver) = path.start else {
                     continue;
                 };
                 let (known, _) = *drivers[first].get_or_insert((driver, path));
                 if known != driver {
-                    let text = |driver| match driver {
-                        Driver::Pin(pin) => self.device.pin_text(pin),
-                        Driver::Constant(constant) => constant.to_string(),
-                    };
                     let fault = ProgramFault::TwoDrivers {
-                        first: text(known),
-                        second: text(driver),
+                        first: known.text(self.device),
+                        second: driver.text(self.device),
                     };
                     self.report_at(path.span.as_ref(), fault);
                     break;
@@ -645,24 +663,18 @@ impl<'a> Evaluator<'a> {
     /// The driver of each statement with paths, as a pin or a constant.
     pub(super) fn driver_texts(&mut self) -> Vec<Option<String>> {
         let nets = std::mem::take(&mut self.parts.nets);
-        let mut groups = self.groups(&nets);
-        let drivers = self.drivers(&nets, &mut groups);
-        let text = |driver| match driver {
-            Driver::Pin(pin) => self.device.pin_text(pin),
-            Driver::Constant(constant) => constant.to_string(),
-        };
-        (0..nets.len())
-            .map(|net| drivers[groups.first(net)].map(|(driver, _)| text(driver)))
-            .collect()
+        let firsts = self.first_statements(&nets);
+        let drivers = self.drivers(&nets, &firsts);
+        let driver = |first: usize| drivers[first].map(|(driver, _)| driver.text(self.device));
+        firsts.into_iter().map(driver).collect()
     }
 
     /// The name of each net that has one, at the place of its first statement.
-    fn net_names(&mut self, nets: &[NetText], groups: &mut Groups) -> Vec<Option<Rc<str>>> {
+    fn net_names(&mut self, nets: &[NetText], firsts: &[usize]) -> Vec<Option<Rc<str>>> {
         let mut names: Vec<Option<(&NetText, &NetName)>> = vec![None; nets.len()];
         let mut net_of: FxHashMap<&str, (usize, &NetText, usize)> = FxHashMap::default();
-        for (index, net) in nets.iter().enumerate() {
+        for (net, &first) in nets.iter().zip(firsts) {
             let Some(name) = &net.name else { continue };
-            let first = groups.first(index);
             let (other_net, other) = *names[first].get_or_insert((net, name));
             let known = (first, net, name.place.frame.number);
             let (owner, owner_net, call) = *net_of.entry(&name.text).or_insert(known);
@@ -691,13 +703,12 @@ impl<'a> Evaluator<'a> {
     }
 
     /// Reports the nets without a driver, unless another fault can be the reason.
-    fn reach_every_start(&mut self, nets: &[NetText], groups: &mut Groups, drivers: &Drivers<'_>) {
+    fn reach_every_start(&mut self, nets: &[NetText], firsts: &[usize], drivers: &Drivers<'_>) {
         if !self.found.is_empty() {
             return;
         }
         let mut known = FxHashSet::default();
-        for (index, net) in nets.iter().enumerate() {
-            let first = groups.first(index);
+        for (net, &first) in nets.iter().zip(firsts) {
             if drivers[first].is_some() || !known.insert(first) {
                 continue;
             }
