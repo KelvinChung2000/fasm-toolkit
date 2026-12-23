@@ -6,9 +6,9 @@ use super::tree::{
     Program, Statement, Step, Target, TargetStep, Type, UnaryOperator,
 };
 use crate::design::Link;
-use crate::design_writer::Quoted;
 use crate::model::Annotation;
 use crate::parser::is_word;
+use crate::writer::Quoted;
 use std::fmt::{self, Display, Formatter, Write};
 
 /// The most columns of a line with a list. A longer list has one item on each line.

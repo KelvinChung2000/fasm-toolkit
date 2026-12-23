@@ -3,6 +3,7 @@ use crate::design_parser::parse_design;
 use crate::error::ParseError;
 use crate::files::{Files, LoadError, LoadFault, with_line_feeds};
 use crate::language::{LoadedProgram, load_program_from, parse_program};
+use crate::parser::is_program;
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
@@ -13,20 +14,6 @@ pub enum Source {
     Design(Design),
     /// A program of version 2, with the files that it imports. It needs a device to be a design.
     Program(LoadedProgram),
-}
-
-/// Whether the first line of `text` is the header of FASM++ version 2.
-pub fn is_program(text: &str) -> bool {
-    let Some(rest) = text
-        .trim_start_matches([' ', '\t'])
-        .strip_prefix("fasmpp")
-        .filter(|rest| rest.starts_with([' ', '\t']))
-    else {
-        return false;
-    };
-    let version = rest.trim_start_matches([' ', '\t']);
-    let end = version.find(|digit: char| !digit.is_ascii_digit());
-    version[..end.unwrap_or(version.len())].trim_start_matches('0') == "2"
 }
 
 /// `text`, which is FASM or FASM++, in the form that this crate writes.

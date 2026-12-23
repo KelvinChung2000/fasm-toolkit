@@ -1,5 +1,5 @@
 use crate::design::Number;
-use crate::model::{Address, Annotation, Line, SetFeature, Value, ValueFormat};
+use crate::model::{Address, Annotation, Line, SetFeature, Value, ValueFormat, escaped};
 use std::borrow::Borrow;
 use std::fmt::{self, Display, Formatter, Write};
 
@@ -51,6 +51,14 @@ impl Display for SetFeature {
             write!(f, " = {}", value.sized(self.width()))?;
         }
         Ok(())
+    }
+}
+
+pub(crate) struct Quoted<'a>(pub(crate) &'a str);
+
+impl Display for Quoted<'_> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        write!(f, "\"{}\"", escaped(self.0))
     }
 }
 

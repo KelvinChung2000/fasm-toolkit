@@ -24,10 +24,10 @@ pub use design::{
     Prohibit, ProhibitKind, Route, RouteStart, Setting, SettingValue, Span, Step, Version,
     WireName,
 };
-pub use design_parser::{is_name, is_site_name, parse_design};
+pub use design_parser::parse_design;
 pub use error::{ParseError, ValidationError};
 pub use files::{Files, ImportPlace, LoadError, LoadFault, with_line_feeds};
 pub use model::{Address, Annotation, Line, SetFeature, Value, ValueFormat};
-pub use parser::parse;
-pub use source::{Source, format, is_program, load_source};
+pub use parser::{is_name, is_program, is_site_name, parse};
+pub use source::{Source, format, load_source};
 pub use writer::{to_canonical_text, to_text};

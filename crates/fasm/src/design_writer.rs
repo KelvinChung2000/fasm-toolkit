@@ -2,8 +2,8 @@ use crate::design::{
     Constant, Design, Header, Instance, InstanceStatement, Item, Net, NetStatement,
     NetStatementKind, Pin, PipName, SettingValue, Version, WireName,
 };
-use crate::design_parser::is_name;
-use crate::model::escaped;
+use crate::parser::is_name;
+use crate::writer::Quoted;
 use std::fmt::{self, Display, Formatter};
 
 impl Display for Version {
@@ -49,14 +49,6 @@ impl Display for PipName {
 impl Display for WireName {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         write!(f, "{}/{}", self.tile, self.wire)
-    }
-}
-
-pub(crate) struct Quoted<'a>(pub(crate) &'a str);
-
-impl Display for Quoted<'_> {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        write!(f, "\"{}\"", escaped(self.0))
     }
 }
 

@@ -1,6 +1,6 @@
 use crate::design::Number;
 use crate::error::{ParseError, ValidationError};
-use crate::model::{Address, Annotation, Line, SetFeature, Value, ValueFormat};
+use crate::model::{Address, Annotation, Line, SetFeature, Value, ValueFormat, unescaped};
 use num_bigint::BigUint;
 use winnow::ascii::{line_ending, space0};
 use winnow::combinator::{
@@ -43,6 +43,27 @@ pub(crate) fn identifier<'s>(input: &mut &'s str) -> ModalResult<&'s str> {
         take_while(0.., is_word),
     )
         .take()
+        .parse_next(input)
+}
+
+/// Whether FASM++ can write `text` as the name of a tile, wire, pin or site type.
+pub fn is_name(text: &str) -> bool {
+    identifier.parse(text).is_ok()
+}
+
+/// Whether FASM++ can write `text` as the name of a site, which can have dots.
+pub fn is_site_name(text: &str) -> bool {
+    site_name.parse(text).is_ok()
+}
+
+pub(crate) fn site_name(input: &mut &str) -> ModalResult<String> {
+    let segment = cut_err(identifier.context(expected("a name after `.`")));
+    (
+        identifier.context(expected("a site name")),
+        repeat::<_, _, (), _, _>(0.., ('.', segment)),
+    )
+        .take()
+        .map(str::to_owned)
         .parse_next(input)
 }
 
@@ -129,9 +150,7 @@ fn set_feature<'s>(input: &mut &'s str) -> ModalResult<FeatureText<'s>> {
 }
 
 /// The text between quotes, with its escapes.
-pub(crate) fn quoted<'s>(
-    description: &'static str,
-) -> impl ModalParser<&'s str, &'s str, ContextError> {
+fn quoted<'s>(description: &'static str) -> impl ModalParser<&'s str, &'s str, ContextError> {
     let part = alt((
         take_while(1.., |c| !matches!(c, '"' | '\\' | '\n')),
         "\\\"",
@@ -142,6 +161,10 @@ pub(crate) fn quoted<'s>(
         repeat::<_, _, (), _, _>(0.., part).take(),
         '"'.context(expected("`\"`, `\\\"` or `\\\\`")),
     )
+}
+
+pub(crate) fn string(input: &mut &str) -> ModalResult<String> {
+    quoted("a quoted name").map(unescaped).parse_next(input)
 }
 
 fn annotation_name<'s>(input: &mut &'s str) -> ModalResult<&'s str> {
@@ -170,13 +193,27 @@ pub(crate) fn annotations(input: &mut &str) -> ModalResult<Vec<Annotation>> {
     .parse_next(input)
 }
 
+pub(crate) fn comment<'s>(input: &mut &'s str) -> ModalResult<&'s str> {
+    preceded('#', take_till(0.., ['\n', '\r'])).parse_next(input)
+}
+
+fn end_of_line(input: &mut &str) -> ModalResult<()> {
+    alt((line_ending.void(), (opt('\r'), eof).void())).parse_next(input)
+}
+
+pub(crate) fn end_of_statement<'s>(input: &mut &'s str) -> ModalResult<Option<&'s str>> {
+    delimited(
+        space0,
+        opt(comment),
+        end_of_line.context(expected("the end of the line")),
+    )
+    .parse_next(input)
+}
+
 fn line<'s>(input: &mut &'s str) -> ModalResult<LineText<'s>> {
     let feature = delimited(space0, opt(set_feature), space0).parse_next(input)?;
-    let annotations = terminated(opt(annotations), space0).parse_next(input)?;
-    let comment = opt(preceded('#', take_till(0.., ['\n', '\r']))).parse_next(input)?;
-    alt((line_ending.void(), (opt('\r'), eof).void()))
-        .context(expected("the end of the line"))
-        .parse_next(input)?;
+    let annotations = opt(annotations).parse_next(input)?;
+    let comment = end_of_statement.parse_next(input)?;
     Ok(LineText {
         feature,
         annotations: annotations.unwrap_or_default(),
@@ -288,6 +325,20 @@ pub(crate) fn unexpected(start: &str, rest: &str, line: usize, expected: String)
         },
         expected,
     }
+}
+
+/// Whether the first line of `text` is the header of FASM++ version 2.
+pub fn is_program(text: &str) -> bool {
+    let Some(rest) = text
+        .trim_start_matches([' ', '\t'])
+        .strip_prefix("fasmpp")
+        .filter(|rest| rest.starts_with([' ', '\t']))
+    else {
+        return false;
+    };
+    let version = rest.trim_start_matches([' ', '\t']);
+    let end = version.find(|digit: char| !digit.is_ascii_digit());
+    version[..end.unwrap_or(version.len())].trim_start_matches('0') == "2"
 }
 
 /// Fails if a place in `text` does not fit in a [`Span`](crate::Span).

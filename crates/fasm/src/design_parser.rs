@@ -3,17 +3,16 @@ use crate::design::{
     NetStatement, NetStatementKind, Pin, PipName, Span, Version,
 };
 use crate::error::{ParseError, ValidationError};
-use crate::model::unescaped;
 use crate::parser::{
-    check_length, expected, identifier, is_word, parse_line, quoted, syntax_error,
+    check_length, comment, end_of_statement, expected, identifier, is_program, is_word, parse_line,
+    site_name, string, syntax_error,
 };
-use crate::source::is_program;
 use std::ops::Range;
-use winnow::ascii::{digit1, line_ending, space0, space1};
-use winnow::combinator::{alt, cut_err, delimited, eof, not, opt, preceded, repeat, terminated};
+use winnow::ascii::{digit1, space0, space1};
+use winnow::combinator::{alt, delimited, not, opt, preceded, terminated};
 use winnow::error::ContextError;
 use winnow::prelude::*;
-use winnow::token::{one_of, take_till};
+use winnow::token::one_of;
 
 struct SourceLine<'s> {
     text: &'s str,
@@ -155,51 +154,9 @@ fn spaces(input: &mut &str) -> ModalResult<()> {
     space0.void().parse_next(input)
 }
 
-fn comment<'s>(input: &mut &'s str) -> ModalResult<&'s str> {
-    preceded('#', take_till(0.., ['\n', '\r'])).parse_next(input)
-}
-
-fn end_of_line(input: &mut &str) -> ModalResult<()> {
-    alt((line_ending.void(), (opt('\r'), eof).void())).parse_next(input)
-}
-
-fn end_of_statement<'s>(input: &mut &'s str) -> ModalResult<Option<&'s str>> {
-    delimited(
-        space0,
-        opt(comment),
-        end_of_line.context(expected("the end of the line")),
-    )
-    .parse_next(input)
-}
-
-pub(crate) fn string(input: &mut &str) -> ModalResult<String> {
-    quoted("a quoted name").map(unescaped).parse_next(input)
-}
-
 fn name(input: &mut &str) -> ModalResult<String> {
     identifier
         .context(expected("a name"))
-        .map(str::to_owned)
-        .parse_next(input)
-}
-
-/// Whether FASM++ can write `text` as the name of a tile, wire, pin or site type.
-pub fn is_name(text: &str) -> bool {
-    identifier.parse(text).is_ok()
-}
-
-/// Whether FASM++ can write `text` as the name of a site, which can have dots.
-pub fn is_site_name(text: &str) -> bool {
-    site_name.parse(text).is_ok()
-}
-
-fn site_name(input: &mut &str) -> ModalResult<String> {
-    let segment = cut_err(identifier.context(expected("a name after `.`")));
-    (
-        identifier.context(expected("a site name")),
-        repeat::<_, _, (), _, _>(0.., ('.', segment)),
-    )
-        .take()
         .map(str::to_owned)
         .parse_next(input)
 }

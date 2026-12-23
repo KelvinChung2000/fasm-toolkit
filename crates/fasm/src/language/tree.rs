@@ -1,7 +1,7 @@
 use crate::design::{FileId, Link, Number, Span};
-use crate::design_parser::is_name;
 use crate::error::ValidationError;
 use crate::model::{Address, Annotation, SetFeature};
+use crate::parser::is_name;
 use std::borrow::Cow;
 use std::iter;
 

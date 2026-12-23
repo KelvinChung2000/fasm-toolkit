@@ -6,10 +6,9 @@ use super::tree::{
     Statement, Step, Target, TargetStep, Type, UnaryOperator, add,
 };
 use crate::design::{FileId, Link, Number};
-use crate::design_parser::string;
 use crate::error::{ParseError, ValidationError};
 use crate::model::{Address, Annotation};
-use crate::parser::{address, annotations, check_length, checked_address, number, value};
+use crate::parser::{address, annotations, check_length, checked_address, number, string, value};
 
 type Parse<'s, T> = fn(&mut Cursor<'s>) -> Parsed<T>;
 
