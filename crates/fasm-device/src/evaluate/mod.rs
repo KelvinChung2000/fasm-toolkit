@@ -1,8 +1,8 @@
 //! The evaluation of a program of FASM++ version 2 on a device.
 //!
 //! [`evaluate`] gives a flat [`Design`], which has an instance for each cell and a net for each
-//! driver, and no macros. The other files have the values, the scopes, the expressions, the
-//! library, the cells and the nets.
+//! driver, and no macros. The other files have the values, the scopes, the expressions, their
+//! operators, the library, the cells and the nets.
 
 mod alone;
 mod expressions;
@@ -12,6 +12,7 @@ mod library;
 mod look;
 mod nets;
 mod offset;
+mod operators;
 mod scopes;
 mod text;
 mod values;
