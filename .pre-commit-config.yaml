@@ -9,7 +9,7 @@ repos:
       - id: check-added-large-files
         exclude: ^tests/data/openxc7/
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.17.7
+    rev: v0.17.8
     hooks:
       - id: ruff-check
         args: [--fix]
@@ -23,7 +23,7 @@ repos:
         types: [python]
         exclude: (^|/)__init__\.py$
   - repo: https://github.com/allganize/ty-pre-commit
-    rev: v1.4.0
+    rev: v1.5.0
     hooks:
       - id: ty-check
         files: ^src/
