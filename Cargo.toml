@@ -6,6 +6,7 @@ members = [
     "crates/fasm-lsp",
     "crates/fasm-python",
     "crates/himbaechel-chipdb",
+    "tests/rust",
 ]
 
 [workspace.package]

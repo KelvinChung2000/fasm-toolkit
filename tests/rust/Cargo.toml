@@ -1,0 +1,32 @@
+[package]
+name = "fasm-tests"
+version = "0.0.0"
+description = "The Rust tests of the workspace and the fixtures that they share"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+path = "lib.rs"
+doctest = false
+
+[[bin]]
+name = "write-fixtures"
+path = "write_fixtures.rs"
+test = false
+
+[dependencies]
+fasm.workspace = true
+fasm-device.workspace = true
+himbaechel-chipdb = { workspace = true, features = ["test-utils"] }
+rstest.workspace = true
+
+[dev-dependencies]
+fasm-lsp.workspace = true
+ls-types.workspace = true
+lsp-server.workspace = true
+num-bigint.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+zerocopy.workspace = true

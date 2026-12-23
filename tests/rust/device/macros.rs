@@ -2,9 +2,8 @@ use fasm::language::parse_expression;
 use fasm_device::{DesignError, Footprint, PinDirection, anchors, compile, footprint};
 use rstest::rstest;
 
-mod common;
-use common::names::{COLUMN, Names, ROW, codes};
-use common::program::{LONG_TEXT, STAGE};
+use crate::support::names::{COLUMN, Names, ROW, codes};
+use crate::support::program::{LONG_TEXT, STAGE};
 
 /// Every site of the grid that has a name in both fabrics.
 const SITES: &str = "MIX0 MIX1 PAD1 MIX2 PAD2 MIX3 PAD3 MIX4 PAD4 LAST_SITE";

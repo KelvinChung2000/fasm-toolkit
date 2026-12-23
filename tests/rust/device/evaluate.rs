@@ -9,10 +9,8 @@ use fasm_device::{
 use rstest::rstest;
 use std::fs;
 
-mod common;
-
-use common::names::{COLUMN, Names, ROW, codes};
-use common::program::{HEADER, LONG_TEXT, STAGE};
+use crate::support::names::{COLUMN, Names, ROW, codes};
+use crate::support::program::{HEADER, LONG_TEXT, STAGE};
 
 /// The design of a program whose first statement is on line 3.
 fn evaluated(fabric: &Names, statements: &str) -> Result<Design, DesignError> {

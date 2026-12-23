@@ -1,9 +1,8 @@
 use fasm_device::diagnose;
 use rstest::rstest;
 
-mod common;
-use common::names::{Names, SOURCE_FIRST, TWO_TILE};
-use common::program::{mix, net};
+use crate::support::names::{Names, SOURCE_FIRST, TWO_TILE};
+use crate::support::program::{mix, net};
 
 #[rstest]
 #[case::nothing(mix("CLOCK = RISING"), &[])]

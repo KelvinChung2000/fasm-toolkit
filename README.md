@@ -844,11 +844,11 @@ present.
 
 The device tests read two small invented chip databases, `tests/data/two-tile.bin` and
 `tests/data/source-first.bin`. The Rust tests describe them in
-`crates/fasm-device/tests/common`, and `examples/03_add_fasm_names.py` gives the same names
+`tests/rust/support`, and `examples/03_add_fasm_names.py` gives the same names
 as the second file. After a change there, write the files again:
 
 ```
-cargo run -p fasm-device --example write_fixtures
+cargo run -p fasm-tests
 ```
 
 `tests/test_openxc7_designs.py` compares output on 13 real designs with digests

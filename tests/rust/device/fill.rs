@@ -2,8 +2,7 @@ use fasm::{Design, Item, NetStatement, NetStatementKind, Pin};
 use fasm_device::{DesignError, RouteOptions, RouteSearch, compile, occupy, route};
 use rstest::rstest;
 
-mod common;
-use common::names::{COLUMN, Names, ROW, SOURCE_FIRST, TWO_TILE, codes};
+use crate::support::names::{COLUMN, Names, ROW, SOURCE_FIRST, TWO_TILE, codes};
 
 /// Lines 2 and 3 of a design.
 const PADS: &str = "src = PAD1 {}\no = PAD2 {}\n";
@@ -98,7 +97,7 @@ fn gap_within_one_tile(
     #[case] to: &str,
     #[case] steps: &str,
 ) {
-    let design = |path: &str| common::program::net(&format!("pad.Z {path}"));
+    let design = |path: &str| crate::support::program::net(&format!("pad.Z {path}"));
     fabric.assert_routed(
         &design(&format!("~> TILE/{to}")),
         &design(&format!("-> {steps}")),

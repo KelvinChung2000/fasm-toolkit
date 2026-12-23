@@ -5,9 +5,8 @@ use fasm_device::{
 use himbaechel_chipdb::chipdb::FormatVersion;
 use rstest::rstest;
 
-mod common;
-use common::devices::device;
-use common::names::{TWO_TILE, codes};
+use crate::support::devices::device;
+use crate::support::names::{TWO_TILE, codes};
 
 fn cell(device: &Device, name: &str, site: &str, lines: &str) -> PhysicalCell {
     PhysicalCell {

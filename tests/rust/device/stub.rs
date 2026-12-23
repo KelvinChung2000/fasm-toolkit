@@ -3,8 +3,7 @@ use fasm_device::Hdl::{self, Verilog, Vhdl};
 use fasm_device::{DesignError, stub};
 use rstest::rstest;
 
-mod common;
-use common::names::{COLUMN, Names, ROW, codes};
+use crate::support::names::{COLUMN, Names, ROW, codes};
 
 const MACROS: &str = "\
 macro cell<K: Str, N: Int>(at: Bel<MIX>) {

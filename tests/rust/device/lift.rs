@@ -6,10 +6,9 @@ use himbaechel_chipdb::fasm_section::{
 };
 use rstest::rstest;
 
-mod common;
-use common::devices::device;
-use common::names::{Names, SOURCE_FIRST, TWO_TILE};
-use common::{source_first, two_tile};
+use crate::support::devices::device;
+use crate::support::names::{Names, SOURCE_FIRST, TWO_TILE};
+use crate::support::{source_first, two_tile};
 
 const FASM: &str = "\
 # nextpnr-himbaechel

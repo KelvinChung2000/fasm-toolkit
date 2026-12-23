@@ -13,9 +13,7 @@ use std::time::Duration;
 use std::{fs, thread};
 use tempfile::TempDir;
 
-#[path = "../../fasm-device/tests/common/mod.rs"]
-mod common;
-use common::names::{COLUMN, Names, ROW, SOURCE_FIRST, TWO_TILE};
+use crate::support::names::{COLUMN, Names, ROW, SOURCE_FIRST, TWO_TILE};
 
 const HEAD: &str = "design d for \"PART\"\n\n";
 

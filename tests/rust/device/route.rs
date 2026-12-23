@@ -3,9 +3,8 @@ use fasm_device::{DesignError, Device, RouteSearch, Unroutable, occupy};
 use himbaechel_chipdb::chipdb::FormatVersion;
 use rstest::rstest;
 
-mod common;
-use common::devices::{device, source_first_device};
-use common::names::TWO_TILE;
+use crate::support::devices::{device, source_first_device};
+use crate::support::names::TWO_TILE;
 
 const NET: &str = "a = SLICE_X2Y0 {}\nb = SLICE_X3Y0 {}\nq = a.AQ -> INT_X0Y0/B\n";
 const BUFFER: &str = "buffer = BUFHCE_X1Y13 {}\n";

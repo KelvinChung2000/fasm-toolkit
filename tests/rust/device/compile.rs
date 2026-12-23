@@ -7,10 +7,9 @@ use himbaechel_chipdb::chipdb::FormatVersion;
 use rstest::rstest;
 use std::collections::{HashMap, HashSet};
 
-mod common;
-use common::devices::{device, source_first_device};
-use common::names::{COLUMN, Names, ROW, SOURCE_FIRST, TWO_TILE, codes};
-use common::program::{mix, net};
+use crate::support::devices::{device, source_first_device};
+use crate::support::names::{COLUMN, Names, ROW, SOURCE_FIRST, TWO_TILE, codes};
+use crate::support::program::{mix, net};
 
 impl Names {
     fn assert_faults(&self, statements: &str, faults: &str, expected: &[&str]) {

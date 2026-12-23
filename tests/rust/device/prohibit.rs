@@ -1,8 +1,7 @@
 use fasm_device::{RouteSearch, Unroutable, compile, occupy};
 use rstest::rstest;
 
-mod common;
-use common::names::{COLUMN, Names, ROW, TWO_TILE, codes};
+use crate::support::names::{COLUMN, Names, ROW, TWO_TILE, codes};
 
 /// The cell is on line 2 and the path on line 3 of each design.
 const DRIVEN: &str = "src = PAD2 {}\nn = src.Z -> TILE2/TWIN0 -> MEET\n";

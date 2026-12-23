@@ -20,6 +20,4 @@ serde_json.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
-himbaechel-chipdb = { workspace = true, features = ["test-utils"] }
 rstest.workspace = true
-tempfile.workspace = true
