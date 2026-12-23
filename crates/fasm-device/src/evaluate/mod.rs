@@ -408,7 +408,7 @@ impl<'a> Evaluator<'a> {
                 let value = MacroValue {
                     source,
                     module,
-                    generics: None,
+                    generics: Vec::new(),
                     depth: 1,
                 };
                 (&source.name, Value::Macro(value.into()))
@@ -730,7 +730,7 @@ impl<'a> Evaluator<'a> {
     fn call_statement(&mut self, call: &'a Call, range: TextRange) -> Evaluated<()> {
         let callee = self.part(&call.function)?;
         if let Value::Function(Callable::Library(function)) = callee
-            && function.result.is_empty()
+            && function.result.is_none()
         {
             let arguments = self.arguments(&call.arguments)?;
             return self.library(function, arguments, range).map(drop);

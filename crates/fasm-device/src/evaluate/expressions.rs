@@ -285,7 +285,7 @@ impl<'a> Evaluator<'a> {
                 let expected = one(&[Kind::List(&[])]);
                 Err(self.wrong_type(range, Role::Indexed, expected, &other))
             }
-            (Step::Generics(arguments), Value::Macro(value)) if value.generics.is_none() => {
+            (Step::Generics(arguments), Value::Macro(value)) if value.generics.is_empty() => {
                 self.with_generics(&value, arguments, range)
             }
             (Step::Generics(_), other) => {
@@ -584,7 +584,7 @@ impl<'a> Evaluator<'a> {
     ) -> Evaluated<Value<'a>> {
         match callee {
             Value::Function(Callable::Library(function)) => {
-                if function.result.is_empty() {
+                if function.result.is_none() {
                     let function = function.name.to_owned();
                     return Err(self.report(range, ProgramFault::NoResult { function }));
                 }
@@ -778,7 +778,7 @@ impl<'a> Evaluator<'a> {
         let value = MacroValue {
             source,
             module: value.module,
-            generics: Some(values),
+            generics: values,
             depth,
         };
         self.shallow(Value::Macro(value.into()), range)
@@ -811,8 +811,7 @@ impl<'a> Evaluator<'a> {
         let range = expression.range;
         match self.expression(expression)? {
             Value::Macro(value) => {
-                let found = value.generics.as_ref().map_or(0, Vec::len);
-                self.check_generics(&value, found, range)?;
+                self.check_generics(&value, value.generics.len(), range)?;
                 Ok(value)
             }
             other => Err(self.wrong_type(range, Role::Placed, one(&[Kind::Macro]), &other)),
@@ -853,13 +852,12 @@ impl<'a> Evaluator<'a> {
     ) -> Evaluated<Value<'a>> {
         let source = value.source;
         let callee = &source.name.value;
-        let known = value.generics.as_deref().unwrap_or_default();
-        self.check_generics(value, known.len(), range)?;
+        self.check_generics(value, value.generics.len(), range)?;
         self.check_count(callee, &source.parameters, arguments.len(), range)?;
         self.work(source.body.items.len(), range)?;
         let file = self.file_of(value.module);
         let mut scope = Scope::default();
-        let generics = known.iter().map(|value| (value.clone(), range));
+        let generics = value.generics.iter().map(|value| (value.clone(), range));
         self.given(
             callee,
             file,

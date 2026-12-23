@@ -41,12 +41,12 @@ pub(super) enum Value<'a> {
     Import(ModuleId),
 }
 
-/// A macro and its `< >` arguments, if it has them already.
+/// A macro with its `< >` arguments, or without any before it gets them.
 #[derive(Debug)]
 pub(super) struct MacroValue<'a> {
     pub(super) source: &'a Macro,
     pub(super) module: ModuleId,
-    pub(super) generics: Option<Vec<Value<'a>>>,
+    pub(super) generics: Vec<Value<'a>>,
     pub(super) depth: u32,
 }
 

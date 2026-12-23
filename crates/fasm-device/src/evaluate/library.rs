@@ -9,8 +9,8 @@ use std::rc::Rc;
 pub struct LibraryFunction {
     pub name: &'static str,
     pub parameters: &'static [LibraryParameter],
-    /// The types that the result can have. A function without one is a statement.
-    pub result: &'static [Kind],
+    /// The type of the result. A function without one is a statement.
+    pub result: Option<Kind>,
     /// What the function does, in one sentence.
     pub summary: &'static str,
     pub(super) run: Run,
@@ -36,8 +36,8 @@ impl Display for LibraryFunction {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         write!(f, "{}({})", self.name, self.parameter_list())?;
         match self.result {
-            [] => Ok(()),
-            result => write!(f, " -> {}", AnyOf(result)),
+            None => Ok(()),
+            Some(result) => write!(f, " -> {result}"),
         }
     }
 }
@@ -77,14 +77,14 @@ const fn parameter(name: &'static str, kinds: &'static [Kind]) -> LibraryParamet
 const fn function(
     name: &'static str,
     parameters: &'static [LibraryParameter],
-    result: &'static [Kind],
+    result: Kind,
     summary: &'static str,
     run: Compute,
 ) -> LibraryFunction {
     LibraryFunction {
         name,
         parameters,
-        result,
+        result: Some(result),
         summary,
         run: Run::Compute(run),
     }
@@ -98,14 +98,14 @@ pub const LIBRARY: &[LibraryFunction] = &[
             "of",
             &[Kind::Bel, Kind::Wire, Kind::Pip, Kind::Pin],
         )],
-        &[Kind::Loc],
+        Kind::Loc,
         "The tile that has the part.",
         location,
     ),
     function(
         "tile",
         &[parameter("at", &[Kind::Loc])],
-        &[Kind::List(PARTS)],
+        Kind::List(PARTS),
         "Every Bel, wire and PIP of a tile.",
         tile,
     ),
@@ -115,35 +115,35 @@ pub const LIBRARY: &[LibraryFunction] = &[
             parameter("from", &[Kind::Loc]),
             parameter("to", &[Kind::Loc]),
         ],
-        &[Kind::List(PARTS)],
+        Kind::List(PARTS),
         "Every Bel, wire and PIP in the tiles between two corners.",
         region,
     ),
     function(
         "bels",
         IN,
-        &[Kind::List(&[Kind::Bel])],
+        Kind::List(&[Kind::Bel]),
         "The Bels of a tile or a list.",
         |device, arguments| parts(device, arguments, Kind::Bel),
     ),
     function(
         "wires",
         IN,
-        &[Kind::List(&[Kind::Wire])],
+        Kind::List(&[Kind::Wire]),
         "The wires of a tile or a list.",
         |device, arguments| parts(device, arguments, Kind::Wire),
     ),
     function(
         "pips",
         IN,
-        &[Kind::List(&[Kind::Pip])],
+        Kind::List(&[Kind::Pip]),
         "The PIPs of a tile or a list.",
         |device, arguments| parts(device, arguments, Kind::Pip),
     ),
     function(
         "bel",
         NAMED,
-        &[Kind::Bel],
+        Kind::Bel,
         "The Bel of a tile with a computed name.",
         |device, arguments| {
             let [Value::Loc(tile), Value::Str(name)] = arguments else {
@@ -155,7 +155,7 @@ pub const LIBRARY: &[LibraryFunction] = &[
     function(
         "wire",
         NAMED,
-        &[Kind::Wire],
+        Kind::Wire,
         "The wire of a tile with a computed name.",
         |device, arguments| {
             let [Value::Loc(tile), Value::Str(name)] = arguments else {
@@ -170,7 +170,7 @@ pub const LIBRARY: &[LibraryFunction] = &[
             parameter("of", &[Kind::Bel]),
             parameter("name", &[Kind::Str]),
         ],
-        &[Kind::Pin],
+        Kind::Pin,
         "The pin of a Bel with a computed name.",
         |device, arguments| {
             let [Value::Bel(bel), Value::Str(name)] = arguments else {
@@ -185,21 +185,21 @@ pub const LIBRARY: &[LibraryFunction] = &[
             "of",
             &[Kind::Loc, Kind::Bel, Kind::Wire, Kind::Pip, Kind::Pin],
         )],
-        &[Kind::Str],
+        Kind::Str,
         "The name of a part. That of a wire, a PIP or a pin is without its tile or its Bel.",
         name,
     ),
     function(
         "kind",
         &[parameter("of", &[Kind::Bel, Kind::Loc])],
-        &[Kind::Str],
+        Kind::Str,
         "The type of a Bel or a tile.",
         kind,
     ),
     function(
         "str",
         &[parameter("of", &[Kind::Int])],
-        &[Kind::Str],
+        Kind::Str,
         "The decimal text of a number.",
         |_, arguments| {
             let [Value::Int(number)] = arguments else {
@@ -211,7 +211,7 @@ pub const LIBRARY: &[LibraryFunction] = &[
     function(
         "len",
         &[parameter("of", &[Kind::List(&[])])],
-        &[Kind::Int],
+        Kind::Int,
         "The number of items of a list.",
         |device, arguments| {
             let [Value::List(list)] = arguments else {
@@ -224,14 +224,14 @@ pub const LIBRARY: &[LibraryFunction] = &[
     function(
         "div",
         INTS,
-        &[Kind::Int],
+        Kind::Int,
         "The quotient, rounded so that `mod` is not negative.",
         |_, arguments| divided(arguments, "div", i64::checked_div_euclid),
     ),
     function(
         "mod",
         INTS,
-        &[Kind::Int],
+        Kind::Int,
         "The rest of a division, which is not negative.",
         |_, arguments| divided(arguments, "mod", i64::checked_rem_euclid),
     ),
@@ -241,7 +241,7 @@ pub const LIBRARY: &[LibraryFunction] = &[
             "what",
             &[Kind::Bel, Kind::Wire, Kind::Pip, Kind::List(PARTS)],
         )],
-        result: &[],
+        result: None,
         summary: "Keeps every net and every cell of the design away from a part of the device.",
         run: Run::Prohibit,
     },

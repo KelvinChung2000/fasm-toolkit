@@ -254,9 +254,9 @@ impl<'a> Evaluator<'a> {
 
     fn macro_text(&self, value: &MacroValue<'a>) -> String {
         let name = &value.source.name.value;
-        match &value.generics {
-            None => name.to_string(),
-            Some(values) => {
+        match value.generics.as_slice() {
+            [] => name.to_string(),
+            values => {
                 let values: Vec<_> = values.iter().map(|value| self.text_of(value)).collect();
                 format!("{name}<{}>", values.join(", "))
             }
