@@ -13,6 +13,7 @@ from fasm_toolkit import (
     Design,
     DesignError,
     Device,
+    FasmFile,
     FasmLoadError,
     FasmSyntaxError,
     FasmValidationError,
@@ -27,7 +28,6 @@ from fasm_toolkit import (
     compile_design,
     load_design,
     occupy,
-    parse_design,
     parse_string,
     route_design,
     write_design,
@@ -58,30 +58,23 @@ from fasm_toolkit.design import (
     Xor,
 )
 
+_HEADER = 'design d for "part-1"\n'
+
 _DESIGN = """\
-fasmpp 1
-design "demo" part "part-1"
+design demo for "part-1"
 INT_X0Y0.LUT.INIT[0]
-inst "ff" SLICEL at SLICE_X2Y0 {
+ff = SLICE_X2Y0 {
   AFF.ZINI
 }
-inst "lut" SLICEL at SLICE_X3Y0 {  # drives the clock
+lut = SLICE_X3Y0 {  # drives the clock
   ALUT.INIT[1:0] = 2'b10
 }
-net "q" {
-  outpin "ff" AQ
-  inpin "lut" AX
-  pip INT_X0Y0 A -> B
-  pip INT_X0Y0 B -> C  # no bits
-}
-net "clk" {
-  outpin "lut" A
-  pip INT_X0Y0 LUT_OUT -> CLK_IN
-  pip INT_X0Y0 CLK_IN -> CLK_OUT
-}
+q = ff.AQ -> INT_X0Y0/B -> C -> lut.AX
+clk = lut.A -> BUFHCE_X1Y13.I -> BUFHCE_X1Y13.O
 """
 
 _FASM = """\
+{ part = "part-1" }
 INT_X0Y0.LUT.INIT[0]
 INT_X0Y0.SLICEL_X0.AFF.ZINI
 INT_X0Y0.SLICEL_X1.ALUT.INIT[1:0] = 2'b10
@@ -96,50 +89,23 @@ INT_X0Y0.BUFHCE.BUFHCE_X1Y1.ZINV_CE
 
 
 @pytest.mark.parametrize("name", EXAMPLES)
-def test_fasm_is_fasmpp(name: str) -> None:
+def test_fasm_is_a_design_of_lines(device: Device, name: str) -> None:
     text = example(name).read_text(encoding="utf-8")
-    assert parse_design(text) == Design(header=None, items=parse_string(text).lines)
+    design = load_design(example(name), device=device)
+    assert design == Design(header=None, items=parse_string(text).lines)
 
 
-@pytest.mark.parametrize("word", ["net", "inst", "design", "fasmpp", "pip", "gnd"])
+@pytest.mark.parametrize("word", ["net", "inst", "design", "import", "macro", "for"])
 @pytest.mark.parametrize("suffix", ["", " = 1", ".A", "[3]"])
-def test_keywords_stay_usable_as_feature_names(word: str, suffix: str) -> None:
+def test_keywords_stay_usable_as_feature_names(
+    device: Device, tmp_path: Path, word: str, suffix: str
+) -> None:
     text = f"{word}{suffix}\n"
-    assert parse_design(text).items == parse_string(text).lines
+    design = load_text(text, folder=tmp_path, device=device)
+    assert design.items == parse_string(text).lines
 
 
-def test_statements_become_typed_items() -> None:
-    design = parse_design(
-        'fasmpp 1\ndesign "top" part "p"\n'
-        'inst "a\\"b" SLICEL at SLICE_X0Y0 {\n  AFF.ZINI\n}\n'
-        'net "zero" gnd {\n  inpin "a\\"b" A1\n  pip T X -> Y\n}\n'
-    )
-    assert design == Design(
-        header=Header(version=Version.V1, name="top", part="p"),
-        items=(
-            Instance(
-                name='a"b',
-                kind="SLICEL",
-                place="SLICE_X0Y0",
-                statements=parse_string("AFF.ZINI").lines,
-                line=3,
-            ),
-            Net(
-                name="zero",
-                constant=Constant.GND,
-                statements=(
-                    NetStatement(Inpin(Pin(instance='a"b', name="A1")), line=7),
-                    NetStatement(
-                        PipName(tile="T", source="X", destination="Y"), line=8
-                    ),
-                ),
-                line=6,
-            ),
-        ),
-    )
-
-
-_VERSION_2 = """\
+_PROGRAM = """\
 design top for "part-1"
 
 INT_X0Y0.LUT.INIT[0]
@@ -166,8 +132,8 @@ zero = 1'b0 ~> INT_X0Y0/B
 """
 
 
-def _version_2_items() -> tuple[Item, ...]:
-    """The items of ``_VERSION_2``."""
+def _program_items() -> tuple[Item, ...]:
+    """The items of ``_PROGRAM``."""
     pad = Pin(instance="pad", name="Z")
     a1, a2 = Input("A1"), Input("A2")
     function = Or(And(a1, Not(a2)), Xor(a1, Or(a2, right=False)))
@@ -219,19 +185,17 @@ def _version_2_items() -> tuple[Item, ...]:
     )
 
 
-def test_version_2_statements_become_typed_items(
-    device: Device, tmp_path: Path
-) -> None:
-    built = Design(Header(Version.V2, "top", "part-1"), items=_version_2_items())
-    design = load_text(_VERSION_2, folder=tmp_path, device=device)
+def test_statements_become_typed_items(device: Device, tmp_path: Path) -> None:
+    built = Design(Header(Version.V2, "top", "part-1"), items=_program_items())
+    design = load_text(_PROGRAM, folder=tmp_path, device=device)
     assert design == built
     for each in (design, built):
         written = write_design(each, device=device)
-        assert (written.text, written.renamed) == (_VERSION_2, ())
+        assert (written.text, written.renamed) == (_PROGRAM, ())
 
 
-def test_version_2_statements_keep_their_lines(device: Device, tmp_path: Path) -> None:
-    design = load_text(_VERSION_2, folder=tmp_path, device=device)
+def test_statements_keep_their_lines(device: Device, tmp_path: Path) -> None:
+    design = load_text(_PROGRAM, folder=tmp_path, device=device)
     mix, pad, lut = (item for item in design.items if isinstance(item, Instance))
     data, zero = (item for item in design.items if isinstance(item, Net))
     prohibits = [item.line for item in design.items if isinstance(item, Prohibit)]
@@ -242,34 +206,16 @@ def test_version_2_statements_keep_their_lines(device: Device, tmp_path: Path) -
     assert (zero.line, prohibits) == (23, [17, 18, 19, 20])
 
 
-def test_version_2_without_a_device_is_a_fault(device: Device) -> None:
-    fault = r"needs a device. Read the file with `load_design\(path, device\)`"
-    with pytest.raises(FasmValidationError, match=fault):
-        parse_design(_VERSION_2)
+def test_design_without_items_is_its_header(device: Device) -> None:
     design = Design(Header(Version.V2, "top", "part-1"), items=())
-    with pytest.raises(FasmValidationError, match="Write it with `write_design"):
-        design.to_string()
     assert write_design(design, device=device).text == 'design top for "part-1"\n'
 
 
-def test_version_1_cannot_write_a_part_of_version_2(device: Device) -> None:
-    pad = Instance("pad", "PAD", "PAD_X0Y0", statements=(Setting("LEVEL", "LOW"),))
-    design = Design(Header(Version.V1, "top", "part-1"), items=(pad,))
-    fault = "^`SETTING = VALUE` needs FASM"
-    with pytest.raises(FasmValidationError, match=fault):
-        design.to_string()
-    with pytest.raises(DesignError, match=fault):
-        write_design(design, device=device)
-
-
-@pytest.mark.parametrize("text", [_DESIGN, "a.b[0]\n"], ids=["version 1", "FASM"])
-def test_every_kind_of_file_loads_and_is_written(
-    device: Device, tmp_path: Path, text: str
-) -> None:
+def test_fasm_loads_and_is_written(device: Device, tmp_path: Path) -> None:
+    text = 'A # note\nB = 1 { x = "y" }\n# c\nC[3:0] = 4\'b1\n'
     design = load_text(text, folder=tmp_path, device=device)
-    assert design == parse_design(text)
     written = write_design(design, device=device)
-    assert (written.text, written.renamed) == (design.to_string(), ())
+    assert (written.text, written.renamed) == (text, ())
 
 
 def test_name_that_the_language_cannot_have_changes(
@@ -315,7 +261,7 @@ def test_item_that_no_text_gives_is_not_written(
 
 
 def _write_files(folder: Path, files: dict[str, str]) -> Path:
-    """Write version 2 files with these statements. Return the path of the first."""
+    """Write programs with these statements. Return the path of the first."""
     for name, statements in files.items():
         path = folder / name
         path.write_text(f'design top for "part-1"\n{statements}')
@@ -546,7 +492,7 @@ def test_fault_in_a_macro_names_the_call(
         ),
     ],
 )
-def test_cli_names_a_fault_of_version_2(
+def test_cli_names_a_fault(
     chipdb: Path, tmp_path: Path, command: str, statements: str, fault: str
 ) -> None:
     main = _write_files(tmp_path, {"a.fasmpp": statements})
@@ -556,19 +502,18 @@ def test_cli_names_a_fault_of_version_2(
 
 
 def test_properties_pick_the_parts_of_an_item() -> None:
-    items = [item for item in _version_2_items() if isinstance(item, Instance | Net)]
+    items = [item for item in _program_items() if isinstance(item, Instance | Net)]
     mix, _, _, data, zero = items
     assert isinstance(mix, Instance)
     assert isinstance(data, Net)
     assert isinstance(zero, Net)
     assert mix.lines == parse_string("INIT[1:0] = 1").lines
-    pip = PipName(tile="T", source="A", destination="B")
-    kinds = (Outpin(Pin("a", "Q")), Inpin(Pin("b", "D")), pip)
+    kinds = (Outpin(Pin("a", "Q")), Inpin(Pin("b", "D")))
     listed = Net("n", None, statements=tuple(map(NetStatement, kinds)))
     assert listed.source == Pin("a", "Q")
-    assert (listed.sinks, listed.pips) == ((Pin("b", "D"),), (pip,))
-    assert (data.source, data.sinks, data.pips) == (None, (), ())
-    assert (zero.source, zero.sinks, zero.pips) == (Constant.GND, (), ())
+    assert listed.sinks == (Pin("b", "D"),)
+    assert (data.source, data.sinks) == (None, ())
+    assert (zero.source, zero.sinks) == (Constant.GND, ())
     assert Net(name="open", constant=None, statements=()).source is None
 
 
@@ -606,7 +551,7 @@ def test_function_of_any_depth_is_read_and_written(
     assert write_design(loaded, device=device).text == text
 
 
-_VERSION_2_DESIGNS = [
+_DESIGNS = [
     pytest.param(
         "device",
         """\
@@ -654,8 +599,8 @@ X1Y0.IN.I0
 ]
 
 
-@pytest.mark.parametrize(("fabric", "text", "fasm"), _VERSION_2_DESIGNS)
-def test_version_2_compiles_to_fasm(
+@pytest.mark.parametrize(("fabric", "text", "fasm"), _DESIGNS)
+def test_program_compiles_to_fasm(
     request: pytest.FixtureRequest, tmp_path: Path, fabric: str, text: str, fasm: str
 ) -> None:
     device = request.getfixturevalue(fabric)
@@ -699,125 +644,101 @@ def test_occupancy_names_what_is_prohibited(
         assert [occupancy.is_site_prohibited(site) for site in named] == [expected]
 
 
-@pytest.mark.parametrize(
-    "text",
-    [
-        'net "a" {\n}\n',
-        'net "a" gnd {\n  outpin "x" A\n}\n',
-        'inst "a" SLICEL {\n}\n',
-        'fasmpp 1\nnet "a" gnd {\n}\n',
-    ],
-)
-def test_malformed_statements_are_rejected(text: str) -> None:
-    with pytest.raises(FasmSyntaxError):
-        parse_design(text)
+def test_design_compiles_to_fasm(device: Device, tmp_path: Path) -> None:
+    design = load_text(_DESIGN, folder=tmp_path, device=device)
+    assert compile_design(design, device=device).to_string() == _FASM
 
 
-def test_unknown_version_is_rejected() -> None:
-    with pytest.raises(FasmValidationError, match="version 3"):
-        parse_design('fasmpp 3\ndesign "a" part "b"\n')
-
-
-def test_design_compiles_to_fasm(device: Device) -> None:
-    assert compile_design(parse_design(_DESIGN), device=device).to_string() == _FASM
-
-
-def test_constant_net_starts_at_tie_offs(device: Device) -> None:
-    design = parse_design('net "zero" gnd {\n  pip INT_X0Y0 GND -> B\n}\n')
-    fasm = compile_design(design, device=device)
+def test_constant_net_starts_at_tie_offs(device: Device, tmp_path: Path) -> None:
+    text = _HEADER + "zero = 1'b0 -> INT_X0Y0/B\n"
+    fasm = compile_design(
+        load_text(text, folder=tmp_path, device=device), device=device
+    )
     assert [f.name for f in fasm.features()] == ["INT_X0Y0.B.GND"]
+
+
+def _compile(text: str, *, folder: Path, device: Device) -> FasmFile:
+    design = load_text(text, folder=folder, device=device)
+    return compile_design(design, device=device)
 
 
 @pytest.mark.parametrize(
     ("old", "new", "fault"),
     [
-        ('part "part-1"', 'part "other"', "targets other, but the device is part-1"),
+        ('"part-1"', '"other"', "targets other, but the device is part-1"),
         ("LUT.INIT[0]", "LUT.TYPO", "no feature 'LUT.TYPO'"),
-        ("  AFF.ZINI", "  AFF.TYPO", "line 4: .*no feature"),
-        ("SLICE_X2Y0", "SLICE_X9Y9", "line 4: the device has no Bel"),
-        ("SLICEL at SLICE_X2Y0", "SLICEM at SLICE_X2Y0", "line 4: .* is a SLICEL"),
-        ("SLICE_X3Y0", "SLICE_X2Y0", "line 7: Bel SLICE_X2Y0 already holds 'ff'"),
-        ('inst "lut"', 'inst "ff"', "line 7: cell 'ff' is placed twice"),
-        ('inpin "lut"', 'inpin "typo"', "line 12: no cell is called 'typo'"),
-        (
-            "inpin",
-            "pip INT_X0Y0 VCC -> B\n  inpin",
-            "PIP INT_X0Y0 VCC -> B of net 'q' already",
-        ),
-        ("  pip INT_X0Y0 A -> B\n", "", "line 13: net 'q' does not reach PIP"),
-        ("  pip INT_X0Y0 B -> C", " ", "line 12: net 'q' does not reach pin"),
-        ("A -> B", "B -> A", "line 13: the device has no PIP from INT_X0Y0/B"),
-        ("LUT_OUT -> CLK_IN", "LUT_IN -> LUT_OUT", "line 18: .*the Bel of 'lut'"),
-        ("INT_X0Y0.LUT.INIT[0]", "INT_X0Y0.B.A", "line 13: .*INT_X0Y0.B.A already"),
+        ("  AFF.ZINI", "  AFF.TYPO", "line 3: .*no feature"),
+        ("SLICE_X2Y0", "SLICE_X9Y9", "line 3: no name is called `SLICE_X9Y9`"),
+        ("= SLICE_X3Y0", "= SLICE_X2Y0", "line 6: Bel SLICE_X2Y0 is already"),
+        ("lut = ", "ff = ", "line 6: `ff` already has a value on line 3"),
+        ("lut.AX", "typo.AX", "line 9: no name is called `typo`"),
+        ("-> C", "-> A", "line 9: no PIP leads from INT_X0Y0/B to INT_X0Y0/A"),
+        ("INT_X0Y0.LUT.INIT[0]", "INT_X0Y0.B.A", "line 9: .*INT_X0Y0.B.A already"),
     ],
 )
 def test_faulty_design_does_not_compile(
-    device: Device, old: str, new: str, fault: str
+    device: Device, tmp_path: Path, old: str, new: str, fault: str
 ) -> None:
     assert old in _DESIGN
     with pytest.raises(DesignError, match=fault):
-        compile_design(parse_design(_DESIGN.replace(old, new, 1)), device=device)
+        _compile(_DESIGN.replace(old, new, 1), folder=tmp_path, device=device)
 
 
-def test_part_must_be_one_that_the_device_serves(source_first: Device) -> None:
-    header = 'fasmpp 1\ndesign "top" part "{}"\n'
-    compile_design(parse_design(header.format("part-b")), device=source_first)
+def test_part_must_be_one_that_the_device_serves(
+    source_first: Device, tmp_path: Path
+) -> None:
+    header = 'design top for "{}"\n'
+    _compile(header.format("part-b"), folder=tmp_path, device=source_first)
     fault = "targets part-1, but the device serves part-a, part-b"
     with pytest.raises(DesignError, match=fault):
-        compile_design(parse_design(header.format("part-1")), device=source_first)
-
-
-def test_one_missing_pip_is_one_fault(device: Device) -> None:
-    text = _DESIGN.replace("  pip INT_X0Y0 A -> B\n", "")
-    with pytest.raises(DesignError) as caught:
-        compile_design(parse_design(text), device=device)
-    assert [fault.line for fault in caught.value.diagnostics] == [13]
+        _compile(header.format("part-1"), folder=tmp_path, device=source_first)
 
 
 @pytest.mark.parametrize(
-    ("old", "new", "line", "suggestions"),
+    ("paths", "reached", "suggestions"),
     [
-        ("  pip INT_X0Y0 A -> B\n", "", 13, ["INT_X0Y0 A -> B"]),
-        ("A -> B", "A -> TYPO", 14, ["INT_X0Y0 A -> B"]),
-        ("INT_X0Y0 A -> B", "HALF_X0Y1 A -> B", 14, ["INT_X0Y0 A -> B"]),
         (
-            "  pip INT_X0Y0 B -> C  # no bits\n",
-            "",
-            12,
-            ["INT_X0Y0 B -> C", "INT_X0Y0 A -> C"],
+            "ff.AQ -> INT_X0Y0/A,\n  INT_X0Y0/B -> C -> lut.AX",
+            "PIP INT_X0Y0/B -> C",
+            ["INT_X0Y0/A -> B"],
         ),
-        ("  pip INT_X0Y0 LUT_OUT -> CLK_IN\n", "", 18, ["INT_X0Y0 LUT_OUT -> CLK_IN"]),
-        ('  outpin "ff" AQ\n', '  outpin "ff" TYPO\n', 13, []),
+        (
+            "ff.AQ -> INT_X0Y0/B,\n  INT_X0Y0/C -> lut.AX",
+            "pin lut.AX",
+            ["INT_X0Y0/A -> C", "INT_X0Y0/B -> C"],
+        ),
     ],
+    ids=["PIP", "pin"],
 )
-def test_break_suggests_the_pips_that_join_it(
-    device: Device, old: str, new: str, line: int, suggestions: list[str]
+def test_break_is_one_fault_that_suggests_the_pips_that_join_it(
+    device: Device, tmp_path: Path, paths: str, reached: str, suggestions: list[str]
 ) -> None:
-    assert old in _DESIGN
+    whole = "ff.AQ -> INT_X0Y0/B -> C -> lut.AX"
+    assert whole in _DESIGN
+    text = _DESIGN.replace(whole, f"[\n  {paths},\n]")
     with pytest.raises(DesignError) as caught:
-        compile_design(parse_design(_DESIGN.replace(old, new, 1)), device=device)
-    (fault,) = [f for f in caught.value.diagnostics if f.line == line]
-    assert "does not reach" in fault.message
-    assert sorted(map(str, fault.suggestions)) == sorted(suggestions)
-
-
-_SINK = 'inst "x" SLICEL at SLICE_X3Y0 {\n}\n'
+        _compile(text, folder=tmp_path, device=device)
+    (fault,) = caught.value.diagnostics
+    assert fault.line == 11
+    assert f"does not reach {reached}" in fault.message
+    assert sorted(pip.path for pip in fault.suggestions) == suggestions
 
 
 @pytest.mark.parametrize(
-    ("text", "suggestions"),
+    ("statements", "suggestions"),
     [
-        ('net "n" gnd {\n  pip INT_X0Y0 B -> C\n}\n', ["INT_X0Y0 GND -> B"]),
+        ("n = [1'b0 -> INT_X0Y0/LUT_IN2, INT_X0Y0/B -> C]\n", ["INT_X0Y0/GND -> B"]),
         (
-            'net "n" gnd {\n  pip INT_X0Y0 B -> C\n}\n'
-            'net "v" vcc {\n  pip INT_X0Y0 VCC -> B\n}\n',
+            "n = [1'b0 -> INT_X0Y0/LUT_IN2, INT_X0Y0/B -> C]\nv = 1'b1 -> INT_X0Y0/B\n",
             [],
         ),
-        (f'{_SINK}net "n" vcc {{\n  inpin "x" AX\n}}\n', []),
         (
-            f'{_SINK}inst "buffer" BUFHCE at BUFHCE_X1Y13 {{\n}}\n'
-            'net "n" {\n  outpin "x" A\n  inpin "buffer" O\n'
-            "  pip INT_X0Y0 LUT_OUT -> CLK_IN\n}\n",
+            "x = SLICE_X3Y0 {}\nn = [1'b1 -> INT_X0Y0/LUT_IN2, INT_X0Y0/C -> x.AX]\n",
+            [],
+        ),
+        (
+            "x = SLICE_X3Y0 {}\nbuffer = BUFHCE_X1Y13 {}\n"
+            "n = [x.A -> INT_X0Y0/CLK_IN, INT_X0Y0/CLK_OUT -> SPINE]\n",
             [],
         ),
     ],
@@ -829,33 +750,26 @@ _SINK = 'inst "x" SLICEL at SLICE_X3Y0 {\n}\n'
     ],
 )
 def test_suggestions_would_compile(
-    device: Device, text: str, suggestions: list[str]
+    device: Device, tmp_path: Path, statements: str, suggestions: list[str]
 ) -> None:
     with pytest.raises(DesignError) as caught:
-        compile_design(parse_design(text), device=device)
-    found = [str(pip) for f in caught.value.diagnostics for pip in f.suggestions]
+        _compile(_HEADER + statements, folder=tmp_path, device=device)
+    found = [pip.path for f in caught.value.diagnostics for pip in f.suggestions]
     assert found == suggestions
 
 
-def test_fault_writes_a_pip_as_version_1_does(device: Device) -> None:
-    text = 'net "n" gnd {\n  pip INT_X0Y0 B -> C\n}\n'
+def test_loop_without_a_driver_is_rejected(device: Device, tmp_path: Path) -> None:
+    loop = "INT_X0Y0/LONG0 -> LONG1 -> LONG0"
+    text = f"{_HEADER}x = [1'b0 -> INT_X0Y0/B, {loop}]\n"
+    with pytest.raises(DesignError, match="does not reach PIP INT_X0Y0/LONG0"):
+        _compile(text, folder=tmp_path, device=device)
+
+
+def test_every_fault_is_listed(device: Device, tmp_path: Path) -> None:
+    text = _DESIGN.replace("ALUT.INIT", "ALUT.TYPO").replace("AFF.ZINI", "AFF.TYPO")
     with pytest.raises(DesignError) as caught:
-        compile_design(parse_design(text), device=device)
-    message = str(caught.value)
-    assert message.endswith(". To connect it, add pip INT_X0Y0 GND -> B")
-
-
-def test_loop_without_a_driver_is_rejected(device: Device) -> None:
-    loop = "  pip INT_X0Y0 LONG0 -> LONG1\n  pip INT_X0Y0 LONG1 -> LONG0\n"
-    with pytest.raises(DesignError, match="does not reach PIP INT_X0Y0 LONG0"):
-        compile_design(parse_design(f'net "x" gnd {{\n{loop}}}\n'), device=device)
-
-
-def test_every_fault_is_listed(device: Device) -> None:
-    text = _DESIGN.replace("AFF.ZINI", "AFF.TYPO").replace('inpin "lut"', 'inpin "x"')
-    with pytest.raises(DesignError) as caught:
-        compile_design(parse_design(text), device=device)
-    assert [fault.line for fault in caught.value.diagnostics] == [4, 12]
+        _compile(text, folder=tmp_path, device=device)
+    assert [fault.line for fault in caught.value.diagnostics] == [3, 6]
 
 
 def test_cli_compile(chipdb: Path, tmp_path: Path) -> None:
@@ -868,33 +782,31 @@ def test_cli_compile(chipdb: Path, tmp_path: Path) -> None:
     result = CliRunner().invoke(app, command)
     assert result.exit_code == 1
     assert result.stdout == ""
-    assert f"{path}:5: " in result.stderr
+    assert f"{path}:4: " in result.stderr
 
 
 @pytest.mark.parametrize(
-    ("old", "new", "faults"),
+    ("text", "faults"),
     [
         (
-            "  pip INT_X0Y0 A -> B\n",
-            "",
+            f"{_HEADER}n = [1'b0 -> INT_X0Y0/LUT_IN2, INT_X0Y0/B -> C]\n",
             [
                 {
-                    "message": "net 'q' does not reach PIP INT_X0Y0 B -> C",
-                    "line": 13,
+                    "message": "net `n` does not reach PIP INT_X0Y0/B -> C",
+                    "line": 2,
                     "code": "unreached-pip",
                     "suggestions": [
-                        {"tile": "INT_X0Y0", "source": "A", "destination": "B"}
+                        {"tile": "INT_X0Y0", "source": "GND", "destination": "B"}
                     ],
                 }
             ],
         ),
         (
-            'outpin "ff" AQ',
-            "outpin",
+            f"{_HEADER}a = \n",
             [
                 {
-                    "message": "Parse error - unexpected end of line at line 11, "
-                    "column 9, expected a quoted name",
+                    "message": "Parse error - unexpected end of line at line 2, "
+                    "column 5, expected a name, a value, `[` or `(`",
                     "line": None,
                     "code": "syntax",
                     "suggestions": [],
@@ -902,8 +814,7 @@ def test_cli_compile(chipdb: Path, tmp_path: Path) -> None:
             ],
         ),
         (
-            'fasmpp 1\ndesign "demo" part "part-1"\n',
-            "",
+            "INT_X0Y0.LUT.INIT[0]\n",
             [
                 {
                     "message": "no design statement names a part",
@@ -914,12 +825,13 @@ def test_cli_compile(chipdb: Path, tmp_path: Path) -> None:
             ],
         ),
     ],
+    ids=["unreached PIP", "syntax", "FASM"],
 )
 def test_cli_compile_writes_faults_as_json(
-    chipdb: Path, tmp_path: Path, old: str, new: str, faults: list[dict[str, object]]
+    chipdb: Path, tmp_path: Path, text: str, faults: list[dict[str, object]]
 ) -> None:
     path = tmp_path / "demo.fasmpp"
-    path.write_text(_DESIGN.replace(old, new), encoding="utf-8")
+    path.write_text(text, encoding="utf-8")
     command = ["compile", str(path), "--chipdb", str(chipdb), "--json"]
     result = CliRunner().invoke(app, command)
     assert result.exit_code == 1

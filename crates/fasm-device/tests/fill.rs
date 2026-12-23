@@ -1,4 +1,4 @@
-use fasm::Design;
+use fasm::{Design, Item, NetStatement, NetStatementKind, Pin};
 use fasm_device::{DesignError, RouteOptions, RouteSearch, compile, occupy, route};
 use rstest::rstest;
 
@@ -351,4 +351,32 @@ fn pattern_without_a_net(#[values(COLUMN, ROW)] fabric: Names) {
             vec!["unknown-net"]
         )
     );
+}
+
+/// A design made in code can have a net that lists only its pins.
+#[rstest]
+fn net_of_pins_alone_has_a_gap_to_each_sink(#[values(COLUMN, ROW)] fabric: Names) {
+    let path = fabric.design(&format!("{PADS}mix = MIX2 {{}}\nn = src.Z ~> mix.I0\n"));
+    let mut pins = path.clone();
+    let Some(Item::Net(net)) = pins.items.last_mut() else {
+        panic!("{path:?}")
+    };
+    let pin = |instance: &str, name: &str| Pin {
+        instance: instance.to_owned(),
+        name: name.to_owned(),
+    };
+    let kinds = [
+        NetStatementKind::Outpin(pin("src", "Z")),
+        NetStatementKind::Inpin(pin("mix", "I0")),
+    ];
+    let statements = kinds.map(|kind| NetStatement {
+        kind: Some(kind),
+        comment: None,
+        span: None,
+    });
+    net.statements = statements.into();
+    let error = compile(&pins, &fabric.device()).unwrap_err();
+    assert_eq!(codes(&error), ["open-gap"]);
+    let [pins, path] = [pins, path].map(|design| fabric.routed(&design, &every_net()).unwrap());
+    assert_eq!(fabric.written(&pins), fabric.written(&path));
 }
