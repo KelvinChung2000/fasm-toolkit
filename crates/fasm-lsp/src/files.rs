@@ -1,4 +1,6 @@
 use crate::text::Text;
+use crate::tree::Syntax;
+use fasm::language::load_program_from;
 use fasm::{Files, LoadError};
 use ls_types::Uri;
 use std::collections::{BTreeMap, HashMap};
@@ -71,21 +73,39 @@ impl<'a> Reader<'a> {
         }
     }
 
-    pub(crate) fn load(&mut self, path: &Path) -> Result<fasm::Design, LoadError> {
-        fasm::load_design_from(path, self)
+    pub(crate) fn load(&mut self, path: &Path) -> Result<Syntax, LoadError> {
+        let failed = |fault| LoadError {
+            file: path.to_owned(),
+            fault,
+            imported_by: None,
+        };
+        let text = self.text(path).map_err(|error| failed(error.into()))?;
+        if is_program(text.as_ref()) {
+            return load_program_from(path, self).map(Syntax::Program);
+        }
+        let design = fasm::parse_design(text.as_ref());
+        design
+            .map(Syntax::Lines)
+            .map_err(|error| failed(error.into()))
     }
 }
 
-impl Files for &mut Reader<'_> {
-    fn identity(&mut self, path: &Path) -> io::Result<PathBuf> {
+/// Whether the first line of `text` says that it is version 2.
+pub(crate) fn is_program(text: &str) -> bool {
+    let mut words = text.lines().next().unwrap_or_default().split_whitespace();
+    words.next() == Some("fasmpp") && words.next() == Some("2")
+}
+
+impl Reader<'_> {
+    fn identity(&self, path: &Path) -> io::Result<PathBuf> {
         match self.open.contains_key(path) {
             true => Ok(path.to_owned()),
             false => identity(path),
         }
     }
 
-    fn text(&mut self, written: &Path) -> io::Result<impl AsRef<str>> {
-        let path = self.identity(written)?;
+    fn text(&mut self, written: &Path) -> io::Result<Text> {
+        let path = Reader::identity(self, written)?;
         let open = self.open.get(&path).map(|document| document.text.clone());
         self.reads.insert(path.clone(), open.clone());
         let text = match open {
@@ -98,5 +118,15 @@ impl Files for &mut Reader<'_> {
         };
         self.sources.insert(written.to_owned(), source);
         Ok(text)
+    }
+}
+
+impl Files for &mut Reader<'_> {
+    fn identity(&mut self, path: &Path) -> io::Result<PathBuf> {
+        Reader::identity(self, path)
+    }
+
+    fn text(&mut self, written: &Path) -> io::Result<impl AsRef<str>> {
+        Reader::text(self, written)
     }
 }

@@ -52,13 +52,13 @@ def serve(*args: str) -> Generator[Server]:
 
 
 @pytest.mark.parametrize(
-    ("database", "part", "site_type"),
-    [("two-tile.bin", "part-1", "MIX"), ("source-first.bin", "part-b", "LUT4")],
+    ("database", "part"),
+    [("two-tile.bin", "part-1"), ("source-first.bin", "part-b")],
 )
 def test_process_reports_a_fault_and_stops(
-    tmp_path: Path, database: str, part: str, site_type: str
+    tmp_path: Path, database: str, part: str
 ) -> None:
-    text = f'fasmpp 2\ndesign d for "{part}"\ninst a = {site_type}(NONE) {{\n}}\n'
+    text = f'fasmpp 2\ndesign d for "{part}"\n\na = NONE {{}}\n'
     document = {
         "uri": (tmp_path / "new.fasmpp").as_uri(),
         "languageId": "fasmpp",
@@ -80,7 +80,7 @@ def test_process_reports_a_fault_and_stops(
     assert found["method"] == "textDocument/publishDiagnostics"
     assert isinstance(found["params"], dict)
     assert [fault["code"] for fault in found["params"]["diagnostics"]] == [
-        "unknown-site"
+        "unknown-name"
     ]
 
 

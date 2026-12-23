@@ -1,319 +1,277 @@
+use crate::files::{Documents, Source, is_program, uri};
+use crate::outline::{Definition, Outline, Role, Word, last_value, plain};
 use crate::text::{Difference, Encoding, Text};
-use crate::tree::{Hop, Name, Part, Scope, Tree};
-use fasm::{Direction, Role, Tokenizer, Version, Wanted};
-use fasm_device::{Device, PinDirection, PipId, PipKind, Routing, SettingKind, SiteId};
-use ls_types::{
-    CompletionItem, CompletionItemKind, CompletionList, Hover, HoverContents, MarkupContent,
-    MarkupKind, Position, TextEdit,
-};
+use crate::tree::Tree;
+use crate::version1::Lines;
+use fasm::FileId;
+use fasm::language::{Expression, LoadedProgram, TextRange, Token, parse_expression};
+use fasm_device::{Device, Reachable, SiteId, SitePin, Subject, name_at, names_at};
+use ls_types::{Location, Position};
+use std::ops::Range;
+use std::path::PathBuf;
+use std::sync::Arc;
 
-/// The most completions in one answer. The editor asks again when the text gets longer.
-const MOST_ITEMS: usize = 500;
+/// The most definitions that a name goes through to a Bel.
+const MOST_NAMES: usize = 8;
 
-/// A place in an open file, and the last design that was read from the file.
-pub(crate) struct Place<'a> {
-    pub(crate) text: &'a Text,
+/// A place in an open file, and what the server knows about the file.
+pub(crate) struct Place {
+    pub(crate) text: Text,
     pub(crate) position: Position,
     pub(crate) encoding: Encoding,
-    pub(crate) tree: &'a Tree,
+    /// The last design that was read from the file, if there is one.
+    pub(crate) tree: Option<Arc<Tree>>,
+    pub(crate) path: PathBuf,
+    pub(crate) open: Documents,
 }
 
-fn pip_text(device: &Device, pip: PipId, version: Version) -> String {
-    let name = format!("PIP `{}`", device.pip_name(pip).text(version));
-    let features = match device.configuration(pip) {
-        Ok(features) => features,
-        Err(unsupported) => return format!("{name}: {unsupported}"),
-    };
-    let without_bits = match device.kind(pip) {
-        PipKind::Programmable | PipKind::Undocumented => None,
-        PipKind::Always => Some("it is a permanent connection"),
-        PipKind::Default => Some("it connects when nothing else drives the destination"),
-        PipKind::Hint => Some("it is a router hint"),
-    };
-    if let Some(reason) = without_bits.filter(|_| features.is_empty()) {
-        return format!("{name} has no features, because {reason}");
+/// The last program that was read from the file, which can be older than the text.
+pub(crate) struct LastProgram<'a> {
+    tree: &'a Tree,
+    program: &'a LoadedProgram,
+    pub(crate) difference: Difference,
+}
+
+fn bytes(range: TextRange) -> Range<usize> {
+    range.start as usize..range.end as usize
+}
+
+impl LastProgram<'_> {
+    /// What the name at `byte` of the new text stands for, and its place in that text.
+    pub(crate) fn name(&self, device: &Device, byte: usize) -> Option<fasm_device::NameUse> {
+        let byte = self.difference.to_old(byte)?;
+        name_at(self.program, device, FileId::MAIN, byte as u32)
     }
-    let features: Vec<_> = features.iter().map(|feature| feature.to_string()).collect();
-    format!("{name}\n\n```fasm\n{}\n```", features.join("\n"))
-}
 
-fn hop_text(device: &Device, pips: &[PipId], version: Version) -> String {
-    if pips.is_empty() {
-        return "No PIP, because this step is on the node of the one before it".to_owned();
+    /// The names that a statement at `byte` of the new text can use, or the parts of `owner`.
+    pub(crate) fn reach(
+        &self,
+        device: &Device,
+        byte: usize,
+        owner: Option<&Expression>,
+    ) -> Option<Reachable> {
+        let byte = self.difference.to_old(byte);
+        let byte = byte.unwrap_or(self.difference.old.start) as u32;
+        names_at(self.program, device, FileId::MAIN, byte, owner)
     }
-    let pips: Vec<_> = pips
-        .iter()
-        .map(|pip| pip_text(device, *pip, version))
-        .collect();
-    pips.join("\n\n")
+
+    /// The text of the name that is defined at `range`, such as the signature of a macro.
+    pub(crate) fn statement(&self, (file, range): (FileId, TextRange)) -> Option<String> {
+        let source = self.tree.file(file).text.as_ref();
+        let outline = Outline::of(source, None);
+        let start = range.start as usize;
+        let mut definitions = outline.definitions.iter();
+        let definition = definitions.find(|definition| definition.bytes.start == start)?;
+        Some(source[definition.statement.clone()].to_owned())
+    }
+
+    /// The files that the main file imports with the path `written`, or with no name.
+    fn imports(&self, written: Option<&str>) -> impl Iterator<Item = &Source> {
+        let main = &self.program.files()[0];
+        let imports = main.program.imports.iter().zip(&main.imports);
+        let wanted = imports.filter(move |(import, _)| match written {
+            Some(written) => *import.value.path.value == *written,
+            None => import.value.name.is_none(),
+        });
+        wanted.filter_map(|(_, file)| Some(self.tree.file((*file)?)))
+    }
+
+    /// The file that the main file imports as `name`.
+    fn import_as(&self, name: &str) -> Option<&Source> {
+        let main = &self.program.files()[0];
+        let mut imports = main.program.imports.iter().zip(&main.imports);
+        let (_, file) = imports.find(|(import, _)| {
+            let known = import.value.name.as_ref();
+            known.is_some_and(|known| known.value.as_str() == name)
+        })?;
+        Some(self.tree.file((*file)?))
+    }
 }
 
-fn site_text(device: &Device, site: SiteId) -> String {
-    let tile = device.site_tile(site);
-    format!(
-        "Site `{}` of type `{}`, in tile `{}` of type `{}`",
-        device.site_name(site),
-        device.site_type(site),
-        device.tile_name(tile),
-        device.tile_type_name(tile),
-    )
+/// The words of a text of version 2 and the place in it.
+pub(crate) struct Words<'a> {
+    pub(crate) text: &'a str,
+    pub(crate) byte: usize,
+    pub(crate) outline: Outline,
 }
 
-fn setting_text(device: &Device, site: SiteId, setting: &fasm_device::Setting) -> String {
-    let values = match &setting.value {
-        SettingKind::Word(feature) => {
-            format!("a number of {} bits", device.feature_width(site, *feature))
+impl<'a> Words<'a> {
+    pub(crate) fn definition_text(&self, definition: &Definition) -> &'a str {
+        &self.text[definition.statement.clone()]
+    }
+
+    pub(crate) fn text_of(&self, token: &Token) -> &'a str {
+        &self.text[token.bytes()]
+    }
+
+    pub(crate) fn value_up_to(&self, end: usize) -> Option<&'a str> {
+        let tokens = &self.outline.tokens;
+        let count = tokens.partition_point(|token| token.end <= end);
+        Some(&self.text[last_value(self.text, &tokens[..count])?])
+    }
+
+    /// The part of the device that `value` names, as far as the text alone tells.
+    pub(crate) fn subject(&self, device: &Device, value: &str) -> Option<Subject> {
+        self.subject_after(device, value, MOST_NAMES)
+    }
+
+    fn subject_after(&self, device: &Device, value: &str, names: usize) -> Option<Subject> {
+        let value = value.trim();
+        if let Some(subject) = device_part(device, value) {
+            return Some(subject);
         }
-        SettingKind::Options(options) => {
-            let options: Vec<_> = (options.iter())
-                .map(|(option, _)| format!("`{}`", option_text(option)))
-                .collect();
-            options.join(", ")
+        let definition = self.outline.find(plain(value)).filter(|_| names > 0)?;
+        let statement = self.definition_text(definition);
+        if definition.role == Role::Parameter {
+            let (_, kind) = statement.split_once("Bel<")?;
+            let kind = plain(kind.split_once('>')?.0);
+            let bels = device.sites().filter(|bel| device.site_type(*bel) == kind);
+            return bels
+                .max_by_key(|bel| device.settings(*bel).len())
+                .map(Subject::Bel);
         }
-    };
-    format!("Setting `{}`: {values}", setting.name)
+        let (_, value) = statement.split_once('=')?;
+        self.subject_after(device, value, names - 1)
+    }
 }
 
-/// The option as a design writes it, with quotes if it needs them.
-fn option_text(option: &str) -> String {
-    fasm::SettingValue::Option(option.to_owned()).to_string()
+/// The tile, Bel, wire or pin with the name `text`.
+fn device_part(device: &Device, text: &str) -> Option<Subject> {
+    if let Some((tile, wire)) = text.split_once('/') {
+        let wire = device.wire(device.tile(plain(tile)).ok()?, plain(wire));
+        return wire.ok().map(Subject::Wire);
+    }
+    if let Ok(tile) = device.tile(plain(text)) {
+        return Some(Subject::Tile(tile));
+    }
+    if let Some(bel) = bel(device, text) {
+        return Some(Subject::Bel(bel));
+    }
+    let (owner, name) = text.rsplit_once('.')?;
+    let site = bel(device, owner)?;
+    let mut pins = device.site_pins(site);
+    let (name, direction) = pins.find(|(pin, _)| *pin == plain(name))?;
+    Some(Subject::Pin(SitePin {
+        site,
+        name: name.to_owned(),
+        direction,
+    }))
 }
 
-struct Candidate {
-    text: String,
-    detail: Option<String>,
-    kind: CompletionItemKind,
+fn bel(device: &Device, text: &str) -> Option<SiteId> {
+    device.site(plain(text)).ok().or_else(|| {
+        let (tile, name) = text.split_once('.')?;
+        let mut bels = device.sites_in(device.tile(plain(tile)).ok()?);
+        bels.find(|bel| bel_name(device, *bel) == plain(name))
+    })
 }
 
-impl<'a> Place<'a> {
-    fn byte(&self) -> usize {
+/// The name of a Bel after that of its tile.
+pub(crate) fn bel_name(device: &Device, bel: SiteId) -> &str {
+    let (name, tile) = (device.site_name(bel), device.site_tile(bel));
+    let short = name.strip_prefix(device.tile_name(tile));
+    short
+        .and_then(|rest| rest.strip_prefix('.'))
+        .unwrap_or(name)
+}
+
+/// A value that the evaluator can read on its own.
+pub(crate) fn expression(value: &str) -> Option<Expression> {
+    parse_expression(value).ok()
+}
+
+impl Place {
+    pub(crate) fn byte(&self) -> usize {
         self.text.byte(self.position, self.encoding)
     }
 
-    fn difference(&self) -> Difference {
-        Difference::between(self.tree.source(None).text.as_ref(), self.text.as_ref())
+    pub(crate) fn is_program(&self) -> bool {
+        is_program(self.text.as_ref())
     }
 
-    pub(crate) fn definition(&self) -> Option<Part<'a>> {
-        let byte = self.difference().to_old(self.byte())?;
-        self.tree.definition(&self.tree.word(byte)?)
-    }
-
-    pub(crate) fn hover(&self, device: &Device) -> Option<Hover> {
-        let version = self.tree.design().version();
-        let difference = self.difference();
-        let word = self.tree.word(difference.to_old(self.byte())?)?;
-        let (text, bytes) = match &word.name {
-            Name::Site(site) => (site_text(device, device.site(site).ok()?), word.bytes),
-            Name::Setting { instance, setting } => {
-                let routing = Routing::new(device, word.scope.instances());
-                let site = routing.site_of(&instance.name)?;
-                let setting = device.setting(site, &setting.name).ok()?;
-                (setting_text(device, site, setting), word.bytes)
-            }
-            Name::Pip(pip) => {
-                let tile = device.tile(&pip.tile).ok()?;
-                let source = device.wire(tile, &pip.source).ok()?;
-                let destination = device.wire(tile, &pip.destination).ok()?;
-                let pip = device.pip(source, destination).ok()?;
-                (pip_text(device, pip, version), word.bytes)
-            }
-            Name::Plain
-            | Name::Own
-            | Name::Instance(_)
-            | Name::Kind(_)
-            | Name::Pin { .. }
-            | Name::File(_) => {
-                let Hop { route, index } = word.hop.as_ref()?;
-                let routing = Routing::new(device, word.scope.instances());
-                {
-                    let pips = routing.pips(route, *index)?;
-                    (hop_text(device, &pips, version), word.bytes)
-                }
-            }
-        };
-        let bytes = difference.to_new(bytes.start)..difference.to_new(bytes.end);
-        Some(Hover {
-            contents: HoverContents::Markup(MarkupContent {
-                kind: MarkupKind::Markdown,
-                value: text,
-            }),
-            range: Some(self.text.range(&bytes, self.encoding)),
+    pub(crate) fn last_program(&self) -> Option<LastProgram<'_>> {
+        let tree = self.tree.as_deref()?;
+        Some(LastProgram {
+            tree,
+            program: tree.program()?,
+            difference: Difference::between(tree.source(None).text.as_ref(), self.text.as_ref()),
         })
     }
 
-    /// Where the instance is whose block has this place.
-    fn enclosing_instance(&self) -> Option<fasm::Place> {
-        let version = self.tree.design().version();
-        for line in (0..self.text.line_of(self.byte())).rev() {
-            let line = &self.text.as_ref()[self.text.line(line)];
-            let mut tokens = Tokenizer::new(version).line(line);
-            let comment = tokens.pop_if(|token| token.role == Role::Comment);
-            let code = comment.map_or(line, |comment| &line[..comment.bytes.start]);
-            if code.trim_start().starts_with('}') {
-                return None;
-            }
-            if code.trim_end().ends_with('{') {
-                return fasm::opened_instance(line, version);
-            }
+    pub(crate) fn words(&self, device: Option<&Device>) -> Words<'_> {
+        let text = self.text.as_ref();
+        Words {
+            text,
+            byte: self.byte(),
+            outline: Outline::of(text, device),
         }
-        None
     }
 
-    /// The names that a statement at this place can use, as the last design has them.
-    fn scope(&self) -> Scope<'a> {
-        let difference = self.difference();
-        let byte = difference.to_old(self.byte());
-        self.tree.scope(byte.unwrap_or(difference.old.start))
-    }
-
-    /// The sites for an instance of `kind`, which is a site type or a macro.
-    fn sites(&self, device: &Device, kind: &str) -> Option<Vec<Candidate>> {
-        let site_type = match device.has_site_type(kind) {
-            true => kind,
-            false => self.tree.anchor_type(kind)?,
-        };
-        let sites = device
-            .sites()
-            .filter(|site| device.site_type(*site) == site_type);
-        let candidate = |site| Candidate {
-            text: device.site_name(site).to_owned(),
-            detail: Some(device.tile_name(device.site_tile(site)).to_owned()),
-            kind: CompletionItemKind::VALUE,
-        };
-        Some(sites.map(candidate).collect())
-    }
-
-    /// The pins of an instance, or the ports of a copy.
-    fn pins(&self, device: &Device, instance: &str) -> Option<Vec<Candidate>> {
-        if let Some(ports) = self.tree.ports(self.scope(), instance) {
-            let candidate = |(name, _): (&str, _)| Candidate {
-                text: name.to_owned(),
-                detail: Some("port".to_owned()),
-                kind: CompletionItemKind::FIELD,
-            };
-            return Some(ports.map(candidate).collect());
+    pub(crate) fn definition(&self, device: Option<&Device>) -> Option<Location> {
+        if !self.is_program() {
+            let found = Lines::new(self.text.as_ref()).definition(self.byte())?;
+            return Some(self.location_here(&found));
         }
-        let site = Routing::new(device, self.scope().instances()).site_of(instance)?;
-        let candidate = |(name, direction): (&str, _)| {
-            let direction = match direction {
-                PinDirection::Input => "input",
-                PinDirection::Output => "output",
-            };
-            Candidate {
-                text: name.to_owned(),
-                detail: Some(direction.to_owned()),
-                kind: CompletionItemKind::FIELD,
-            }
-        };
-        Some(device.site_pins(site).map(candidate).collect())
+        let words = self.words(device);
+        let (place, word) = words.outline.word_at(words.byte)?;
+        if let Some(definition) = words.outline.definition_of(word) {
+            return Some(self.location_here(&definition.bytes));
+        }
+        let last = self.last_program()?;
+        if word.role == Role::String {
+            let written = words.text[word.bytes()].trim_matches('"');
+            let mut files = last.imports(Some(written));
+            return files.next().map(|source| self.location(source, 0..0));
+        }
+        let evaluated = device.and_then(|device| last.name(device, word.bytes().start));
+        if let Some((file, range)) = evaluated.and_then(|name| name.origin) {
+            return Some(self.location(last.tree.file(file), bytes(range)));
+        }
+        self.imported(&last, &words, place, word)
     }
 
-    fn candidates(
+    /// The definition in an imported file, as far as the texts alone tell.
+    fn imported(
         &self,
-        device: &Device,
-        wanted: &Wanted,
-        place: Option<&fasm::Place>,
-    ) -> Option<Vec<Candidate>> {
-        let enclosing_site = || {
-            let routing = Routing::new(device, self.scope().instances());
-            routing.site_at(place?)
+        last: &LastProgram<'_>,
+        words: &Words<'_>,
+        place: usize,
+        word: &Word,
+    ) -> Option<Location> {
+        let name = plain(&words.text[word.bytes()]);
+        let owner = place
+            .checked_sub(1)
+            .map(|owner| &words.outline.words[owner]);
+        let owner = owner.filter(|owner| {
+            words.text[owner.bytes().end..word.bytes().start] == *"." && owner.role == Role::File
+        });
+        let files: Vec<_> = match owner {
+            Some(owner) => (last.import_as(plain(&words.text[owner.bytes()])))
+                .into_iter()
+                .collect(),
+            None => last.imports(None).collect(),
         };
-        Some(match wanted {
-            Wanted::Site { kind } => self.sites(device, kind)?,
-            Wanted::Direction => {
-                let directions = [
-                    Direction::Up,
-                    Direction::Down,
-                    Direction::Left,
-                    Direction::Right,
-                ];
-                let candidate = |direction: Direction| Candidate {
-                    text: direction.to_string(),
-                    detail: None,
-                    kind: CompletionItemKind::KEYWORD,
-                };
-                directions.map(candidate).into()
-            }
-            Wanted::Setting => {
-                let settings = device.settings(enclosing_site()?).iter();
-                let candidate = |setting: &fasm_device::Setting| Candidate {
-                    text: setting.name.clone(),
-                    detail: None,
-                    kind: CompletionItemKind::PROPERTY,
-                };
-                settings.map(candidate).collect()
-            }
-            Wanted::SettingValue { setting } => {
-                let setting = device.setting(enclosing_site()?, setting).ok()?;
-                let SettingKind::Options(options) = &setting.value else {
-                    return None;
-                };
-                let candidate = |(option, _): &(String, _)| Candidate {
-                    text: option_text(option),
-                    detail: None,
-                    kind: CompletionItemKind::ENUM_MEMBER,
-                };
-                options.iter().map(candidate).collect()
-            }
-            Wanted::Pin { instance } => self.pins(device, instance)?,
-            Wanted::Wire { tile } => {
-                let wires = device.wire_names(device.tile(tile).ok()?);
-                let candidate = |wire: &str| Candidate {
-                    text: wire.to_owned(),
-                    detail: None,
-                    kind: CompletionItemKind::FIELD,
-                };
-                let is_writable = |wire: &&str| fasm::is_name(wire);
-                wires.filter(is_writable).map(candidate).collect()
-            }
-            Wanted::Step { start, hops } => {
-                let routing = Routing::new(device, self.scope().instances());
-                let steps = routing.next_steps(start, hops).into_iter();
-                let candidate = |step: fasm_device::NextStep| {
-                    let pips = step.pips.iter();
-                    let pips: Vec<_> = pips
-                        .map(|pip| device.pip_name(*pip).text(Version::V2))
-                        .collect();
-                    Candidate {
-                        text: step.step.to_string(),
-                        detail: Some(pips.join(", ")).filter(|pips| !pips.is_empty()),
-                        kind: CompletionItemKind::FIELD,
-                    }
-                };
-                steps.map(candidate).collect()
-            }
+        files.into_iter().find_map(|source| {
+            let outline = Outline::of(source.text.as_ref(), None);
+            let definition = outline.find(name)?;
+            Some(self.location(source, definition.bytes.clone()))
         })
     }
 
-    pub(crate) fn completions(&self, device: &Device) -> Option<CompletionList> {
-        let byte = self.byte();
-        let version = self.tree.design().version();
-        let start = match version {
-            Version::V1 => self.text.line(self.text.line_of(byte)).start,
-            Version::V2 => fasm::statement_start(self.text.as_ref(), byte),
-        };
-        let enclosing = self.enclosing_instance();
-        let statement = &self.text.as_ref()[start..byte];
-        let (wanted, typed) = fasm::wanted(statement, version, enclosing.is_some())?;
-        let typed = start + typed..byte;
-        let range = self.text.range(&typed, self.encoding);
-        let typed = &self.text.as_ref()[typed];
-        let mut found = self.candidates(device, &wanted, enclosing.as_ref())?;
-        found.retain(|candidate| candidate.text.contains(typed));
-        let items = found.iter().take(MOST_ITEMS).map(|candidate| {
-            let new_text = candidate.text.clone();
-            CompletionItem {
-                label: candidate.text.clone(),
-                kind: Some(candidate.kind),
-                detail: candidate.detail.clone(),
-                text_edit: Some(TextEdit { range, new_text }.into()),
-                ..CompletionItem::default()
-            }
-        });
-        Some(CompletionList {
-            is_incomplete: found.len() > MOST_ITEMS,
-            items: items.collect(),
-        })
+    fn location_here(&self, bytes: &Range<usize>) -> Location {
+        let range = self.text.range(bytes, self.encoding);
+        Location::new(uri(&self.path, &self.open), range)
+    }
+
+    /// Where a part of a file that was read is in the text that the editor has now.
+    fn location(&self, source: &Source, bytes: Range<usize>) -> Location {
+        let open = self.open.get(&source.path);
+        let now = open.map_or(&source.text, |open| &open.text);
+        let difference = Difference::between(source.text.as_ref(), now.as_ref());
+        let bytes = difference.to_new(bytes.start)..difference.to_new(bytes.end);
+        Location::new(
+            uri(&source.path, &self.open),
+            now.range(&bytes, self.encoding),
+        )
     }
 }

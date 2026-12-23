@@ -15,9 +15,13 @@ use tempfile::TempDir;
 
 #[path = "../../fasm-device/tests/common/mod.rs"]
 mod common;
-use common::names::{CELL, COLUMN, Names, ROW, SOURCE_FIRST, TWO_TILE, anchored, mix, net};
+use common::names::{COLUMN, Names, ROW, SOURCE_FIRST, TWO_TILE};
 
-const HEAD: &str = "fasmpp 2\ndesign d for \"PART\"\n";
+const HEAD: &str = "fasmpp 2\ndesign d for \"PART\"\n\n";
+const HEAD_1: &str = "fasmpp 1\ndesign \"d\" part \"PART\"\n";
+
+/// A Bel with a value of `CLOCK` that it does not have.
+const WRONG: &str = "MIX_SITE { CLOCK = BLUE }\n";
 
 /// An editor with a folder of its own and a server on the other end of a channel.
 struct Editor {
@@ -136,6 +140,15 @@ impl Editor {
         self.ask(method, params).unwrap()
     }
 
+    /// Asks about the place of the `§` after a change of an open file to this text.
+    fn ask_after_change(&mut self, name: &str, marked: &str, method: &str) -> Value {
+        let (text, position) = cursor(marked);
+        self.change(name, 2, json!([{ "text": text }]));
+        let document = json!({ "uri": self.uri(name) });
+        let params = json!({ "textDocument": document, "position": position });
+        self.ask(method, params).unwrap()
+    }
+
     fn stop(mut self) {
         self.ask("shutdown", Value::Null).unwrap();
         self.tell("exit", Value::Null);
@@ -168,14 +181,17 @@ fn codes(diagnostics: &[Value]) -> Vec<&str> {
 }
 
 #[rstest]
-#[case::syntax(format!("{HEAD}net n {{\n  a.Z §b.Z§\n}}\n"), "syntax", 1)]
+#[case::syntax(format!("{HEAD}n = [\n  A.Z §B.Z§\n]\n"), "syntax", 1)]
 #[case::text(format!("{HEAD}§TILE.CLOCK[1:3]§\n"), "invalid-text", 1)]
-#[case::first_line_of_a_block(HEAD.to_owned() + "§inst mix = PAD(MIX_SITE) {§\n}\n", "wrong-site-type", 1)]
-#[case::header("fasmpp 2\n§design d for \"other\"§\n".to_owned(), "wrong-part", 1)]
-#[case::statement(HEAD.to_owned() + &mix("§CLOCK: BLUE§ # é"), "unknown-option", 1)]
+#[case::first_line_of_a_statement(format!("{HEAD}macro m(a: Int) {{\n}}\n§m(§\n  1,\n)\n"), "unnamed-instance", 1)]
+#[case::header("fasmpp 2\ndesign d for §\"other\"§\n".to_owned(), "wrong-part", 1)]
+#[case::option(format!("{HEAD}MIX_SITE {{ CLOCK = §BLUE§ }} # é\n"), "unknown-option", 1)]
 #[case::missing_file(format!("{HEAD}§import \"none.fasmpp\"§\n"), "load", 1)]
 #[case::file_that_imports_itself(format!("{HEAD}§import \"main.fasmpp\"§\n"), "load", 1)]
-#[case::gap(HEAD.to_owned() + &net("§pad.Z ~> TILE/MEET§"), "open-gap", 3)]
+#[case::gap(format!("{HEAD}§PAD_SITE.Z ~> TILE/MEET§\n"), "open-gap", 3)]
+#[case::version_1_syntax("fasmpp 1\ndesign \"d\" part \"PART\"\ninst §x§\n".to_owned(), "syntax", 1)]
+#[case::version_1_statement("fasmpp 1\ndesign \"d\" part \"PART\"\n§inst \"p\" MIX at PAD_SITE {§\n}\n".to_owned(), "wrong-site-type", 1)]
+#[case::plain_fasm("§TILE.NONE§\n".to_owned(), "unknown-feature", 1)]
 fn a_fault_is_at_its_place(
     #[values(TWO_TILE, SOURCE_FIRST)] fabric: Names,
     #[case] marked: String,
@@ -229,7 +245,7 @@ fn a_column_counts_in_the_agreed_encoding(
 #[rstest]
 fn a_fault_goes_when_the_text_is_right(#[values(TWO_TILE, SOURCE_FIRST)] fabric: Names) {
     let editor = Editor::on(&fabric);
-    let text = fabric.fill(&format!("{HEAD}{}", mix("CLOCK: BLUE")));
+    let text = fabric.fill(&format!("{HEAD}{WRONG}"));
     editor.open("main.fasmpp", 1, &text);
     let found = editor.diagnostics("main.fasmpp", Some(1));
     assert_eq!(codes(&found), ["unknown-option"]);
@@ -252,7 +268,8 @@ fn a_fault_of_an_imported_file_is_in_that_file(
     #[values(false, true)] is_open: bool,
 ) {
     let editor = Editor::on(&fabric);
-    let (library, range) = range(&fabric.fill(&format!("{HEAD}{}", mix("§CLOCK: BLUE§"))));
+    let (library, range) =
+        range(&fabric.fill(&format!("{HEAD}{}", WRONG.replace("BLUE", "§BLUE§"))));
     fs::write(editor.path("lib.fasmpp"), library).unwrap();
     if is_open {
         editor.open("lib.fasmpp", 1, &fabric.fill(HEAD));
@@ -279,7 +296,7 @@ fn a_design_that_two_files_show_has_each_fault_once(
     #[values(TWO_TILE, SOURCE_FIRST)] fabric: Names,
 ) {
     let editor = Editor::on(&fabric);
-    let library = fabric.fill(&format!("{HEAD}{}", mix("CLOCK: BLUE")));
+    let library = fabric.fill(&format!("{HEAD}{WRONG}"));
     fs::write(editor.path("lib.fasmpp"), library).unwrap();
     for name in ["a.fasmpp", "b.fasmpp"] {
         editor.open(
@@ -300,78 +317,105 @@ fn a_design_that_two_files_show_has_each_fault_once(
 }
 
 #[rstest]
-fn a_fault_of_a_copy_is_in_the_macro_and_names_the_copy(#[values(COLUMN, ROW)] fabric: Names) {
-    let cell = anchored("inst b = PAD(PAD1) {\n§CLOCK: BLUE§\n}");
-    let place = "inst u = m(MIX2)";
-    let (text, fault) = range(&fabric.fill(&format!("{HEAD}{cell}{place}\n")));
-    let (_, copy) = range(&fabric.fill(&format!("{HEAD}{}§{place}§\n", cell.replace('§', ""))));
+fn a_fault_of_a_call_is_in_the_macro_and_names_the_calls(#[values(COLUMN, ROW)] fabric: Names) {
+    let marked = format!(
+        "{HEAD}macro m(at: Bel) {{\n  at {{ CLOCK = §BLUE§ }}\n}}\n\
+         macro pair(at: Bel) {{\n  for i in 0..2 {{\n    a[i] = m(AHEAD(at, i))\n  }}\n}}\n\
+         u = pair(MIX1)\n"
+    );
+    let (text, fault) = range(&fabric.fill(&marked));
     let editor = Editor::on(&fabric);
     editor.open("main.fasmpp", 1, &text);
     let found = editor.diagnostics("main.fasmpp", Some(1));
     assert_eq!(codes(&found), ["unknown-option"]);
-    let related = &found[0]["relatedInformation"][0]["location"];
+    let calls: Vec<_> = ["a[i] = m(AHEAD(at, i))", "u = pair(MIX1)"]
+        .map(|call| {
+            let call = fabric.fill(call);
+            let (_, range) = range(&text.replace(&call, &format!("§{call}§")));
+            json!({ "uri": editor.uri("main.fasmpp"), "range": range })
+        })
+        .into();
     assert_eq!(found[0]["range"], fault);
-    assert_eq!(
-        related,
-        &json!({ "uri": editor.uri("main.fasmpp"), "range": copy })
-    );
+    let related = found[0]["relatedInformation"].as_array().unwrap();
+    let places: Vec<_> = related
+        .iter()
+        .map(|related| related["location"].clone())
+        .collect();
+    assert_eq!(places, calls);
+    editor.stop();
+}
+
+#[rstest]
+fn a_request_does_not_wait_for_an_evaluation(#[values(TWO_TILE, SOURCE_FIRST)] fabric: Names) {
+    let mut editor = Editor::on(&fabric);
+    let text = fabric.fill(&format!("{HEAD}for i in 0..1_000_000 {{\n}}\n"));
+    editor.open("main.fasmpp", 1, &text);
+    let params = json!({ "textDocument": { "uri": editor.uri("main.fasmpp") } });
+    editor.send("textDocument/semanticTokens/full", params);
+    let answer = loop {
+        match editor.receive() {
+            Message::Response(answer) => break answer,
+            message => assert!(
+                !format!("{message:?}").contains("publishDiagnostics"),
+                "the evaluation is faster than the answer"
+            ),
+        }
+    };
+    assert!(answer.response_result.is_ok());
+    assert!(editor.diagnostics("main.fasmpp", Some(1)).is_empty());
     editor.stop();
 }
 
 const TOP: &str = "\
 import \"lib.fasmpp\" as cpu
-macro cell<mix> {
-  inst mix = MIX(MIX1) {
+macro cell<K: Int>(at: Bel<MIX>) {
+  mix = at {
+    TABLE.LOW = I0
   }
-  inst pad = PAD(PAD1) {
-  }
-  port ci = mix.I0 {
-  }
-  port co = pad.D as one 1'b1 {
+  ci = mix.I0
+}
+fn twice(n: Int) -> Int {
+  return n * 2
+}
+for i in 0..2 {
+  u[i] = cell<twice(i)>(AHEAD(MIX1, i))
+  if i > 0 {
+    u[i - 1].mix.O ~> u[i].ci
   }
 }
-inst u = cell([MIX2, MIX3])
-inst pad = PAD(PAD4) {
-}
-net n {
-  outpin pad.Z
-  pad.Z ~> u[0].ci ~> cpu/v.a
-}
-net link = u[0].co -> u[1].ci
-net all = 1'b0 ~> u[*].ci
-inst w = cell<2, AHEAD: 1>(u[0])
-net late = pad.Z ~> [u[1].ci,
-  w[0].ci]
+pad = PAD1 {}
+n = pad.Z ~> cpu.v.a
+n ~> [u[0].ci,
+  cpu.v.b.I1]
+place.pad = PAD2
+place.pad.Z ~> cpu.stage(MIX3)
 ";
 
 const LIBRARY: &str = "\
-macro cell<b> {
-  inst b = MIX(MIX1) {
-  }
-  port a = b.I0 {
-  }
+macro stage(at: Bel) {
+  b = at {}
+  a = b.I0
 }
-inst v = cell(MIX4)
+v = stage(MIX4)
 ";
 
 /// `use_of` and `definition` are parts of a file with a `§` in the word.
 #[rstest]
 #[case::import_path("import \"l§ib", "lib.fasmpp", "fasmpp 2")]
-#[case::anchor("cell<§mix", "main.fasmpp", "inst §mix§")]
-#[case::instance_in_a_macro("= mi§x.I0", "main.fasmpp", "inst §mix§")]
-#[case::instance("outpin §pad", "main.fasmpp", "inst §pad§ = PAD(PAD4)")]
-#[case::own_name("net §n", "main.fasmpp", "net §n§")]
-#[case::macro_name("inst u = ce§ll", "main.fasmpp", "macro §cell§<mix>")]
-#[case::copy_of_an_array("~> u§[0]", "main.fasmpp", "inst §u§")]
-#[case::array("~> §u[*]", "main.fasmpp", "inst §u§")]
-#[case::port("c§i ~>", "main.fasmpp", "port §ci§")]
-#[case::port_that_starts_a_net("c§o ->", "main.fasmpp", "port §co§")]
-#[case::start_of_steps("(§u[0])", "main.fasmpp", "inst §u§")]
-#[case::driver_on_one_line("late = §pad", "main.fasmpp", "inst §pad§ = PAD(PAD4)")]
-#[case::copy_in_the_second_line_of_a_list("w§[0].ci]", "main.fasmpp", "inst §w§")]
-#[case::port_in_the_second_line_of_a_list("].§ci]", "main.fasmpp", "port §ci§")]
-#[case::copy_in_an_imported_file("cpu§/v", "lib.fasmpp", "inst §v§")]
-#[case::port_in_an_imported_file("v.§a\n", "lib.fasmpp", "port §a§")]
+#[case::imported_file("cp§u.v.a", "main.fasmpp", "as §cpu§")]
+#[case::parameter("mix = a§t", "main.fasmpp", "(§at§: Bel")]
+#[case::own_name("§n = pad", "main.fasmpp", "\n§n§ = pad")]
+#[case::cell("ci = mi§x.I0", "main.fasmpp", "§mix§ = at")]
+#[case::macro_name("= ce§ll<", "main.fasmpp", "macro §cell§<K")]
+#[case::function("<tw§ice", "main.fasmpp", "fn §twice§")]
+#[case::variable_of_a_loop("[i§ - 1]", "main.fasmpp", "for §i§ in")]
+#[case::group("~> u§[i].ci", "main.fasmpp", "§u§[i] = cell")]
+#[case::net("\n§n ~>", "main.fasmpp", "\n§n§ = pad")]
+#[case::name_in_an_instance("~> u[i].§ci", "main.fasmpp", "§ci§ = mix.I0")]
+#[case::name_in_the_second_line_of_a_list("cpu.v.§b.I1", "lib.fasmpp", "§b§ = at")]
+#[case::name_in_an_imported_file("cpu.§v.a", "lib.fasmpp", "§v§ = stage")]
+#[case::name_with_steps("place.§pad.Z", "main.fasmpp", "§place.pad§ = PAD2")]
+#[case::macro_of_an_imported_file("cpu.§stage", "lib.fasmpp", "macro §stage§")]
 fn a_name_leads_to_its_definition(
     #[values(COLUMN, ROW)] fabric: Names,
     #[case] use_of: &str,
@@ -399,150 +443,328 @@ fn a_name_leads_to_its_definition(
     editor.stop();
 }
 
+/// A word that no definition is for.
 #[rstest]
-fn a_definition_moves_with_the_text(#[values(TWO_TILE, SOURCE_FIRST)] fabric: Names) {
+#[case::library("AHEAD§(MIX1")]
+#[case::tile("X = §TILE1")]
+#[case::pin("PAD1.Z§")]
+fn a_name_of_the_device_or_the_library_has_no_definition(
+    #[values(COLUMN, ROW)] fabric: Names,
+    #[case] marked: &str,
+) {
     let mut editor = Editor::on(&fabric);
-    let (before, marked) = (mix(""), net("outpin p§ad.Z"));
-    let (text, _) = cursor(&fabric.fill(&format!("{HEAD}{before}{marked}")));
-    editor.open("main.fasmpp", 1, &text);
-    editor.diagnostics("main.fasmpp", Some(1));
-    let (text, position) = cursor(&fabric.fill(&format!("{HEAD}inst \"\n{before}{marked}")));
-    editor.change("main.fasmpp", 2, json!([{ "text": text }]));
-    let document = json!({ "uri": editor.uri("main.fasmpp") });
-    let params = json!({ "textDocument": document, "position": position });
-    let found = editor.ask("textDocument/definition", params).unwrap();
-    let (_, expected) = range(&text.replacen("pad", "§pad§", 1));
+    let marked = fabric.fill(&format!("{HEAD}x = {}", marked.replace("X = ", "")));
+    let found = editor.ask_at("main.fasmpp", &marked, "textDocument/definition");
+    assert_eq!(found, Value::Null);
+    editor.stop();
+}
+
+#[rstest]
+fn a_pin_of_version_1_leads_to_its_instance(#[values(TWO_TILE, SOURCE_FIRST)] fabric: Names) {
+    let mut editor = Editor::on(&fabric);
+    let marked = "inst §\"m\"§ MIX at MIX_SITE {\n}\nnet \"n\" {\n  outpin \"m\" O\n}\n";
+    let (text, expected) = range(&fabric.fill(&format!("{HEAD_1}{marked}")));
+    let marked = text.replace("outpin \"m", "outpin \"§m");
+    let found = editor.ask_at("main.fasmpp", &marked, "textDocument/definition");
     assert_eq!(found["range"], expected);
     editor.stop();
 }
 
 #[rstest]
-#[case::site(mix("").replace("MIX_SITE", "§MIX_§SITE"), "Site `MIX_SITE` of type `MIX`, in tile `TILE` of type `KIND`")]
-#[case::options(mix("§CLOCK: RISING"), "Setting `CLOCK`: `RISING`, `FALLING`")]
-#[case::number(mix("TABLE: §8'h2D"), "Setting `TABLE`: a number of 8 bits")]
-#[case::annotation(
-    mix("CLOCK: RISING { cell = §\"u/ff\" }"),
-    "Setting `CLOCK`: `RISING`, `FALLING`"
-)]
-#[case::pip(
-    net("outpin pad.Z\npip TILE/TWIN0 -> §MEET"),
-    "PIP `TILE/TWIN0 -> MEET`\n\n```fasm\nTILE.TWIN0>MEET\n```"
-)]
-#[case::hop(
-    net("pad.Z -> TILE/TWIN0 -> §TWIN1 -> TAP"),
-    "No PIP, because this step is on the node of the one before it"
-)]
-#[case::hop_with_a_pip(
-    net("pad.Z -> TILE/TWIN0 -> TWIN1 -> T§AP"),
-    "PIP `TILE/TWIN0 -> TAP`\n\n```fasm\nTILE.TWIN0>TAP\n```"
-)]
-#[case::end_in_a_list(
-    net("pad.Z -> TILE/TWIN0 -> [mix.I, pad.§D]"),
-    "PIP `TILE/TWIN0 -> MEET`\n\n```fasm\nTILE.TWIN0>MEET\n```"
-)]
-#[case::permanent_pip(
-    net("pad.Z -> TILE/§TWIN0 -> TAP"),
-    "PIP `TILE/PAD_OUT -> TWIN0` has no features, because it is a permanent connection"
-)]
-fn hover_tells_what_the_device_has(
+#[case::in_the_text("p§ad.Z ~> TILE/MEET\n", "§pad§ = PAD_SITE")]
+#[case::in_the_evaluation("u.q§ ~> TILE/MEET\n", "§q§ = MIX_SITE.O")]
+fn a_definition_moves_with_the_text(
     #[values(TWO_TILE, SOURCE_FIRST)] fabric: Names,
-    #[case] marked: String,
-    #[case] expected: &str,
+    #[case] use_of: &str,
+    #[case] definition: &str,
 ) {
-    let marked = marked.replace("§MIX_§SITE", "§MIX_SITE");
     let mut editor = Editor::on(&fabric);
-    let marked = fabric.fill(&format!("{HEAD}{marked}"));
-    let found = editor.ask_at("main.fasmpp", &marked, "textDocument/hover");
-    assert_eq!(found["contents"]["value"], fabric.fill(expected));
+    let before = "macro m() {\n  q = MIX_SITE.O\n}\nu = m()\npad = PAD_SITE {}\n";
+    let text = fabric.fill(&format!("{HEAD}{before}{}", use_of.replace('§', "")));
+    editor.open("main.fasmpp", 1, &text);
+    editor.diagnostics("main.fasmpp", Some(1));
+    let marked = fabric.fill(&format!("{HEAD}x = = \"\n{before}{use_of}"));
+    let found = editor.ask_after_change("main.fasmpp", &marked, "textDocument/definition");
+    let definition = fabric.fill(definition);
+    let text = marked.replace('§', "");
+    let (_, expected) = range(&text.replace(&definition.replace('§', ""), &definition));
+    assert_eq!(found["range"], expected);
     editor.stop();
 }
 
-/// The texts do not parse, so the names come from the text before the last change.
+const MACROS: &str = "\
+macro cell(at: Bel<MIX>) {
+  mix = at {
+    CLOCK = RISING
+    TABLE = 8'h2D
+    LEVEL = \"1.8\" { cell = \"u/ff\" }
+  }
+  d = mix.I0
+  q = mix.O
+}
+macro line<M: Macro, N: Int>(base: Bel) {
+  for i in 0..N {
+    s[i] = M(AHEAD(base, i))
+  }
+}
+macro none(at: Bel<MIX>) {
+  mix = at {}
+}
+l = line<cell, 2>(MIX1)
+one = cell(MIX4)
+pad = PAD1 {}
+n = pad.Z ~> one.d
+word = \"é\"
+";
+
+/// The first is a part of `MACROS` with a `§` in the word. The text of the hover has the others.
 #[rstest]
-#[case::site("inst x = MIX(X0§)\n", &["MIX_SITE"])]
-#[case::site_of_another_type("inst x = PAD(X0§)\n", &["PAD_SITE"])]
-#[case::setting("inst x = MIX(MIX_SITE) {\n  §\n", &["CLOCK", "TABLE", "LEVEL"])]
-#[case::setting_value("inst x = MIX(MIX_SITE) {\n  LEVEL: §\n", &["\"1.0\"", "\"1.8\""])]
-#[case::no_value_for_a_number("inst x = MIX(MIX_SITE) {\n  TABLE: §\n", &[])]
-#[case::setting_outside_an_instance("inst x = MIX(MIX_SITE) {\n}\n  §\n", &[])]
-#[case::pin("net m {\n  outpin pad.§\n", &["D", "Z"])]
-#[case::step("net m {\n  pad.Z -> TILE/TWIN0 -> §\n", &["MEET", "TAP", "pad.D", "mix.I"])]
-#[case::step_with_a_tile("net m {\n  pad.Z -> TILE/TW§\n", &["TILE/TWIN0"])]
-#[case::wire_after_a_gap("net m {\n  pad.Z ~> TILE/ME§\n", &["MEET"])]
-#[case::wire_after_a_pip("net m {\n  pip TILE/TA§\n", &["TAP", "TAP_OUT"])]
-#[case::driver_on_one_line("net m = pad.§\n", &["D", "Z"])]
-#[case::end_in_a_list("net m = pad.Z ~> [mix.I, pad.§\n", &["D", "Z"])]
-#[case::direction("inst x = MIX<§\n", &["up", "down", "left", "right"])]
-#[case::setting_after_steps("inst x = MIX<up: 1>(MIX_SITE) {\n  LEVEL: §\n", &[])]
-#[case::inside_a_comment("# pad.§\n", &[])]
-fn completion_offers_what_fits(
-    #[values(TWO_TILE, SOURCE_FIRST)] fabric: Names,
+#[case::parameter("line<M: Macro, §N: Int>", &["```fasmpp\nN: Int = 2\n```"])]
+#[case::parameter_with_several_values("§at: Bel<MIX>) {\n  mix = at {\n    C", &["at: Bel<MIX>\n", "First values in 3 calls: `MIX1`, `MIX2`, `MIX4`"])]
+#[case::parameter_without_a_call("none(§at", &["```fasmpp\nat: Bel<MIX>\n```"])]
+#[case::macro_parameter("line<§M", &["M: Macro = cell"])]
+#[case::variable_of_a_loop("for §i in", &["i: Int\n", "First values in 1 call: `0`, `1`"])]
+#[case::macro_name("l = l§ine", &["```fasmpp\nmacro line<M: Macro, N: Int>(base: Bel)\n```"])]
+#[case::library_function("§AHEAD(base", &["AHEAD(from: Loc | Bel, by: Int) -> Loc | Bel", "\n\nThe tile or the similar Bel"])]
+#[case::cell("pa§d = PAD1", &["pad: Bel<PAD> = PAD1", "Bel `PAD1` of type `PAD`, in tile `TILE1`", "Inputs: `D`", "Outputs: `Z`"])]
+#[case::settings_of_a_bel("cell(MIX4§)", &["MIX4: Bel<MIX>\n", "Settings: `CLOCK`, `TABLE`, `LEVEL`", "LUT outputs: `TABLE.LOW`"])]
+#[case::setting("CLO§CK", &["Setting `CLOCK`: `RISING`, `FALLING`"])]
+#[case::option("RIS§ING", &["Setting `CLOCK`: `RISING`, `FALLING`"])]
+#[case::option_with_quotes("\"1§.8\"", &["Setting `LEVEL`: `\"1.0\"`, `\"1.8\"`"])]
+#[case::number("8'h2§D", &["Setting `TABLE`: a number of 8 bits"])]
+#[case::pin("pad.§Z", &["pad.Z: Pin = PAD1.Z", "Output `Z` of Bel `PAD1` of type `PAD`"])]
+#[case::name_of_an_instance("one.§d", &["one.d: Pin = MIX4.I0", "Input `I0`"])]
+#[case::instance("one§ = ", &["one: Instance = cell(MIX4)"])]
+#[case::net("§n = pad", &["n: Net", "The driver is `PAD1.Z`"])]
+#[case::text("wo§rd", &["word: Str = \"é\""])]
+fn hover_tells_the_type_and_the_value(
+    #[values(COLUMN, ROW)] fabric: Names,
     #[case] marked: &str,
     #[case] expected: &[&str],
 ) {
     let mut editor = Editor::on(&fabric);
-    let before = fabric.fill(&format!("{HEAD}{}{}", mix(""), net("")));
-    editor.open("main.fasmpp", 1, &before);
-    editor.diagnostics("main.fasmpp", Some(1));
-    let (text, position) = cursor(&format!("{before}{}", fabric.fill(marked)));
-    editor.change("main.fasmpp", 2, json!([{ "text": text }]));
-    let document = json!({ "uri": editor.uri("main.fasmpp") });
-    let params = json!({ "textDocument": document, "position": position });
-    let found = editor.ask("textDocument/completion", params).unwrap();
-    let items = found["items"].as_array().map_or(&[][..], Vec::as_slice);
-    let labels: Vec<_> = items
-        .iter()
-        .map(|item| item["label"].as_str().unwrap())
-        .collect();
-    let expected: Vec<_> = expected.iter().map(|name| fabric.fill(name)).collect();
-    assert_eq!(labels, expected);
+    let (text, marked) = (fabric.fill(&format!("{HEAD}{MACROS}")), fabric.fill(marked));
+    let plain = marked.replace('§', "");
+    assert!(text.contains(&plain), "{plain} is not in {text}");
+    let marked = text.replacen(&plain, &marked, 1);
+    let found = editor.ask_at("main.fasmpp", &marked, "textDocument/hover");
+    let value = found["contents"]["value"].as_str().unwrap();
+    for part in expected {
+        let part = fabric.fill(part);
+        assert!(value.contains(&part), "{part} is not in {value}");
+    }
     editor.stop();
 }
 
 #[rstest]
-#[case::site_of_the_anchor("inst w = cell(§\n", "MIX0 MIX1 MIX2 MIX3 MIX4")]
-#[case::site_in_a_list("inst w = cell([MIX1, §])\n", "MIX0 MIX1 MIX2 MIX3 MIX4")]
-#[case::site_in_the_next_line("inst w = cell([MIX1,\n  §\n", "MIX0 MIX1 MIX2 MIX3 MIX4")]
-#[case::start_of_steps("inst w = cell<2, AHEAD: 1>(§\n", "MIX0 MIX1 MIX2 MIX3 MIX4")]
-#[case::port("net n = u.§\n", "ci en co")]
-#[case::port_in_a_list("net n = 1'b0 ~> [u.ci,\n  u.§\n", "ci en co")]
-#[case::setting_after_steps("inst w = MIX<AHEAD: 1>(u) {\n  §\n", "CLOCK TABLE LEVEL")]
-fn completion_knows_macros_and_steps(
+#[case::wire("x = TILE/TW§IN0\n", "```fasmpp\nTILE/TWIN0: Wire\n```")]
+#[case::pip(
+    "TILE/TWIN0 -> TA§P\n",
+    "PIP `TILE/TWIN0 -> TAP`\n\n```fasm\nTILE.TWIN0>TAP\n```"
+)]
+#[case::permanent_pip(
+    "PAD_SITE.Z -> TILE/PAD_OUT -> §TWIN0\n",
+    "PIP `TILE/PAD_OUT -> TWIN0` has no features, because it is a permanent connection"
+)]
+#[case::version_1_site(
+    "inst \"m\" MIX at MIX_SIT§E {\n}\n",
+    "Site `MIX_SITE` of type `MIX`, in tile `TILE` of type `KIND`"
+)]
+#[case::version_1_pip(
+    "net \"n\" {\n  pip TILE TWIN0 -> §MEET\n}\n",
+    "PIP `TILE TWIN0 -> MEET`\n\n```fasm\nTILE.TWIN0>MEET\n```"
+)]
+fn hover_tells_what_the_device_has(
+    #[values(TWO_TILE, SOURCE_FIRST)] fabric: Names,
+    #[case] marked: &str,
+    #[case] expected: &str,
+) {
+    let head = match marked.contains('"') {
+        true => HEAD_1,
+        false => HEAD,
+    };
+    let mut editor = Editor::on(&fabric);
+    let marked = match marked.contains("MIX_SIT§E") {
+        true => fabric.fill(&marked.replace("MIX_SIT§E", "§MIX_SITE")),
+        false => fabric.fill(marked),
+    };
+    let marked = format!("{}{marked}", fabric.fill(head));
+    let found = editor.ask_at("main.fasmpp", &marked, "textDocument/hover");
+    let value = found["contents"]["value"].as_str().unwrap();
+    let expected = fabric.fill(expected);
+    assert!(value.contains(&expected), "{expected} is not in {value}");
+    editor.stop();
+}
+
+const LIBRARY_NAMES: &str = "up down left right loc tile region bels wires pips bel wire pin name \
+                             kind str len div mod prohibit";
+
+/// The text with `marked` at its end does not parse, so the values come from the text before.
+/// After `...`, only the library and the device follow.
+#[rstest]
+#[case::name("x = §", "cell line none l one pad n word ...")]
+#[case::part_of_a_name("x = wo§", "word")]
+#[case::tile("x = TILE1§", "TILE1")]
+#[case::pin_of_a_cell("pad.§", "D Z")]
+#[case::pin_of_a_bel("PAD2.§", "D Z")]
+#[case::names_of_an_instance("one.§", "d mix q")]
+#[case::names_after_an_index("l.s[1].§", "d mix q")]
+#[case::end_of_a_list("m = pad.Z ~> [one.d,\n  one.m§", "mix")]
+#[case::wire("x = TILE1/ME§", "MEET")]
+#[case::next_step("m = TILE1/TWIN0 -> TWIN1 -> TA§", "TAP")]
+#[case::kind_of_bel("macro c(at: Bel<MI§", "MIX")]
+#[case::type_of_a_parameter(
+    "macro c(at: §",
+    "Int Bool Str Loc Bel Wire Pip Pin Net Macro Instance List"
+)]
+#[case::type_of_a_result("fn f() -> L§", "Loc List")]
+#[case::new_name("for §", "")]
+#[case::keyword_of_a_loop("for k §", "in")]
+#[case::name_in_a_loop("for k in 0..4 {\n  x[k] = §", "cell line none l one pad n word k ...")]
+#[case::setting("MIX3 {\n  §", "CLOCK TABLE LEVEL TABLE.LOW TABLE.HIGH for if")]
+#[case::part_of_a_setting("MIX3 {\n  TABLE.L§", "TABLE.LOW")]
+#[case::option(
+    "m = MIX3 {\n  CLOCK = §",
+    "RISING FALLING cell line none l one pad n word m ..."
+)]
+#[case::option_with_quotes("m = MIX3 {\n  LEVEL = \"1.§", "\"1.0\" \"1.8\"")]
+#[case::input_of_a_lut("m = MIX3 {\n  TABLE.LOW = I0 & I§", "I0 I1")]
+#[case::setting_of_a_parameter("macro c(at: Bel<MIX>) {\n  at {\n    C§", "CLOCK")]
+#[case::pin_of_a_parameter("macro c(at: Bel<PAD>) {\n  a = at.§", "D Z")]
+#[case::comment("# pad.§", "")]
+#[case::number("x = 1§", "")]
+fn completion_offers_what_fits(
     #[values(COLUMN, ROW)] fabric: Names,
     #[case] marked: &str,
     #[case] expected: &str,
 ) {
     let mut editor = Editor::on(&fabric);
-    let before = fabric.fill(&format!("{HEAD}{CELL}inst u = cell(MIX2)\n"));
+    let before = fabric.fill(&format!("{HEAD}{MACROS}"));
     editor.open("main.fasmpp", 1, &before);
     editor.diagnostics("main.fasmpp", Some(1));
-    let (text, position) = cursor(&format!("{before}{}", fabric.fill(marked)));
-    editor.change("main.fasmpp", 2, json!([{ "text": text }]));
-    let document = json!({ "uri": editor.uri("main.fasmpp") });
-    let params = json!({ "textDocument": document, "position": position });
-    let found = editor.ask("textDocument/completion", params).unwrap();
-    let labels: Vec<_> = (found["items"].as_array().unwrap().iter())
-        .map(|item| item["label"].as_str().unwrap())
-        .collect();
+    let marked = format!("{before}{}\n", fabric.fill(marked));
+    let found = editor.ask_after_change("main.fasmpp", &marked, "textDocument/completion");
+    let items = found["items"].as_array().map_or(&[][..], Vec::as_slice);
+    let labels = items.iter().map(|item| item["label"].as_str().unwrap());
+    let mut labels = labels.collect::<Vec<_>>();
     let expected = fabric.fill(expected);
-    assert_eq!(labels, expected.split(' ').collect::<Vec<_>>());
+    let names = match expected.strip_suffix(" ...") {
+        Some(names) => {
+            let library = labels.iter().position(|label| *label == "up").unwrap();
+            let functions = LIBRARY_NAMES.split_whitespace();
+            assert!(
+                labels
+                    .drain(library..)
+                    .zip(functions)
+                    .all(|(label, name)| label == name)
+            );
+            names
+        }
+        None => &expected,
+    };
+    assert_eq!(labels, names.split_whitespace().collect::<Vec<_>>());
     editor.stop();
 }
 
 #[rstest]
-#[case::other_spaces("inst mix   = MIX(MIX_SITE) {\n    CLOCK.RISING # é\n}\n")]
-#[case::already_formatted("inst mix = MIX(MIX_SITE)\n")]
-#[case::syntax_fault("inst   mix\n")]
-fn format_gives_the_text_of_the_writer(
-    #[values(TWO_TILE, SOURCE_FIRST)] fabric: Names,
-    #[case] statements: &str,
+#[case::by_its_own_name(COLUMN, "x = MIX§", "MIX0 MIX1 MIX2 MIX3 MIX4")]
+#[case::after_its_tile(ROW, "x = TILE2.§", "A `A.FF` M P")]
+fn completion_offers_the_bels(#[case] fabric: Names, #[case] marked: &str, #[case] expected: &str) {
+    let mut editor = Editor::on(&fabric);
+    let marked = fabric.fill(&format!(
+        "{HEAD}{marked}
+"
+    ));
+    let found = editor.ask_at("main.fasmpp", &marked, "textDocument/completion");
+    let items = found["items"].as_array().unwrap().iter();
+    let labels: Vec<_> = items.map(|item| item["label"].as_str().unwrap()).collect();
+    assert_eq!(labels, fabric.fill(expected).split(' ').collect::<Vec<_>>());
+    editor.stop();
+}
+
+#[rstest]
+#[case::name("x = w§ord", "word", "Str = \"é\"")]
+#[case::macro_name("x = no§ne", "none", "macro none(at: Bel<MIX>)")]
+#[case::library_function(
+    "x = pro§hibit",
+    "prohibit",
+    "prohibit(what: Bel | Wire | Pip | List<Bel | Wire | Pip>)"
+)]
+#[case::pin("x = pad.Z§", "Z", "output")]
+#[case::setting("PAD2 {}\nMIX2 {\n  CLO§CK", "CLOCK", "RISING, FALLING")]
+#[case::tile("x = TILE1§", "TILE1", "KIND1")]
+fn completion_tells_what_an_item_is(
+    #[values(COLUMN, ROW)] fabric: Names,
+    #[case] marked: &str,
+    #[case] label: &str,
+    #[case] detail: &str,
 ) {
     let mut editor = Editor::on(&fabric);
-    let text = fabric.fill(&format!("{HEAD}{statements}"));
-    let expected = match fasm::parse_design(&text) {
-        Ok(design) => design.to_string(),
-        Err(_) => text.clone(),
-    };
+    let before = fabric.fill(&format!("{HEAD}{MACROS}"));
+    editor.open("main.fasmpp", 1, &before);
+    let marked = format!("{before}{}\n", fabric.fill(marked));
+    let found = editor.ask_after_change("main.fasmpp", &marked, "textDocument/completion");
+    let mut items = found["items"].as_array().unwrap().iter();
+    let item = items
+        .find(|item| item["label"] == fabric.fill(label))
+        .unwrap();
+    let detail = detail.replace(
+        "KIND1",
+        fabric
+            .device()
+            .tile_type_name(fabric.device().tile(&fabric.fill("TILE1")).unwrap()),
+    );
+    assert_eq!(item["detail"], detail);
+    editor.stop();
+}
+
+#[rstest]
+#[case::site("inst \"x\" MIX at MIX_SITE§", "MIX_SITE")]
+#[case::pin(
+    "inst \"p\" PAD at PAD_SITE {\n}\nnet \"n\" {\n  outpin \"p\" §",
+    "D Z"
+)]
+#[case::other_place("inst \"x\" §", "")]
+fn completion_knows_version_1(
+    #[values(TWO_TILE, SOURCE_FIRST)] fabric: Names,
+    #[case] marked: &str,
+    #[case] expected: &str,
+) {
+    let mut editor = Editor::on(&fabric);
+    let marked = fabric.fill(&format!("{HEAD_1}{marked}\n"));
+    let found = editor.ask_at("main.fasmpp", &marked, "textDocument/completion");
+    let items = found["items"].as_array().map_or(&[][..], Vec::as_slice);
+    let labels = items.iter().map(|item| item["label"].as_str().unwrap());
+    let labels: Vec<_> = labels.collect();
+    assert_eq!(
+        labels,
+        fabric.fill(expected).split_whitespace().collect::<Vec<_>>()
+    );
+    editor.stop();
+}
+
+#[rstest]
+#[case::other_spaces(
+    HEAD,
+    "mix   = MIX_SITE  { CLOCK=RISING } # é\n",
+    "mix = MIX_SITE {\n  CLOCK = RISING\n} # é\n"
+)]
+#[case::already_formatted(HEAD, "mix = MIX_SITE {}\n", "mix = MIX_SITE {}\n")]
+#[case::syntax_fault(HEAD, "inst   mix\n", "inst   mix\n")]
+#[case::version_1(
+    HEAD_1,
+    "inst   \"m\" MIX at MIX_SITE {\n}\n",
+    "inst \"m\" MIX at MIX_SITE {\n}\n"
+)]
+fn format_gives_the_text_of_the_writer(
+    #[values(TWO_TILE, SOURCE_FIRST)] fabric: Names,
+    #[case] head: &str,
+    #[case] statements: &str,
+    #[case] formatted: &str,
+) {
+    let mut editor = Editor::on(&fabric);
+    let text = fabric.fill(&format!("{head}{statements}"));
+    let expected = fabric.fill(&format!("{head}{formatted}"));
     editor.open("main.fasmpp", 1, &text);
     let document = json!({ "uri": editor.uri("main.fasmpp") });
     let options = json!({ "tabSize": 2, "insertSpaces": true });
@@ -560,55 +782,53 @@ fn format_gives_the_text_of_the_writer(
     editor.stop();
 }
 
-/// Each token as its line, its column, its length and its type.
+/// Each token as its line, its column, its length and its type with the modifiers.
 fn highlighted(editor: &mut Editor, name: &str) -> Vec<(u64, u64, u64, String)> {
     let params = json!({ "textDocument": { "uri": editor.uri(name) } });
     let found = editor.ask("textDocument/semanticTokens/full", params);
-    let types = &editor.capabilities["semanticTokensProvider"]["legend"]["tokenTypes"];
+    let legend = &editor.capabilities["semanticTokensProvider"]["legend"];
+    let (types, modifiers) = (&legend["tokenTypes"], &legend["tokenModifiers"]);
     let numbers: Vec<u64> = serde_json::from_value(found.unwrap()["data"].take()).unwrap();
     let (mut line, mut column) = (0, 0);
     let tokens = numbers.chunks(5).map(|token| {
         column = if token[0] == 0 { column } else { 0 } + token[1];
         line += token[0];
-        let kind = types[token[3] as usize].as_str().unwrap().to_owned();
+        let mut kind = types[token[3] as usize].as_str().unwrap().to_owned();
+        for (bit, modifier) in modifiers.as_array().unwrap().iter().enumerate() {
+            if token[4] >> bit & 1 == 1 {
+                kind += &format!(".{}", modifier.as_str().unwrap());
+            }
+        }
         (line, column, token[2], kind)
     });
     tokens.collect()
 }
 
+/// The word of each token with its type and its modifiers.
+fn roles(editor: &mut Editor, name: &str, text: &str) -> String {
+    let tokens = highlighted(editor, name);
+    let lines: Vec<&str> = text.lines().collect();
+    let words = tokens.iter().map(|(line, column, length, kind)| {
+        let word: String = lines[*line as usize]
+            .chars()
+            .skip(*column as usize)
+            .take(*length as usize)
+            .collect();
+        format!("{word}:{kind}")
+    });
+    words.collect::<Vec<_>>().join(" ")
+}
+
 #[rstest]
 #[case::utf_16(
     &["utf-16"],
-    "A.B # é😀\ninst \"é😀\" MIX\n",
-    &[(0, 0, 3, "property"), (0, 4, 5, "comment"), (1, 0, 4, "keyword"), (1, 5, 5, "string"), (1, 11, 3, "type")]
+    "A.B # é😀\nd = \"é😀\" x\n",
+    &[(0, 0, 3, "property"), (0, 4, 5, "comment"), (1, 0, 1, "property"), (1, 2, 1, "operator"), (1, 4, 5, "string"), (1, 10, 1, "decorator")]
 )]
 #[case::utf_8(
     &["utf-8"],
-    "A.B # é😀\ninst \"é😀\" MIX\n",
-    &[(0, 0, 3, "property"), (0, 4, 8, "comment"), (1, 0, 4, "keyword"), (1, 5, 8, "string"), (1, 14, 3, "type")]
-)]
-#[case::syntax_fault(
-    &["utf-16"],
-    "fasmpp 2\nT/W -> ->\n\n  A: B\ninst u = m<2, up: 1>([X0,\n  X1",
-    &[
-        (0, 0, 6, "keyword"),
-        (0, 7, 1, "number"),
-        (1, 0, 1, "namespace"),
-        (1, 2, 1, "function"),
-        (1, 4, 2, "operator"),
-        (1, 7, 2, "operator"),
-        (3, 2, 1, "property"),
-        (3, 5, 1, "enumMember"),
-        (4, 0, 4, "keyword"),
-        (4, 5, 1, "string"),
-        (4, 7, 1, "operator"),
-        (4, 9, 1, "type"),
-        (4, 11, 1, "number"),
-        (4, 14, 2, "keyword"),
-        (4, 18, 1, "number"),
-        (4, 22, 2, "variable"),
-        (5, 2, 2, "variable"),
-    ]
+    "A.B # é😀\nd = \"é😀\" x\n",
+    &[(0, 0, 3, "property"), (0, 4, 8, "comment"), (1, 0, 1, "property"), (1, 2, 1, "operator"), (1, 4, 8, "string"), (1, 13, 1, "decorator")]
 )]
 fn highlighting_is_of_the_last_text(
     #[values(None, Some(TWO_TILE))] fabric: Option<Names>,
@@ -627,6 +847,58 @@ fn highlighting_is_of_the_last_text(
     editor.stop();
 }
 
+/// The words have the same roles with and without a device.
+#[rstest]
+#[case::macro_and_function(
+    "macro m<N: Int>(at: Bel<MIX>) {\nx = at { CLOCK = RISING }\n}\nfn f(n: Int) -> Int {\nreturn n + 1\n}\n",
+    "macro:keyword m:macro N:parameter Int:type at:parameter Bel:type MIX:type \
+     x:variable.cell =:operator at:parameter CLOCK:property =:operator RISING:enumMember \
+     fn:keyword f:function n:parameter Int:type ->:operator Int:type return:keyword \
+     n:parameter +:operator 1:number"
+)]
+#[case::uses(
+    "import \"l\" as lib\nmacro m(at: Bel) {\n}\nu = m(TILE1.MIX)\nk = up(u.x, 3)\nn = lib.y.Z ~> u.d\nif k == true {\n}\n",
+    "import:keyword \"l\":string as:keyword lib:variable macro:keyword m:macro at:parameter \
+     Bel:type u:variable.instance =:operator m:macro TILE1:namespace MIX:struct k:variable \
+     =:operator up:function.defaultLibrary u:variable.instance x:property 3:number \
+     n:variable.net =:operator lib:variable y:property Z:property ~>:keyword.gap \
+     u:variable.instance d:property if:keyword k:variable ==:operator true:keyword"
+)]
+#[case::links_and_wires(
+    "TILE1/TWIN0 -> TAP ~> TILE1/MEET # é\n1'b0 ~> TILE1/TAP\n",
+    "TILE1:namespace TWIN0:property.wire ->:operator.link TAP:property.wire ~>:keyword.gap \
+     TILE1:namespace MEET:property.wire #_é:comment 1'b0:number ~>:keyword.gap TILE1:namespace \
+     TAP:property.wire"
+)]
+#[case::feature_and_annotation(
+    "TILE1.MUX.A[3] = 1 { cell = \"q\" }\n",
+    "TILE1:namespace MUX:property A:property 3:number =:operator 1:number cell:decorator \
+     =:operator \"q\":string"
+)]
+#[case::faults_beside_right_lines(
+    "x = = (3\nmacro m( {\ny = k(\n}\nn = TILE1/A ->\nfor i in {\nz[i] = 1\n}\n\"open\n",
+    "x:variable =:operator =:operator 3:number macro:keyword m:macro y:variable =:operator \
+     k:macro n:variable.net =:operator TILE1:namespace A:property.wire ->:operator.link \
+     for:keyword i:variable in:keyword z:variable i:variable =:operator 1:number \"open:string"
+)]
+fn each_word_has_its_role(
+    #[values(COLUMN, ROW)] fabric: Names,
+    #[values(false, true)] has_device: bool,
+    #[case] statements: &str,
+    #[case] expected: &str,
+) {
+    let device = has_device.then(|| fabric.device());
+    let mut editor = Editor::start(device, &["utf-16"]);
+    let text = fabric.fill(&format!("{HEAD}{statements}"));
+    editor.open("main.fasmpp", 1, &text);
+    let found = roles(&mut editor, "main.fasmpp", &text).replace("# é", "#_é");
+    let head = fabric
+        .fill("fasmpp:keyword 2:number design:keyword d:variable for:keyword \"PART\":string");
+    let found = found.strip_prefix(&head).unwrap().trim_start();
+    assert_eq!(found, fabric.fill(expected));
+    editor.stop();
+}
+
 #[rstest]
 fn without_a_device_there_are_syntax_faults_and_definitions(
     #[values(TWO_TILE, SOURCE_FIRST)] fabric: Names,
@@ -640,18 +912,21 @@ fn without_a_device_there_are_syntax_faults_and_definitions(
     };
     assert_eq!(log.method, "window/logMessage");
     assert!(log.params["message"].as_str().unwrap().contains("--chipdb"));
-    editor.open("fault.fasmpp", 1, "fasmpp 2\nnet\n");
+    editor.open("fault.fasmpp", 1, "fasmpp 2\ndesign d for \"P\"\nnet =\n");
     assert_eq!(
         codes(&editor.diagnostics("fault.fasmpp", Some(1))),
         ["syntax"]
     );
-    let marked = fabric.fill(&format!("{HEAD}{}{}", mix("NONE: 1"), net("outpin §mix.O")));
-    let found = editor.ask_at("main.fasmpp", &marked, "textDocument/definition");
+    let marked = fabric.fill(&format!(
+        "{HEAD}mix = MIX_SITE {{ NONE = 1 }}\nx = §mix.O\n"
+    ));
+    editor.open("main.fasmpp", 1, &marked.replace('§', ""));
+    assert!(editor.diagnostics("main.fasmpp", Some(1)).is_empty());
+    let found = editor.ask_after_change("main.fasmpp", &marked, "textDocument/definition");
     assert_eq!(
         found["range"]["start"],
-        json!({ "line": 2, "character": 5 })
+        json!({ "line": 3, "character": 0 })
     );
-    assert!(editor.diagnostics("main.fasmpp", Some(1)).is_empty());
     editor.stop();
 }
 
@@ -692,7 +967,7 @@ fn an_editor_that_leaves_stops_the_server(#[case] says_exit: bool) {
 #[rstest]
 fn a_link_and_its_file_can_both_be_open(#[values(TWO_TILE, SOURCE_FIRST)] fabric: Names) {
     let editor = Editor::on(&fabric);
-    let text = fabric.fill(&format!("{HEAD}{}", mix("CLOCK: BLUE")));
+    let text = fabric.fill(&format!("{HEAD}{WRONG}"));
     fs::write(editor.path("main.fasmpp"), &text).unwrap();
     symlink(editor.path("main.fasmpp"), editor.path("link.fasmpp")).unwrap();
     for name in ["main.fasmpp", "link.fasmpp"] {

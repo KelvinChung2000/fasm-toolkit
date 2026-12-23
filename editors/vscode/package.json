@@ -24,6 +24,15 @@
         "configuration": "./language-configuration.json"
       }
     ],
+    "semanticTokenModifiers": [
+      { "id": "cell", "description": "Name of a configured Bel." },
+      { "id": "net", "description": "Name of a net." },
+      { "id": "instance", "description": "Name of a macro call." },
+      { "id": "wire", "description": "Wire of a tile." },
+      { "id": "pin", "description": "Pin of a Bel." },
+      { "id": "link", "description": "Link `->` of a written path." },
+      { "id": "gap", "description": "Link `~>` that is not routed yet." }
+    ],
     "configurationDefaults": {
       "[fasmpp]": {
         "editor.semanticHighlighting.enabled": true
@@ -41,7 +50,7 @@
         "fasm-toolkit.chipdb": {
           "type": "string",
           "default": "",
-          "description": "Path of the nextpnr-himbaechel chip database. A relative path is from the workspace folder. Without it, designs are not checked against a device."
+          "description": "Path of the nextpnr-himbaechel chip database. A relative path is from the workspace folder. Without it, there is no evaluation, hover or completion."
         }
       }
     }

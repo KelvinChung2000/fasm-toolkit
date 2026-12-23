@@ -7,6 +7,9 @@ use ls_types::{Diagnostic, DiagnosticRelatedInformation, DiagnosticSeverity, Num
 use std::ops::Range;
 use std::path::PathBuf;
 
+/// The most calls that a diagnostic names. A deep recursion has many more.
+const MOST_CALLS: usize = 16;
+
 /// A diagnostic and the path of its file without links.
 pub(crate) type Found = (PathBuf, Diagnostic);
 
@@ -64,7 +67,7 @@ impl Client<'_> {
         }
     }
 
-    fn copy(self, tree: &Tree, via: &Via) -> DiagnosticRelatedInformation {
+    fn call(self, tree: &Tree, via: &Via) -> DiagnosticRelatedInformation {
         let Source { path, text } = tree.source(via.file.as_deref());
         let bytes = place(text, via.line, None);
         DiagnosticRelatedInformation {
@@ -72,7 +75,7 @@ impl Client<'_> {
                 uri(path, self.open),
                 text.range(&bytes, self.encoding),
             ),
-            message: format!("this copy, `{}`, has the fault", via.copy),
+            message: format!("this call, `{}`, has the fault", via.copy),
         }
     }
 
@@ -86,10 +89,10 @@ impl Client<'_> {
         let location = found.location.as_ref().unwrap_or(&nowhere);
         let Source { path, text } = tree.source(location.file.as_deref());
         let bytes = place(text, location.line, location.bytes.as_ref());
-        let copies = location.via.iter().map(|via| self.copy(tree, via));
+        let calls = location.via.iter().take(MOST_CALLS);
+        let calls: Vec<_> = calls.map(|via| self.call(tree, via)).collect();
         let diagnostic = Diagnostic {
-            related_information: Some(copies.collect())
-                .filter(|copies: &Vec<_>| !copies.is_empty()),
+            related_information: (!calls.is_empty()).then_some(calls),
             ..self.diagnostic(text, &bytes, found.fault.code(), found.to_string())
         };
         (path.clone(), diagnostic)

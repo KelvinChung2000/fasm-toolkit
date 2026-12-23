@@ -1,10 +1,12 @@
-use crate::files::{Document, Documents, new_path, uri};
+use crate::files::{Document, Documents, is_program, new_path};
 use crate::highlight::{highlight, options};
 use crate::look_up::Place;
 use crate::text::{Difference, Encoding, Text};
-use crate::tree::{Part, Tree};
-use crate::worker::{Event, Worker};
+use crate::tree::Tree;
+use crate::worker::{Checker, Event, Loader};
 use crossbeam_channel::{Sender, select_biased, unbounded};
+use fasm::FileId;
+use fasm::language::parse_program;
 use fasm_device::Device;
 use ls_types::notification::{
     Cancel, DidChangeTextDocument, DidCloseTextDocument, DidOpenTextDocument, Exit, LogMessage,
@@ -78,7 +80,10 @@ struct Server<'c> {
 /// The one edit that gives `text` the form that `format` writes, unless it has that form or has
 /// a fault.
 fn format(text: &Text, encoding: Encoding) -> Option<TextEdit> {
-    let new = fasm::parse_design(text.as_ref()).ok()?.to_string();
+    let new = match is_program(text.as_ref()) {
+        true => parse_program(text.as_ref(), FileId::MAIN).ok()?.to_string(),
+        false => fasm::parse_design(text.as_ref()).ok()?.to_string(),
+    };
     let difference = Difference::between(text.as_ref(), &new);
     (!difference.is_empty()).then(|| TextEdit {
         range: text.range(&difference.old, encoding),
@@ -97,7 +102,7 @@ impl Server<'_> {
         self.send(Response::new_err(id, code, message))
     }
 
-    /// Gives the open documents to the worker after a change.
+    /// Gives the open documents to the loader after a change.
     fn check(&self) -> Result<(), ServerError> {
         let open = self.open.clone();
         self.jobs.send(open).map_err(|_| ServerError::Failed)
@@ -190,36 +195,40 @@ impl Server<'_> {
                 return self.refuse(request.id, ErrorCode::InvalidParams as i32, text);
             }
         };
-        let Some(path) = self.paths.get(&uri) else {
+        let Some(path) = self.paths.get(&uri).cloned() else {
             let text = format!("`{}` is not open. Open it first", uri.as_str());
             return self.refuse(request.id, ErrorCode::InvalidParams as i32, text);
         };
+        let encoding = self.encoding;
         match request.method.as_str() {
-            Formatting::METHOD => self.find(request.id, path, |text, encoding| {
+            Formatting::METHOD => self.find(request.id, &path, move |text| {
                 serde_json::to_value(Vec::from_iter(format(text, encoding)))
             }),
-            SemanticTokensFullRequest::METHOD => self.find(request.id, path, |text, encoding| {
-                serde_json::to_value(highlight(text, encoding))
-            }),
+            SemanticTokensFullRequest::METHOD => {
+                let device = self.device.clone();
+                self.find(request.id, &path, move |text| {
+                    serde_json::to_value(highlight(text, encoding, device.as_deref()))
+                });
+            }
             _ => {
                 self.waiting.push((path.clone(), request));
-                return self.answer_waiting(&path.clone());
+                self.answer_waiting(&path)?;
             }
         }
         Ok(())
     }
 
-    /// Answers with what `find` makes of the text alone, without a wait for the worker.
+    /// Answers with what `find` makes of the text, in a thread that nothing waits for.
     fn find(
         &self,
         id: RequestId,
         path: &Path,
-        find: fn(&Text, Encoding) -> serde_json::Result<serde_json::Value>,
+        find: impl FnOnce(&Text) -> serde_json::Result<serde_json::Value> + Send + 'static,
     ) {
         let (path, text) = (path.to_owned(), self.open[path].text.clone());
-        let (encoding, answers) = (self.encoding, self.answers.clone());
+        let answers = self.answers.clone();
         thread::spawn(move || {
-            let result = find(&text, encoding);
+            let result = find(&text);
             let answer = Answer {
                 id,
                 path,
@@ -252,9 +261,8 @@ impl Server<'_> {
             .extract_if(.., |(waiting, _)| waiting == path)
             .collect();
         for (_, Request { id, method, params }) in ready {
-            let params: TextDocumentPositionParams = serde_json::from_value(params)?;
-            let answer = self.look_up(path, &method, params)?;
-            self.send(Response::new_ok(id, answer))?;
+            let params = serde_json::from_value(params)?;
+            self.look_up(path, id, method, params)?;
         }
         Ok(())
     }
@@ -262,41 +270,33 @@ impl Server<'_> {
     fn look_up(
         &self,
         path: &Path,
-        method: &str,
+        id: RequestId,
+        method: String,
         params: TextDocumentPositionParams,
-    ) -> Result<serde_json::Value, ServerError> {
-        let (Some(document), Some(Some(tree))) = (self.open.get(path), self.trees.get(path)) else {
-            return Ok(serde_json::Value::Null);
+    ) -> Result<(), ServerError> {
+        let Some(document) = self.open.get(path) else {
+            return self.send(Response::new_ok(id, serde_json::Value::Null));
         };
         let place = Place {
-            text: &document.text,
+            text: document.text.clone(),
             position: params.position,
             encoding: self.encoding,
-            tree,
+            tree: self.trees.get(path).cloned().flatten(),
+            path: path.to_owned(),
+            open: self.open.clone(),
         };
-        let device = self.device.as_deref();
-        Ok(match method {
-            GotoDefinition::METHOD => {
-                serde_json::to_value(place.definition().map(|part| self.location(&part)))?
+        let device = self.device.clone();
+        self.find(id, path, move |_| {
+            let device = device.as_deref();
+            match method.as_str() {
+                GotoDefinition::METHOD => serde_json::to_value(place.definition(device)),
+                HoverRequest::METHOD => {
+                    serde_json::to_value(device.and_then(|device| place.hover(device)))
+                }
+                _ => serde_json::to_value(device.and_then(|device| place.completions(device))),
             }
-            HoverRequest::METHOD => {
-                serde_json::to_value(device.and_then(|device| place.hover(device)))?
-            }
-            _ => serde_json::to_value(device.and_then(|device| place.completions(device)))?,
-        })
-    }
-
-    /// Where `part` is in the text that the editor has now.
-    fn location(&self, part: &Part<'_>) -> ls_types::Location {
-        let read = &part.source.text;
-        let open = self.open.get(&part.source.path);
-        let now = open.map_or(read, |open| &open.text);
-        let difference = Difference::between(read.as_ref(), now.as_ref());
-        let bytes = difference.to_new(part.bytes.start)..difference.to_new(part.bytes.end);
-        ls_types::Location::new(
-            uri(&part.source.path, &self.open),
-            now.range(&bytes, self.encoding),
-        )
+        });
+        Ok(())
     }
 
     fn event(&mut self, event: Event) -> Result<(), ServerError> {
@@ -362,16 +362,24 @@ pub fn run(connection: &Connection, device: Option<Arc<Device>>) -> Result<(), S
         ..InitializeResult::default()
     };
     connection.initialize_finish(id, serde_json::to_value(result)?)?;
-    let (jobs, worker_jobs) = unbounded();
-    let (worker_events, events) = unbounded();
+    let (jobs, all_jobs) = unbounded();
+    let (loaded, all_loaded) = unbounded();
+    let (found, events) = unbounded();
     let (answers, all_answers) = unbounded();
-    let worker = Worker {
+    let loader = Loader {
+        encoding,
+        jobs: all_jobs,
+        events: found.clone(),
+        loaded,
+    };
+    thread::spawn(move || loader.run());
+    let checker = Checker {
         device: device.clone(),
         encoding,
-        jobs: worker_jobs,
-        events: worker_events,
+        jobs: all_loaded,
+        events: found,
     };
-    thread::spawn(move || worker.run());
+    thread::spawn(move || checker.run());
     let mut server = Server {
         client: &connection.sender,
         device,
