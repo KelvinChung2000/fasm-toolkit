@@ -2,7 +2,7 @@ use crate::convert::{LineTypes, Members, read_feature, tuple};
 use crate::design::DesignTypes;
 use fasm_device::{
     ChipDbError, Device, DeviceError, Footprint, LoadError, Lut, NodeId, PinDirection, PipId,
-    PipKind, PipName, Setting, SettingKind, SiteId, Target, TileId, Unsupported, WireId,
+    PipKind, Setting, SettingKind, SiteId, Target, TileId, Unsupported, WireId,
 };
 use pyo3::intern;
 use pyo3::prelude::*;
@@ -74,7 +74,6 @@ pub struct DeviceTypes<'py> {
     tile_feature: Bound<'py, PyAny>,
     site_feature: Bound<'py, PyAny>,
     site_pin: Bound<'py, PyAny>,
-    pip_name: Bound<'py, PyAny>,
     kinds: Members<PipKind>,
     directions: Members<PinDirection>,
     port_wire: Bound<'py, PyAny>,
@@ -89,16 +88,11 @@ impl<'py> DeviceTypes<'py> {
             tile_feature: device.getattr(intern!(py, "TileFeature"))?,
             site_feature: device.getattr(intern!(py, "SiteFeature"))?,
             site_pin: device.getattr(intern!(py, "SitePin"))?,
-            pip_name: device.getattr(intern!(py, "PipName"))?,
             kinds: pip_kinds(&device)?,
             directions: pin_directions(&device)?,
             port_wire: device.getattr(intern!(py, "PortWire"))?,
             footprint: device.getattr(intern!(py, "Footprint"))?,
         })
-    }
-
-    pub fn pip_name(&self, name: &PipName) -> PyResult<Bound<'py, PyAny>> {
-        (self.pip_name).call1((&name.tile, &name.source, &name.destination))
     }
 
     pub fn footprint(&self, footprint: &Footprint) -> PyResult<Bound<'py, PyAny>> {
@@ -190,7 +184,7 @@ fn raw_pips(py: Python<'_>, pips: Vec<PipId>) -> PyResult<Bound<'_, PyTuple>> {
     PyTuple::new(py, pips.into_iter().map(PipId::raw))
 }
 
-fn node_id(raw: u64) -> NodeId {
+pub fn node_id(raw: u64) -> NodeId {
     NodeId(WireId::from_raw(raw))
 }
 
@@ -276,7 +270,7 @@ impl PyDevice {
 
     /// Return the tile and wires that name ``pip``.
     fn pip_name<'py>(&self, py: Python<'py>, pip: u64) -> PyResult<Bound<'py, PyAny>> {
-        DeviceTypes::load(py)?.pip_name(&self.device.pip_name(PipId::from_raw(pip)))
+        DesignTypes::load(py)?.pip_name(&self.device.pip_name(PipId::from_raw(pip)))
     }
 
     /// Return the site pins on ``node``.

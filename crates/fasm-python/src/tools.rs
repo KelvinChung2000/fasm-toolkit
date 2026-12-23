@@ -1,13 +1,13 @@
 use crate::convert::{Members, read_line, tuple};
 use crate::design::DesignTypes;
-use crate::device::{DeviceTypes, PyDevice, UnknownNameError, device_error};
+use crate::device::{DeviceTypes, PyDevice, UnknownNameError, device_error, node_id};
 use crate::{FasmSyntaxError, FasmValidationError, load_error};
 use fasm::Design;
 use fasm::language::{Expression, LoadedProgram, parse_expression};
 use fasm_device::{
-    DesignError, Device, Hdl, LiftError, LiftWarning, NodeId, Occupancy, PipId, ReadError, Renamed,
-    RouteOptions, RouteSearch, SiteId, Unroutable, WireId, anchors, compile, footprint, lift,
-    load_design, occupy, route, stub, upgrade, write_design,
+    DesignError, Device, Hdl, LiftError, LiftWarning, Occupancy, PipId, ReadError, Renamed,
+    RouteOptions, RouteSearch, SiteId, Unroutable, anchors, compile, footprint, lift, load_design,
+    occupy, route, stub, upgrade, write_design,
 };
 use pyo3::intern;
 use pyo3::prelude::*;
@@ -41,8 +41,7 @@ fn design_error(py: Python<'_>, error: &DesignError) -> PyResult<PyErr> {
     let compiler = py.import(intern!(py, "fasm_toolkit.compiler"))?;
     let diagnostic = compiler.getattr(intern!(py, "Diagnostic"))?;
     let via_type = compiler.getattr(intern!(py, "Via"))?;
-    let types = DeviceTypes::load(py)?;
-    let designs = DesignTypes::load(py)?;
+    let types = DesignTypes::load(py)?;
     let diagnostics = tuple(py, &error.diagnostics, |found| {
         let suggestions = found.fault.suggestions();
         let suggestions = tuple(py, suggestions, |name| types.pip_name(name))?;
@@ -54,16 +53,19 @@ fn design_error(py: Python<'_>, error: &DesignError) -> PyResult<PyErr> {
             via_type.call1((&via.call, via.line, &via.file))
         })?;
         let code = found.fault.code();
-        let version = designs.versions.member(py, found.fault.version());
+        let version = types.versions.member(py, found.fault.version());
         diagnostic.call1((message, found.line(), code, suggestions, file, via, version))
     })?;
     let error = compiler.getattr(intern!(py, "DesignError"))?;
     Ok(PyErr::from_value(error.call1((diagnostics,))?))
 }
 
+fn checked<T>(py: Python<'_>, result: Result<T, DesignError>) -> PyResult<T> {
+    result.or_else(|error| Err(design_error(py, &error)?))
+}
+
 fn compiled(py: Python<'_>, design: &Design, device: &Device) -> PyResult<Vec<fasm::Line>> {
-    let compiled = py.detach(|| compile(design, device));
-    compiled.or_else(|error| Err(design_error(py, &error)?))
+    checked(py, py.detach(|| compile(design, device)))
 }
 
 fn read_design(py: Python<'_>, path: &Path, device: &Device) -> PyResult<Design> {
@@ -100,7 +102,7 @@ pub fn write_flat_design(
     let design = DesignTypes::load(py)?.read_design(design)?;
     let device = &device.get().device;
     let written = py.detach(|| write_design(&design, device));
-    let written = written.or_else(|error| Err(design_error(py, &error)?))?;
+    let written = checked(py, written)?;
     let renamed = written.renamed.into_iter();
     let renamed = renamed.map(|Renamed { name, new_name, .. }| (name, new_name));
     Ok((written.text, renamed.collect()))
@@ -146,7 +148,7 @@ pub fn route_design<'py>(
     let design = types.read_design(design)?;
     let device = &device.get().device;
     let routed = py.detach(|| route(&design, device, &RouteOptions { nets }));
-    types.design(&routed.or_else(|error| Err(design_error(py, &error)?))?)
+    types.design(&checked(py, routed)?)
 }
 
 /// The program at `path` and what the user names in it.
@@ -187,8 +189,8 @@ pub fn find_anchors<'py>(
     let source = Source::read(py, &path, &[macro_])?;
     let device = &device.get().device;
     let sites = py.detach(|| anchors(&source.program, &source.macros[0], device));
-    let sites = sites.or_else(|error| Err(design_error(py, &error)?))?;
-    PyTuple::new(py, sites.into_iter().map(|site| site.0))
+    let sites = checked(py, sites)?.into_iter();
+    PyTuple::new(py, sites.map(|site| site.0))
 }
 
 /// Return what a macro uses of a device at one Bel.
@@ -204,7 +206,7 @@ pub fn find_footprint<'py>(
     let source = Source::read(py, &path, &[macro_])?;
     let device = &device.get().device;
     let found = py.detach(|| footprint(&source.program, &source.macros[0], SiteId(bel), device));
-    DeviceTypes::load(py)?.footprint(&found.or_else(|error| Err(design_error(py, &error)?))?)
+    DeviceTypes::load(py)?.footprint(&checked(py, found)?)
 }
 
 /// Return the text of one black box for each macro.
@@ -228,7 +230,7 @@ pub fn write_stub(
     let source = Source::read(py, &path, &macros)?;
     let device = &device.get().device;
     let text = py.detach(|| stub(&source.program, &source.macros, device, hdl));
-    text.or_else(|error| Err(design_error(py, &error)?))
+    checked(py, text)
 }
 
 /// Return the version 2 form of a design.
@@ -243,7 +245,7 @@ pub fn upgrade_design<'py>(
     let design = types.read_design(design)?;
     let device = &device.get().device;
     let upgraded = py.detach(|| upgrade(&design, device));
-    types.design(&upgraded.or_else(|error| Err(design_error(py, &error)?))?)
+    types.design(&checked(py, upgraded)?)
 }
 
 /// What a design uses of a device.
@@ -308,8 +310,7 @@ impl PyOccupancy {
 
     /// Whether a ``prohibit`` keeps ``node`` free.
     fn is_prohibited(&self, node: u64) -> bool {
-        let node = NodeId(WireId::from_raw(node));
-        self.cell.borrow_dependent().is_prohibited(node)
+        self.cell.borrow_dependent().is_prohibited(node_id(node))
     }
 
     /// Whether a ``prohibit`` keeps ``site`` free.
@@ -333,7 +334,7 @@ pub fn occupy_design(
     let cell = py.detach(|| OccupancyCell::try_new(owner, |device| occupy(&design, device)));
     Ok(PyOccupancy {
         device: device.clone().unbind(),
-        cell: Arc::new(cell.or_else(|error| Err(design_error(py, &error)?))?),
+        cell: Arc::new(checked(py, cell)?),
     })
 }
 
@@ -368,7 +369,7 @@ pub fn find_routes(
     occupancy: &Bound<'_, PyOccupancy>,
     max_pips: usize,
 ) -> PyResult<PyRoutes> {
-    let [source, sink] = [source, sink].map(|node| NodeId(WireId::from_raw(node)));
+    let [source, sink] = [source, sink].map(node_id);
     let cell = RoutesCell::try_new(occupancy.get().cell.clone(), |cell| {
         let search = RouteSearch::new(source, sink, cell.borrow_dependent(), max_pips)?;
         let routes: Box<dyn Iterator<Item = Vec<PipId>> + Send + '_> = Box::new(search.routes());

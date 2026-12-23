@@ -161,7 +161,7 @@ impl<'py> DesignTypes<'py> {
         }
     }
 
-    fn pip_name(&self, pip: &PipName) -> PyResult<Bound<'py, PyAny>> {
+    pub fn pip_name(&self, pip: &PipName) -> PyResult<Bound<'py, PyAny>> {
         (self.pip_name).call1((&pip.tile, &pip.source, &pip.destination))
     }
 
