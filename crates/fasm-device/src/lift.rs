@@ -1,15 +1,19 @@
-use crate::compile::PART_ANNOTATION;
+use crate::compile::{PART_ANNOTATION, check_nets};
+use crate::flat::{Driver, FlatNet};
+use crate::placement::Placed;
 use crate::repr::Repr;
+use crate::route_writer::routes;
+use crate::settings::Settings;
 use crate::{
     DesignError, Device, DeviceError, NodeId, PinDirection, PipId, SiteId, SitePin, Target,
-    Unsupported, upgrade,
+    Unsupported, WireId,
 };
 use fasm::{
     Annotation, Constant, Design, Header, Instance, InstanceStatement, Item, Line, Net,
     NetStatement, NetStatementKind, Pin, SetFeature, Version,
 };
 use indexmap::IndexMap;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use thiserror::Error;
 
 const NET_COMMENT: &str = " routing for net ";
@@ -30,7 +34,10 @@ pub enum LiftError {
     WrongPart { stamped: String, wanted: String },
     #[error(transparent)]
     Device(#[from] DeviceError),
-    #[error("the lifted design does not compile. Lift it to version 1 to see it.\n{0}")]
+    #[error(
+        "the lifted design does not compile. Correct these faults in the FASM, or pass the chip \
+         database that it was written for.\n{0}"
+    )]
     Design(#[from] DesignError),
 }
 
@@ -50,8 +57,21 @@ pub struct Lifted {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum Source {
-    Pin(SitePin),
+    Pin {
+        site: SiteId,
+        wire: WireId,
+        pin: Pin,
+    },
     Constant(Constant),
+}
+
+impl Source {
+    fn label(&self) -> String {
+        match self {
+            Self::Pin { pin, .. } => format!("{}.{}", pin.instance, pin.name),
+            Self::Constant(constant) => constant.keyword().to_owned(),
+        }
+    }
 }
 
 /// PIPs that one driver reaches. `nodes` starts at the driver.
@@ -61,12 +81,43 @@ struct Piece {
     pips: Vec<PipId>,
 }
 
+/// A net that lists its PIPs.
+struct LiftedNet {
+    name: String,
+    source: Source,
+    sinks: Vec<Pin>,
+    pips: Vec<PipId>,
+}
+
+impl LiftedNet {
+    fn flat(&self) -> FlatNet<'_> {
+        fn unplaced<T>(part: T) -> Placed<'static, T> {
+            Placed { part, span: None }
+        }
+        let driver = match &self.source {
+            Source::Pin { wire, pin, .. } => Driver::Pin {
+                pin,
+                wire: Some(*wire),
+            },
+            Source::Constant(constant) => Driver::Constant(*constant),
+        };
+        FlatNet {
+            name: &self.name,
+            driver: unplaced(driver),
+            sinks: self.sinks.iter().map(unplaced).collect(),
+            pips: self.pips.iter().copied().map(unplaced).collect(),
+            loose_wires: Vec::new(),
+            incomplete: false,
+        }
+    }
+}
+
 struct Lifter<'d> {
     device: &'d Device,
-    features: HashMap<SiteId, Vec<Line>>,
+    /// The features of each site that the design uses, by their names in the site.
+    cells: BTreeMap<SiteId, Vec<Line>>,
     plain: Vec<Line>,
-    nets: Vec<Net>,
-    used: HashSet<SiteId>,
+    nets: Vec<LiftedNet>,
     warnings: Vec<LiftWarning>,
 }
 
@@ -81,7 +132,7 @@ impl Lifter<'_> {
                     set_feature: Some(feature.renamed(found.name)),
                     ..line
                 };
-                self.features.entry(found.site).or_default().push(placed);
+                self.cells.entry(found.site).or_default().push(placed);
             }
         }
     }
@@ -141,7 +192,11 @@ impl Lifter<'_> {
         let wire = self.device.pin(pin.site, &pin.name)?;
         Ok(Some(match self.device.tie_off(wire) {
             Some(constant) => Source::Constant(constant),
-            None => Source::Pin(pin),
+            None => Source::Pin {
+                site: pin.site,
+                wire,
+                pin: self.pin(&pin),
+            },
         }))
     }
 
@@ -206,18 +261,10 @@ impl Lifter<'_> {
         Ok(pieces)
     }
 
-    fn pin(&mut self, pin: &SitePin) -> Pin {
-        self.used.insert(pin.site);
+    fn pin(&self, pin: &SitePin) -> Pin {
         Pin {
             instance: self.device.site_name(pin.site).to_owned(),
             name: pin.name.clone(),
-        }
-    }
-
-    fn label(&self, source: &Source) -> String {
-        match source {
-            Source::Constant(constant) => constant.keyword().to_owned(),
-            Source::Pin(pin) => format!("{}.{}", self.device.site_name(pin.site), pin.name),
         }
     }
 
@@ -262,9 +309,9 @@ impl Lifter<'_> {
         for (source, pieces) in groups {
             let name = match is_only {
                 true => name.to_owned(),
-                false => format!("{name}@{}", self.label(&source)),
+                false => format!("{name}@{}", source.label()),
             };
-            let net = self.driven_net(name, &source, &pieces, &through);
+            let net = self.driven_net(name, source, &pieces, &through);
             self.nets.push(net);
         }
         Ok(())
@@ -275,58 +322,78 @@ impl Lifter<'_> {
     fn driven_net(
         &mut self,
         name: String,
-        source: &Source,
+        source: Source,
         pieces: &[Piece],
         through: &HashSet<SiteId>,
-    ) -> Net {
+    ) -> LiftedNet {
         let device = self.device;
         let is_sink =
             |pin: &SitePin| pin.direction == PinDirection::Input && !through.contains(&pin.site);
         let sinks: Vec<_> = (pieces.iter().flat_map(|piece| &piece.nodes))
             .flat_map(|&node| device.pins(node))
             .filter(is_sink)
-            .map(|pin| self.pin(&pin))
             .collect();
-        let (constant, outpin) = match source {
-            Source::Constant(constant) => (Some(*constant), None),
-            Source::Pin(pin) => (None, Some(self.pin(pin))),
+        let driver = match source {
+            Source::Pin { site, .. } => Some(site),
+            Source::Constant(_) => None,
         };
-        let pips = (pieces.iter().flat_map(|piece| &piece.pips))
-            .map(|&pip| NetStatementKind::Pip(device.pip_name(pip)));
-        let statements = (outpin.into_iter().map(NetStatementKind::Outpin))
-            .chain(sinks.into_iter().map(NetStatementKind::Inpin))
-            .chain(pips)
-            .map(|kind| NetStatement {
-                kind: Some(kind),
-                comment: None,
-                span: None,
-            });
-        Net {
+        for site in driver.into_iter().chain(sinks.iter().map(|pin| pin.site)) {
+            self.cells.entry(site).or_default();
+        }
+        LiftedNet {
             name,
-            constant,
-            comment: None,
-            statements: statements.collect(),
-            closing_comment: None,
-            span: None,
+            source,
+            sinks: sinks.iter().map(|pin| self.pin(pin)).collect(),
+            pips: (pieces.iter().flat_map(|piece| &piece.pips))
+                .copied()
+                .collect(),
         }
     }
+}
 
-    /// The instance on `site`. It takes the features of the site.
-    fn instance(&mut self, site: SiteId) -> Instance {
-        let lines = self.features.remove(&site).unwrap_or_default();
-        let name = self.device.site_name(site).to_owned();
-        Instance {
-            kind: self.device.site_type(site).to_owned(),
-            site: name.clone(),
-            name,
+fn cell(device: &Device, site: SiteId, statements: Vec<InstanceStatement>) -> Item {
+    let name = device.site_name(site).to_owned();
+    Item::Instance(Instance {
+        kind: device.site_type(site).to_owned(),
+        site: name.clone(),
+        name,
+        comment: None,
+        statements,
+        closing_comment: None,
+        span: None,
+    })
+}
+
+fn plain_items(lines: Vec<Line>) -> impl Iterator<Item = Item> {
+    lines.into_iter().map(|line| Item::Line(line.into()))
+}
+
+/// The nets of `lifted` as routes. Fails if they, or the lines in `design`, have a fault.
+fn routed_nets(
+    lifted: &[LiftedNet],
+    design: &Design,
+    device: &Device,
+) -> Result<Vec<Net>, DesignError> {
+    let nets = lifted.iter().map(LiftedNet::flat).collect();
+    let checked = check_nets(design, nets, device, Version::V2, drop)?;
+    let net = |routed| {
+        let routes = routes(device, routed, &checked.placement).into_iter();
+        Net {
+            name: routed.net.to_owned(),
+            constant: None,
             comment: None,
-            statements: (lines.into_iter())
-                .map(|line| InstanceStatement::Line(line.into()))
+            statements: routes
+                .map(|route| NetStatement {
+                    kind: Some(NetStatementKind::Route(route)),
+                    comment: None,
+                    span: None,
+                })
                 .collect(),
             closing_comment: None,
             span: None,
         }
-    }
+    };
+    Ok(checked.nets.iter().map(net).collect())
 }
 
 fn set_feature(line: &Line) -> &SetFeature {
@@ -373,27 +440,24 @@ fn design_part(
     }
 }
 
-/// The FASM++ design `name` of `version` that compiles to the bits of `lines`. Version 2 is
-/// the [`upgrade`] of version 1.
+/// The FASM++ design `name` that compiles to the bits of `lines`.
 ///
 /// nextpnr's `# routing for net` comments name the nets. A net that passes through a
 /// LUT becomes one net per driver, called `net@site.pin`. `part` may be `None` if the FASM
-/// has the annotation `part`, as [`compile`](crate::compile) writes it for version 2, or if the
-/// device serves one part.
+/// has the annotation `part`, as [`compile`](crate::compile) writes it, or if the device
+/// serves one part.
 pub fn lift(
     lines: &[Line],
     device: &Device,
     name: &str,
     part: Option<&str>,
-    version: Version,
 ) -> Result<Lifted, LiftError> {
     let part = design_part(device, lines, part.map(str::to_owned))?;
     let mut lifter = Lifter {
         device,
-        features: HashMap::new(),
+        cells: BTreeMap::new(),
         plain: Vec::new(),
         nets: Vec::new(),
-        used: HashSet::new(),
         warnings: Vec::new(),
     };
     if !lines.iter().any(|line| net_name(line).is_some()) {
@@ -407,32 +471,40 @@ pub fn lift(
             Some(net) => lifter.net(net, features.collect())?,
         }
     }
-    let sites: BTreeSet<_> = (lifter.used.iter())
-        .chain(lifter.features.keys())
-        .copied()
-        .collect();
-    let mut items: Vec<Item> = (sites.into_iter())
-        .map(|site| Item::Instance(lifter.instance(site)))
-        .collect();
-    items.extend((lifter.plain.into_iter()).map(|line| Item::Line(line.into())));
-    items.extend(lifter.nets.into_iter().map(Item::Net));
-    let design = Design {
+    let Lifter {
+        cells,
+        plain,
+        nets,
+        warnings,
+        ..
+    } = lifter;
+    let as_lines = |lines: &Vec<Line>| {
+        let lines = lines.iter().cloned();
+        lines
+            .map(|line| InstanceStatement::Line(line.into()))
+            .collect()
+    };
+    let mut design = Design {
         header: Some(Header {
-            version: Version::V1,
+            version: Version::V2,
             name: name.to_owned(),
             part,
             version_comment: None,
             design_comment: None,
             span: None,
         }),
-        items,
+        items: (cells.iter())
+            .map(|(&site, lines)| cell(device, site, as_lines(lines)))
+            .chain(plain_items(plain.clone()))
+            .collect(),
         ..Design::default()
     };
-    Ok(Lifted {
-        design: match version {
-            Version::V1 => design,
-            Version::V2 => upgrade(&design, device)?,
-        },
-        warnings: lifter.warnings,
-    })
+    let nets = routed_nets(&nets, &design, device)?;
+    let settings = Settings::new(device, &plain, &cells);
+    design.items = (cells.into_iter())
+        .map(|(site, lines)| cell(device, site, settings.statements(site, lines)))
+        .chain(plain_items(plain))
+        .chain(nets.into_iter().map(Item::Net))
+        .collect();
+    Ok(Lifted { design, warnings })
 }

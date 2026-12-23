@@ -357,11 +357,6 @@ pub enum Fault {
         Version::V2
     )]
     NeedsVersion2 { statement: &'static str },
-    #[error(
-        "the design already has version {}. Use the design as it is",
-        Version::V2
-    )]
-    AlreadyUpgraded,
     #[error("the path from {from} to {to} is open. Run `route` to fill it, or write its steps")]
     OpenGap { from: String, to: String },
     #[error("the file {} is not read. Read the design with `load_design`", Repr(.path))]
@@ -644,7 +639,6 @@ impl Fault {
     pub fn code(&self) -> &'static str {
         match self {
             Self::NeedsVersion2 { .. } => "needs-version-2",
-            Self::AlreadyUpgraded => "already-upgraded",
             Self::OpenGap { .. } => "open-gap",
             Self::UnreadImport { .. } => "unread-import",
             Self::NoAnchor { .. } => "no-anchor",

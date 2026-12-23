@@ -544,12 +544,6 @@ def test_fault_in_a_macro_names_the_call(
             "or write its steps",
             id="open-gap",
         ),
-        pytest.param(
-            "upgrade",
-            "",
-            ": the design already has version 2. Use the design as it is",
-            id="upgrade",
-        ),
     ],
 )
 def test_cli_names_a_fault_of_version_2(

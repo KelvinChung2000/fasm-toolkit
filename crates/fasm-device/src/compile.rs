@@ -468,10 +468,11 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
         }
     }
 
-    /// Runs the checks of version `checks`, but not those of the paths. Gives each line of
+    /// Runs the checks of version `checks` on `design` with `nets`, but not those of the paths. Gives each line of
     /// the FASM to `write`.
     fn start(
         design: &'a Design,
+        nets: Vec<FlatNet<'a>>,
         device: &'d Device,
         checks: Version,
         write: impl FnMut(Line),
@@ -494,6 +495,7 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
                 compiler.place(instance);
             }
         }
+        let nets = nets.into_iter().map(FlatItem::Net);
         let flat = flatten(design, device, &compiler.placement, &mut compiler.faults);
         compiler.words = flat.words;
         compiler.annotations = flat.annotations;
@@ -501,7 +503,7 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
             .filter(|header| header.version == Version::V2)
             .map(|header| part_stamp(&header.part));
         (stamp.into_iter())
-            .chain((flat.items.into_iter()).flat_map(|item| compiler.lines(item)))
+            .chain((flat.items.into_iter().chain(nets)).flat_map(|item| compiler.lines(item)))
             .for_each(write);
         compiler.check_high_inputs(&flat.high_inputs);
         compiler
@@ -593,7 +595,18 @@ pub(crate) fn check<'a>(
     checks: Version,
     write: impl FnMut(Line),
 ) -> Result<Checked<'a>, DesignError> {
-    let mut compiler = Compiler::start(design, device, checks, write);
+    check_nets(design, Vec::new(), device, checks, write)
+}
+
+/// [`check`] for a `design` that has `nets` too.
+pub(crate) fn check_nets<'a>(
+    design: &'a Design,
+    nets: Vec<FlatNet<'a>>,
+    device: &'a Device,
+    checks: Version,
+    write: impl FnMut(Line),
+) -> Result<Checked<'a>, DesignError> {
+    let mut compiler = Compiler::start(design, nets, device, checks, write);
     let nets = std::mem::take(&mut compiler.nets);
     for net in nets.iter().filter(|net| !net.incomplete) {
         compiler.check_routing(net);
@@ -619,7 +632,7 @@ pub(crate) fn check<'a>(
 /// fails as [`compile`] fails.
 pub fn occupy<'d>(design: &Design, device: &'d Device) -> Result<Occupancy<'d>, DesignError> {
     let design = prepared(design, device)?;
-    let compiler = Compiler::start(&design, device, design.version(), drop);
+    let compiler = Compiler::start(&design, Vec::new(), device, design.version(), drop);
     settled_but_open(compiler.faults.found)?;
     let mut occupancy = compiler.occupancy;
     for net in &compiler.nets {

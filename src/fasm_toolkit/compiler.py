@@ -109,16 +109,6 @@ def route_design(design: Design, *, device: Device, nets: Sequence[str] = ()) ->
     return _native.route(design, device=device, nets=nets)
 
 
-def upgrade_design(design: Design, *, device: Device) -> Design:
-    """Return the version 2 form of the version 1 ``design``.
-
-    It compiles to the same bits. The PIPs of a net become routes, and lines of an
-    instance become settings. Comments go. Raises :class:`DesignError` with every fault
-    by the rules of version 2.
-    """
-    return _native.upgrade(design, device=device)
-
-
 def compile_design(design: Design, *, device: Device) -> FasmFile:
     """Return the FASM of ``design``.
 

@@ -20,9 +20,8 @@ from fasm_toolkit.compiler import (
     Occupancy,
     occupy,
     route_design,
-    upgrade_design,
 )
-from fasm_toolkit.design import Design, Version, load_design, write_design
+from fasm_toolkit.design import Design, load_design, write_design
 from fasm_toolkit.device import NodeId, PinDirection, PipId, PipKind
 from fasm_toolkit.errors import (
     DeviceDatabaseError,
@@ -293,18 +292,6 @@ def stub_command(
 
 
 @app.command()
-def upgrade(file: DesignArg, chipdb: ChipdbOpt) -> None:
-    """Rewrite a FASM++ version 1 design as version 2, with paths and settings.
-
-    Comments go. A name that version 2 does not allow changes, and stderr says to what.
-    """
-    with _exit_on_faults(file, as_json=False):
-        device = Device.open(chipdb)
-        design = load_design(file, device=device)
-        _write(upgrade_design(design, device=device), device=device)
-
-
-@app.command()
 def lift(
     file: FileArg,
     chipdb: ChipdbOpt,
@@ -318,22 +305,17 @@ def lift(
     name: Annotated[
         str, typer.Option(help="Name of the design in the FASM++ file.")
     ] = "top",
-    version: Annotated[
-        Version, typer.Option("--fasmpp", help="Version of FASM++ to write.")
-    ] = Version.V2,
 ) -> None:
     """Lift FASM that nextpnr wrote to a FASM++ design."""
     with _exit_on_fasm_error():
         device = Device.open(chipdb)
         fasm = parse_file(file)
         try:
-            design = lift_design(
-                fasm, device=device, name=name, part=part, version=version
-            )
+            design = lift_design(fasm, device=device, name=name, part=part)
         except DesignError as exc:
             raise FasmValidationError(
-                "the lifted design does not compile. Pass --fasmpp 1 to see it in "
-                f"version 1.\n{exc}"
+                "the lifted design does not compile. Correct these faults in the FASM, "
+                f"or pass the chip database that it was written for.\n{exc}"
             ) from exc
         _write(design, device=device)
 

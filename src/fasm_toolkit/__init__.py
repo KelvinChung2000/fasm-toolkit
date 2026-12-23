@@ -18,7 +18,6 @@ from fasm_toolkit.compiler import (
     compile_design,
     occupy,
     route_design,
-    upgrade_design,
 )
 from fasm_toolkit.design import (
     Design,
@@ -149,7 +148,6 @@ __all__ = [
     "parse_string",
     "route_design",
     "stub",
-    "upgrade_design",
     "write_design",
 ]
 

@@ -1,6 +1,5 @@
 """A routed design on a real fabric, from FASM to FASM++ and back."""
 
-import ast
 import lzma
 import re
 from collections import Counter
@@ -26,7 +25,6 @@ from fasm_toolkit import (
     Net,
     SiteId,
     UnknownNameError,
-    Version,
     anchors,
     compile_design,
     footprint,
@@ -35,7 +33,6 @@ from fasm_toolkit import (
     occupy,
     parse_string,
     route_design,
-    upgrade_design,
     write_design,
 )
 from fasm_toolkit.cli import app
@@ -96,22 +93,11 @@ def test_design_survives_the_round_trip(
     assert len(settings) == 765
 
 
-def test_version_2_has_the_pips_of_version_1(
-    device: Device, routed: FasmFile, lifted: Design
+def test_lifted_design_has_the_pips_of_the_counter(
+    device: Device, lifted: Design
 ) -> None:
-    first = lift_design(routed, device=device, name="counter", version=Version.V1)
-    assert upgrade_design(first, device=device) == lifted
-    pip, outpin = r"^PIP (\S+) (.+) of net (.+)$", r'^pin "(.+)" '
-
-    def of_version_2(pip: re.Match[str]) -> str:
-        return f"PIP {pip[1]}/{pip[2]} of net `{ast.literal_eval(pip[3])}`"
-
-    expected = {
-        node: re.sub(pip, of_version_2, re.sub(outpin, r"pin \1.", driver))
-        for node, driver in occupy(first, device=device).drivers.items()
-    }
-    assert occupy(lifted, device=device).drivers == expected
-    assert sum(driver.startswith("PIP ") for driver in expected.values()) == 432
+    drivers = occupy(lifted, device=device).drivers.values()
+    assert sum(driver.startswith("PIP ") for driver in drivers) == 432
 
 
 def test_lifted_design_has_the_nets_and_sites_of_the_counter(lifted: Design) -> None:

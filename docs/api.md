@@ -53,8 +53,6 @@
 
 .. autofunction:: fasm_toolkit.route_design
 
-.. autofunction:: fasm_toolkit.upgrade_design
-
 .. autofunction:: fasm_toolkit.occupy
 
 .. autoclass:: fasm_toolkit.Occupancy
