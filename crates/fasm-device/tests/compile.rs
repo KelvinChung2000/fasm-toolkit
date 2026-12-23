@@ -628,6 +628,33 @@ fn route_occupies_the_nodes_it_reaches(#[values(TWO_TILE, SOURCE_FIRST)] fabric:
 }
 
 #[rstest]
+#[case::pin("pad.Z -> TILE/TAP", "pad", &["unknown-pin"])]
+#[case::cell("pad.Z -> TILE/TAP", "typo", &["unknown-instance"])]
+#[case::pin_of_a_net_with_a_gap("pad.Z ~> TILE/TAP", "pad", &["unknown-pin", "open-gap"])]
+fn unknown_sink_is_a_fault(
+    #[values(TWO_TILE, SOURCE_FIRST)] fabric: Names,
+    #[case] path: &str,
+    #[case] instance: &str,
+    #[case] expected: &[&str],
+) {
+    let (mut design, device) = (fabric.design(&net(path)), fabric.device());
+    let Item::Net(net) = &mut design.items[1] else {
+        panic!("{design:?}")
+    };
+    let sink = Pin {
+        instance: instance.to_owned(),
+        name: "TYPO".to_owned(),
+    };
+    net.statements.push(NetStatement {
+        kind: NetStatementKind::Inpin(sink),
+        span: None,
+    });
+    let error = compile(&design, &device).unwrap_err();
+    assert_eq!(codes(&error), expected);
+    assert_eq!(occupy(&design, &device).err(), Some(error));
+}
+
+#[rstest]
 fn step_without_a_tile_is_a_fault(#[values(TWO_TILE, SOURCE_FIRST)] fabric: Names) {
     let mut design = fabric.design(&net("pad.Z -> TILE/TAP"));
     let Item::Net(net) = &mut design.items[1] else {

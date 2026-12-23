@@ -302,6 +302,10 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
         if !self.occupancy.prohibited.is_empty() {
             self.check_prohibited(&net);
         }
+        for sink in &net.sinks {
+            let wire = self.placement.pin(sink.part, self.device);
+            self.faults.reporting(sink.span, wire);
+        }
         let mut lines = vec![Line {
             comment: Some(format!(" net {}", net.name)),
             ..Line::default()
@@ -415,8 +419,7 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
             self.faults.report(fault, routed.pip.span);
         }
         for &sink in &route.sinks {
-            let wire = self.placement.pin(sink.part, self.device);
-            let wire = self.faults.reporting(sink.span, wire);
+            let wire = self.placement.pin(sink.part, self.device).ok();
             if let Some(node) = wire.map(|wire| self.device.node(wire))
                 && !reached.contains(&node)
                 && !driven.contains(&node)
