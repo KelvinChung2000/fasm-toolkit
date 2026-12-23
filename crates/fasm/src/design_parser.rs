@@ -10,6 +10,7 @@ use crate::parser::{
     ValueText, annotations, expected, identifier, is_word, parse_line, syntax_error, unexpected,
     value,
 };
+use crate::source::is_program;
 use std::ops::Range;
 use winnow::ascii::{digit1, line_ending, space0, space1};
 use winnow::combinator::{
@@ -892,9 +893,15 @@ fn parse_new_item<'s>(
     }))
 }
 
-/// Parses FASM++ text, or plain FASM, which is FASM++ without a header. Leaves out
-/// blank lines and returns the first fault in the text.
+/// Parses FASM++ text of version 1, or plain FASM, which has no header. Leaves out blank lines
+/// and returns the first fault in the text. Version 2 is a fault, because it needs a device.
 pub fn parse_design(text: &str) -> Result<Design, ParseError> {
+    if is_program(text) {
+        return Err(ParseError::Invalid {
+            line: 1,
+            error: ValidationError::NeedsDevice,
+        });
+    }
     parse_file(text, FileId::MAIN)
 }
 

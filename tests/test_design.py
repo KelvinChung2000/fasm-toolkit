@@ -1,11 +1,10 @@
 """FASM++ parsing and compilation."""
 
 import json
-from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from conftest import EXAMPLES, example
+from conftest import EXAMPLES, example, load_text
 from typer.testing import CliRunner
 
 from fasm_toolkit import (
@@ -14,8 +13,6 @@ from fasm_toolkit import (
     Design,
     DesignError,
     Device,
-    FasmError,
-    FasmLine,
     FasmLoadError,
     FasmSyntaxError,
     FasmValidationError,
@@ -28,40 +25,33 @@ from fasm_toolkit import (
     Version,
     Via,
     compile_design,
-    elaborate_design,
     load_design,
     occupy,
     parse_design,
-    parse_design_file,
     parse_string,
     route_design,
+    write_design,
 )
 from fasm_toolkit.cli import app
 from fasm_toolkit.design import (
     And,
-    Comment,
-    Direction,
-    EveryCopy,
+    Call,
     Expression,
     Hop,
-    Import,
     Inpin,
     Input,
     Item,
     Link,
     Lut,
-    Macro,
     NetStatement,
     Not,
     Number,
     Or,
     Outpin,
-    Port,
+    Prohibit,
     Region,
-    Reserve,
     Route,
     Setting,
-    Steps,
     Through,
     WireName,
     WireStep,
@@ -150,222 +140,146 @@ def test_statements_become_typed_items() -> None:
 
 
 _VERSION_2 = """\
-fasmpp 2 # language
-design top for "p" # board
-
-TOP.FEATURE
-
-inst l0 = SLICEL(SLICE_X64Y56) { # logic
-  AFFMUX: O6
-  IO: "1.0" # volts
-  ALUT.INIT: 64'hF0F0
-  DELAY: 3
-  ALUT.O6 = A1 & ~A2 | A3 ^ (A4 | 1'b0) # one
-  # own line
-  AFF.ZINI
-} # end of l0
-
-net n { # data
-  INT_R_X41Y56/LOGIC_OUTS4 -> SE6BEG0 -> OLOGIC_X1Y51(D1 -> OQ) -> io.O
-  # branch
-  outpin l0.AQ # driver
-  inpin l0.A3
-  pip INT_R_X41Y56/A -> B
-  l0.AQ -> INT_R_X41Y57/A
-} # end of n
-net z = 1'b0 -> INT_R_X41Y50/GFAN1
-"""
-
-
-def test_version_2_statements_become_typed_items() -> None:
-    design = parse_design(_VERSION_2)
-    q, a3 = Pin(instance="l0", name="AQ"), Pin(instance="l0", name="A3")
-    pip = PipName(tile="INT_R_X41Y56", source="A", destination="B")
-    a4_or_0 = Or(Input("A4"), False)
-    instance = Instance(
-        name="l0",
-        kind="SLICEL",
-        place="SLICE_X64Y56",
-        comment=" logic",
-        statements=(
-            Setting("AFFMUX", "O6"),
-            Setting("IO", "1.0", comment=" volts"),
-            Setting("ALUT.INIT", Number(0xF0F0, ValueFormat.VERILOG_HEX, width=64)),
-            Setting("DELAY", Number(3)),
-            Lut(
-                "ALUT",
-                "O6",
-                Or(And(Input("A1"), Not(Input("A2"))), Xor(Input("A3"), a4_or_0)),
-                comment=" one",
-            ),
-            *parse_string("# own line\nAFF.ZINI").lines,
-        ),
-        closing_comment=" end of l0",
-    )
-    data = Net(
-        name="n",
-        constant=None,
-        comment=" data",
-        statements=(
-            NetStatement(
-                Route(
-                    start=WireName(tile="INT_R_X41Y56", wire="LOGIC_OUTS4"),
-                    hops=(
-                        Hop(WireStep(tile=None, wire="SE6BEG0")),
-                        Hop(Through(site="OLOGIC_X1Y51", entry="D1", exit="OQ")),
-                        Hop(Pin(instance="io", name="O")),
-                    ),
-                )
-            ),
-            NetStatement(None, comment=" branch"),
-            NetStatement(Outpin(q), comment=" driver"),
-            NetStatement(Inpin(a3)),
-            NetStatement(pip),
-            NetStatement(Route(start=q, hops=(Hop(WireStep("INT_R_X41Y57", "A")),))),
-        ),
-        closing_comment=" end of n",
-    )
-    zero = Route(start=Constant.GND, hops=(Hop(WireStep("INT_R_X41Y50", "GFAN1")),))
-    assert design == Design(
-        header=Header(
-            version=Version.V2,
-            name="top",
-            part="p",
-            version_comment=" language",
-            design_comment=" board",
-        ),
-        items=(
-            *parse_string("TOP.FEATURE").lines,
-            instance,
-            data,
-            Net(name="z", constant=None, statements=(NetStatement(zero),)),
-        ),
-    )
-    assert design.to_string() == _VERSION_2
-
-
-@pytest.mark.parametrize("comment", [None, " note"])
-@pytest.mark.parametrize(
-    "statement",
-    [Setting("A", "B"), Setting("A", Number(1)), Lut("L", "O", Input("A1"))],
-)
-def test_annotations_of_a_statement_survive_the_text(
-    statement: Setting | Lut, comment: str | None
-) -> None:
-    annotations = (Annotation("cell", r"u\"ff"), Annotation("b", "2"))
-    statement = replace(statement, annotations=annotations, comment=comment)
-    instance = Instance("i", "S", "X", statements=(statement,))
-    design = Design(header=Header(Version.V2, "d", "p"), items=(instance,))
-    text = design.to_string()
-    assert r' { cell = "u\"ff", b = "2" }' in text
-    assert parse_design(text) == design
-    assert design != parse_design(text.replace(', b = "2"', ""))
-
-
-def test_version_2_statements_keep_their_lines() -> None:
-    _, instance, data, _ = parse_design(_VERSION_2).items
-    assert isinstance(instance, Instance)
-    assert isinstance(data, Net)
-    settings = [s.line for s in instance.statements if isinstance(s, Setting | Lut)]
-    assert (instance.line, settings) == (6, [7, 8, 9, 10, 11])
-    assert (data.line, [s.line for s in data.statements]) == (16, [*range(17, 23)])
-
-
-_MACROS = """\
 fasmpp 2
 design top for "part-1"
 
-import "a.fasmpp" # library
-import "cpu.fasmpp" as cpu
+INT_X0Y0.LUT.INIT[0]
 
-macro m<i> { # logic
-  # own line
-  inst i = S(X)
-  port a[0] = T/W as a
-  port q = i.Q
-  inst p = o(Y)
-} # end
+mix = MIX_X0Y0 {
+  TABLE = 8'h2D { cell = "u\\"ff" }
+  CLOCK = RISING
+  INIT[1:0] = 1
+}
+pad = PAD_X0Y0 {
+  SPEED = FAST
+}
+lut = SLICE_X3Y0 {
+  ALUT.O6 = A1 & ~A2 | A1 ^ (A2 | 1'b0)
+}
 
-inst u = m([X, Y]) # two
-inst s = m<4, up: 1>(X)
-inst r = m<right: 2>(s[3])
+prohibit(BUFHCE_X1Y13)
+prohibit(INT_X0Y0/LUT_IN2)
+prohibit(INT_X0Y0/B -> C)
+prohibit(region(HALF_X0Y1, HALF_X0Y1))
 
-reserve X # site
-reserve T/W
-reserve T..U except [A, B]
-
-net n = u[0].q ~> T/A -> [u[*].a[0], i.D]
+n = [pad.Z -> MIX_X0Y0.I -> MIX_X0Y0.O, INT_X0Y0/TWIN0 -> TWIN1 -> pad.D]
+zero = 1'b0 ~> INT_X0Y0/B
 """
 
 
-def _macro_items() -> tuple[Item, ...]:
-    """The items of ``_MACROS``."""
-    route = Route(
-        start=Pin("u[0]", "q"),
-        hops=(
-            Hop(WireStep("T", "A"), Link.GAP),
-            Hop((EveryCopy("u", "a[0]"), Pin("i", "D"))),
+def _version_2_items() -> tuple[Item, ...]:
+    """The items of ``_VERSION_2``."""
+    pad = Pin(instance="pad", name="Z")
+    a1, a2 = Input("A1"), Input("A2")
+    function = Or(And(a1, Not(a2)), Xor(a1, Or(a2, right=False)))
+    mix = Instance(
+        name="mix",
+        kind="MIX",
+        place="MIX_X0Y0",
+        statements=(
+            Setting(
+                "TABLE",
+                Number(0x2D, ValueFormat.VERILOG_HEX, width=8),
+                annotations=(Annotation("cell", 'u\\"ff'),),
+            ),
+            Setting("CLOCK", "RISING"),
+            *parse_string("INIT[1:0] = 1").lines,
         ),
     )
-    source = Macro(
-        name="m",
-        anchor="i",
-        items=(
-            Comment(" own line"),
-            Instance(name="i", kind="S", place="X", statements=()),
-            Net("a", None, statements=(), port=Port("a[0]", WireName("T", "W"))),
-            Net("q", None, statements=(), port=Port("q", Pin("i", "Q"))),
-            Instance(name="p", kind="o", place="Y"),
+    lut = Instance(
+        name="lut",
+        kind="SLICEL",
+        place="SLICE_X3Y0",
+        statements=(Lut("ALUT", "O6", function),),
+    )
+    through = Route(
+        start=pad,
+        hops=(Hop(Through(site="MIX_X0Y0", entry="I", exit="O")),),
+    )
+    branch = Route(
+        start=WireName("INT_X0Y0", "TWIN0"),
+        hops=(
+            Hop(WireStep(None, "TWIN1")),
+            Hop(Pin("pad", "D")),
         ),
-        comment=" logic",
-        closing_comment=" end",
+    )
+    gap = Route(
+        start=Constant.GND, hops=(Hop(WireStep("INT_X0Y0", "B"), link=Link.GAP),)
     )
     return (
-        Import("a.fasmpp", comment=" library"),
-        Import("cpu.fasmpp", prefix="cpu"),
-        source,
-        Instance("u", "m", place=("X", "Y"), comment=" two"),
-        Instance("s", "m", place=Steps("X", Direction.UP, distance=1, count=4)),
-        Instance("r", "m", place=Steps("s[3]", Direction.RIGHT, distance=2)),
-        Reserve("X", comment=" site"),
-        Reserve(WireName("T", "W")),
-        Reserve(Region("T", "U", except_wires=("A", "B"))),
-        Net("n", None, statements=(NetStatement(route),)),
+        *parse_string("INT_X0Y0.LUT.INIT[0]").lines,
+        mix,
+        Instance("pad", "PAD", "PAD_X0Y0", statements=(Setting("SPEED", "FAST"),)),
+        lut,
+        Prohibit("BUFHCE_X1Y13"),
+        Prohibit(WireName("INT_X0Y0", "LUT_IN2")),
+        Prohibit(PipName("INT_X0Y0", source="B", destination="C")),
+        Prohibit(Region("HALF_X0Y1", "HALF_X0Y1")),
+        Net("n", None, statements=(NetStatement(through), NetStatement(branch))),
+        Net("zero", None, statements=(NetStatement(gap),)),
     )
 
 
-def test_macro_statements_become_typed_items() -> None:
-    design = parse_design(_MACROS)
-    built = Design(header=design.header, items=_macro_items())
+def test_version_2_statements_become_typed_items(
+    device: Device, tmp_path: Path
+) -> None:
+    built = Design(Header(Version.V2, "top", "part-1"), items=_version_2_items())
+    design = load_text(_VERSION_2, folder=tmp_path, device=device)
     assert design == built
-    assert design.to_string() == built.to_string() == _MACROS
+    for each in (design, built):
+        written = write_design(each, device=device)
+        assert (written.text, written.renamed) == (_VERSION_2, ())
 
 
-def test_macro_statements_keep_their_lines() -> None:
-    _, _, source, *items = parse_design(_MACROS).items
-    assert isinstance(source, Macro)
-    assert [item.line for item in source.items] == [8, 9, 10, 11, 12]
-    assert [
-        source.line,
-        *(item.line for item in items if not isinstance(item, FasmLine)),
-    ] == [
-        7,
-        *(15, 16, 17, 19, 20, 21, 23),
-    ]
+def test_version_2_statements_keep_their_lines(device: Device, tmp_path: Path) -> None:
+    design = load_text(_VERSION_2, folder=tmp_path, device=device)
+    mix, pad, lut = (item for item in design.items if isinstance(item, Instance))
+    data, zero = (item for item in design.items if isinstance(item, Net))
+    prohibits = [item.line for item in design.items if isinstance(item, Prohibit)]
+    assert [item.line for item in (mix, pad, lut)] == [6, 11, 14]
+    settings = [s.line for s in mix.statements if isinstance(s, Setting)]
+    assert settings == [7, 8]
+    assert (data.line, [s.line for s in data.statements]) == (23, [23, 23])
+    assert (zero.line, prohibits) == (24, [18, 19, 20, 21])
+
+
+def test_version_2_without_a_device_is_a_fault(device: Device) -> None:
+    fault = r"needs a device. Read the file with `load_design\(path, device\)`"
+    with pytest.raises(FasmValidationError, match=fault):
+        parse_design(_VERSION_2)
+    design = Design(Header(Version.V2, "top", "part-1"), items=())
+    with pytest.raises(FasmValidationError, match="Write it with `write_design"):
+        design.to_string()
+    assert write_design(design, device=device).text == (
+        'fasmpp 2\ndesign top for "part-1"\n'
+    )
+
+
+@pytest.mark.parametrize("text", [_DESIGN, "a.b[0]\n"], ids=["version 1", "FASM"])
+def test_every_kind_of_file_loads_and_is_written(
+    device: Device, tmp_path: Path, text: str
+) -> None:
+    design = load_text(text, folder=tmp_path, device=device)
+    assert design == parse_design(text)
+    written = write_design(design, device=device)
+    assert (written.text, written.renamed) == (design.to_string(), ())
+
+
+def test_name_that_the_language_cannot_have_changes(
+    device: Device, tmp_path: Path
+) -> None:
+    pads = (Instance("a/b.c", "PAD", "PAD_X0Y0"), Instance("a/b", "MIX", "MIX_X0Y0"))
+    design = Design(Header(Version.V2, "top", "part-1"), items=pads)
+    written = write_design(design, device=device)
+    assert written.renamed == ()
+    loaded = load_text(written.text, folder=tmp_path, device=device)
+    assert loaded == design
 
 
 @pytest.mark.parametrize(
     ("item", "message"),
     [
-        (Reserve(3), "is not a str, WireName or Region"),
-        (
-            Macro("m", "i", items=(Reserve("X"),)),
-            "is not an Instance, Net or Comment",
-        ),
-        (
-            Net("n", None, statements=(), port=Port("a", "T")),
-            "is not a WireName or Pin",
-        ),
+        (Prohibit(3), "is not a str, WireName, PipName or Region"),
         (
             Net(
                 "n",
@@ -378,223 +292,146 @@ def test_macro_statements_keep_their_lines() -> None:
             ),
             "is not a Link",
         ),
-        (
-            Net(
-                "n",
-                None,
-                statements=(NetStatement(Route(Constant.GND, hops=(Hop(("T",)),))),),
-            ),
-            "is not a Pin or EveryCopy",
-        ),
-        (Instance("i", "S", place=3), "is not a str, a tuple of str or Steps"),
-        (Instance("i", "S", place=Steps("X", "up")), "is not a Direction"),
+        (Instance("i", "S", place=3), "not an instance of 'str'"),
+        (Setting("A", 1), "is not a str or a Number"),
+        (Lut("A", "O", "A1"), "is not an expression"),
     ],
 )
-def test_item_that_no_text_gives_is_not_written(item: Item, message: str) -> None:
+def test_item_that_no_text_gives_is_not_written(
+    device: Device, item: Item | Setting | Lut, message: str
+) -> None:
+    if isinstance(item, Setting | Lut):
+        item = Instance("i", "MIX", "MIX_X0Y0", statements=(item,))
+    design = Design(Header(Version.V2, "top", "part-1"), items=(item,))
     with pytest.raises(TypeError, match=message):
-        Design(header=None, items=(item,)).to_string()
+        write_design(design, device=device)
 
 
 def _write_files(folder: Path, files: dict[str, str]) -> Path:
-    """Write version 2 files with these items. Return the path of the first."""
-    for name, items in files.items():
+    """Write version 2 files with these statements. Return the path of the first."""
+    for name, statements in files.items():
         path = folder / name
-        path.parent.mkdir(exist_ok=True)
-        path.write_text(f'fasmpp 2\ndesign "{name}" for "part-1"\n{items}')
+        path.write_text(f'fasmpp 2\ndesign top for "part-1"\n{statements}')
     return folder / next(iter(files))
 
 
-def test_load_design_puts_imported_items_in_the_import(
-    device: Device, tmp_path: Path
-) -> None:
-    main = _write_files(
-        tmp_path,
-        {
-            "top.fasmpp": 'import "lib/a.fasmpp" as x\ninst u = m(X)\n',
-            "lib/a.fasmpp": "inst u = m(Y)\n",
-        },
-    )
-    design = load_design(main)
-    source, second = design.items
-    assert isinstance(source, Import)
-    assert source.imported is not None
-    (first,) = source.imported.items
-    assert first == Instance(name="x/u", kind="m", place="Y")
-    assert second == Instance(name="u", kind="m", place="X")
-    assert isinstance(first, Instance)
-    assert isinstance(second, Instance)
-    assert design.files == (main, tmp_path / "lib/a.fasmpp")
-    assert (first.file, first.line, second.file, second.line) == (1, 3, 0, 4)
-    assert (source.imported.file, source.imported.prefix) == (1, "x/")
-    assert source.imported.header.name == "lib/a.fasmpp"
-    assert design.to_string() == parse_design_file(main).to_string()
-    assert parse_design_file(main).items[0] == Import("lib/a.fasmpp", prefix="x")
-    with pytest.raises(DesignError) as caught:
-        compile_design(design, device=device)
-    assert [
-        (fault.code, fault.file, fault.line) for fault in caught.value.diagnostics
-    ] == [("unknown-kind", None, 4), ("unknown-kind", design.files[1], 3)]
-
-
-_FAULTY_FILES = [
-    pytest.param(
-        {"a.fasmpp": 'import "b.fasmpp"\n'},
-        FasmLoadError,
-        ["b.fasmpp: the file cannot be read", "a.fasmpp imports it on line 3"],
-        id="missing",
-    ),
-    pytest.param(
-        {"a.fasmpp": 'import "b.fasmpp"\n', "b.fasmpp": 'import "a.fasmpp"\n'},
-        FasmLoadError,
-        ["b.fasmpp -> ", "a.fasmpp: the file imports itself"],
-        id="cycle",
-    ),
-    pytest.param(
-        {"a.fasmpp": 'import "b.fasmpp"\n', "b.fasmpp": "reserve 5\n"},
-        FasmSyntaxError,
-        ["b.fasmpp: unexpected '5' at line 3", "a.fasmpp imports it on line 3"],
-        id="syntax",
-    ),
-    pytest.param(
-        {"a.fasmpp": 'import "b.fasmpp"\n', "b.fasmpp": "A = 2\n"},
-        FasmValidationError,
-        ["b.fasmpp: line 3: value 2", "a.fasmpp imports it on line 3"],
-        id="value",
-    ),
-]
-_CODES = {
-    FasmLoadError: "load",
-    FasmSyntaxError: "syntax",
-    FasmValidationError: "invalid-text",
-}
-
-
-@pytest.mark.parametrize(("files", "error", "parts"), _FAULTY_FILES)
-def test_faulty_import_names_the_files(
+@pytest.mark.parametrize(
+    ("files", "error", "code", "parts"),
+    [
+        pytest.param(
+            {"a.fasmpp": 'import "b.fasmpp" as b\n'},
+            FasmLoadError,
+            "load",
+            ["b.fasmpp: the file cannot be read", "a.fasmpp imports it on line 3"],
+            id="missing",
+        ),
+        pytest.param(
+            {
+                "a.fasmpp": 'import "b.fasmpp" as b\n',
+                "b.fasmpp": 'import "a.fasmpp" as a\n',
+            },
+            FasmLoadError,
+            "load",
+            ["b.fasmpp -> ", "a.fasmpp: the file imports itself"],
+            id="cycle",
+        ),
+        pytest.param(
+            {"a.fasmpp": 'import "b.fasmpp" as b\n', "b.fasmpp": "a = = 5\n"},
+            FasmSyntaxError,
+            "syntax",
+            ["b.fasmpp: unexpected '='", "a.fasmpp imports it on line 3"],
+            id="syntax",
+        ),
+        pytest.param(
+            {"a.fasmpp": "a = = 5\n"},
+            FasmSyntaxError,
+            "syntax",
+            ["unexpected '=' at line 3"],
+            id="syntax-of-the-main-file",
+        ),
+    ],
+)
+def test_faulty_file_is_named(
+    device: Device,
     chipdb: Path,
     tmp_path: Path,
     files: dict[str, str],
-    error: type[FasmError],
+    error: type[FasmLoadError | FasmSyntaxError],
+    code: str,
     parts: list[str],
 ) -> None:
     main = _write_files(tmp_path, files)
     with pytest.raises(error) as caught:
-        load_design(main)
+        load_design(main, device=device)
     for part in parts:
         assert part in str(caught.value)
     command = ["compile", str(main), "--chipdb", str(chipdb), "--json"]
     result = CliRunner().invoke(app, command)
     (fault,) = json.loads(result.stderr)
-    assert (fault["message"], fault["code"]) == (str(caught.value), _CODES[error])
+    assert (fault["message"], fault["code"]) == (str(caught.value), code)
 
 
-def test_fault_of_the_main_file_is_that_of_its_text(tmp_path: Path) -> None:
-    main = _write_files(tmp_path, {"a.fasmpp": "reserve 5\n"})
-    with pytest.raises(FasmSyntaxError) as of_text:
-        parse_design_file(main)
-    with pytest.raises(FasmSyntaxError) as of_file:
-        load_design(main)
-    assert str(of_file.value) == str(of_text.value)
-
-
-def _write_library(folder: Path, statement: str) -> Path:
-    """Write a design with a copy of a macro from another file. Return its path."""
+def _write_library(folder: Path, entry: str) -> Path:
+    """Write a design that calls a macro of another file. Return its path."""
     source = (
-        "macro m<i> {\n"
-        "  inst i = PAD(PAD_X0Y0) {\n"
-        f"    {statement}\n"
-        "  }\n"
-        "  port z = i.Z {\n"
-        "  }\n"
-        "}\n"
+        f"macro m(at: Bel<PAD>) {{\n  i = at {{\n    {entry}\n  }}\n  z = i.Z\n}}\n"
     )
-    items = (
+    statements = (
         'import "lib.fasmpp" as lib\n'
-        "inst u = lib/m(PAD_X0Y0)\n"
-        "net n {\n"
-        "  u.z -> INT_X0Y0/TWIN0 -> MEET\n"
-        "}\n"
+        "u = lib.m(PAD_X0Y0)\n"
+        "n = u.z -> INT_X0Y0/TWIN0 -> MEET\n"
     )
-    return _write_files(folder, {"top.fasmpp": items, "lib.fasmpp": source})
+    return _write_files(folder, {"top.fasmpp": statements, "lib.fasmpp": source})
 
 
-_WITHOUT_MACROS = """\
+_FLAT = """\
 fasmpp 2
-design top.fasmpp for "part-1"
+design top for "part-1"
 
-inst u/i = PAD(PAD_X0Y0) {
-  SPEED: FAST
+u.i = PAD_X0Y0 {
+  SPEED = FAST
 }
 
-net n = u/i.Z -> INT_X0Y0/TWIN0 -> MEET
+n = u.i.Z -> INT_X0Y0/TWIN0 -> MEET
 """
 
 
-def test_elaborate_writes_out_the_copies(
+def test_elaborate_writes_the_flat_design(
     device: Device, chipdb: Path, tmp_path: Path
 ) -> None:
-    main = _write_library(tmp_path, "SPEED: FAST")
-    design = load_design(main)
-    flat = elaborate_design(design, device=device)
-    assert flat.items == parse_design(_WITHOUT_MACROS).items
-    compiled = compile_design(flat, device=device)
-    assert compile_design(design, device=device).lines == compiled.lines
+    main = _write_library(tmp_path, "SPEED = FAST")
+    design = load_design(main, device=device)
+    assert write_design(design, device=device).text == _FLAT
     command = ["elaborate", str(main), "--chipdb", str(chipdb)]
     result = CliRunner().invoke(app, command)
-    assert (result.exit_code, result.stdout) == (0, _WITHOUT_MACROS)
+    assert (result.exit_code, result.stdout) == (0, _FLAT)
+    flat = load_text(_FLAT, folder=tmp_path, device=device)
+    assert flat == design
+    compiled = [compile_design(each, device=device).lines for each in (design, flat)]
+    assert compiled[0] == compiled[1]
 
 
-_KEPT_IMPORT = """\
-fasmpp 2
-design top.fasmpp for "part-1"
-
-import "lib.fasmpp" as lib # pads
-
-net n {
-  # kept
-  STATEMENT
-}
-"""
-
-
-@pytest.mark.parametrize(
-    ("command", "before"),
-    [
-        pytest.param("route", "lib/i.Z ~> INT_X0Y0/MEET", id="route"),
-        pytest.param(
-            "upgrade",
-            "outpin lib/i.Z\n  pip INT_X0Y0/PAD_OUT -> TWIN0\n"
-            "  pip INT_X0Y0/TWIN0 -> MEET",
-            id="upgrade",
-        ),
-    ],
-)
-def test_cli_keeps_the_import(
-    chipdb: Path, tmp_path: Path, command: str, before: str
-) -> None:
-    library = "inst i = PAD(PAD_X0Y0) {\n}\n"
-    main = _write_files(tmp_path, {"top.fasmpp": "", "lib.fasmpp": library})
-    main.write_text(_KEPT_IMPORT.replace("STATEMENT", before))
-    after = "lib/i.Z -> INT_X0Y0/TWIN0 -> MEET"
-    for _ in range(2):
-        result = CliRunner().invoke(app, [command, str(main), "--chipdb", str(chipdb)])
-        assert (result.exit_code, result.stderr) == (0, "")
-        assert result.stdout == _KEPT_IMPORT.replace("STATEMENT", after)
-        main.write_text(result.stdout)
+def test_calls_of_a_design_are_typed(device: Device, tmp_path: Path) -> None:
+    main = _write_library(tmp_path, "SPEED = FAST")
+    design = load_design(main, device=device)
+    cell, net = design.items
+    assert isinstance(cell, Instance)
+    assert isinstance(net, Net)
+    assert design.files == (main, tmp_path / "lib.fasmpp")
+    assert design.calls == (Call(text="u = m(...)", line=4),)
+    assert (cell.file, cell.line, cell.call) == (1, 4, 0)
+    assert (net.file, net.line, net.call) == (0, 5, None)
 
 
 _OPEN = """\
 fasmpp 2
 design d for "part-1"
 
-inst i = PAD(PAD_X0Y0)
-inst o = MIX(MIX_X0Y0)
+i = PAD_X0Y0 {}
+o = MIX_X0Y0 {}
 
-net n {
-  # to the table
-  i.Z ~> INT_X0Y0/MEET # near
-}
-net m = o.O ~> INT_X0Y0/B
+n = i.Z ~> INT_X0Y0/MEET
+m = o.O ~> INT_X0Y0/B
 """
 
 _FILLED = _OPEN.replace("i.Z ~> INT_X0Y0/MEET", "i.Z -> INT_X0Y0/TWIN0 -> MEET")
@@ -607,10 +444,11 @@ _NO_PATH = (
 def test_route_fills_the_gaps_of_the_named_nets(
     device: Device, chipdb: Path, tmp_path: Path
 ) -> None:
-    routed = route_design(parse_design(_OPEN), device=device, nets=["n*"])
-    assert routed.to_string() == _FILLED
     main = tmp_path / "open.fasmpp"
     main.write_text(_OPEN)
+    design = load_design(main, device=device)
+    routed = route_design(design, device=device, nets=["n*"])
+    assert write_design(routed, device=device).text == _FILLED
     command = ["route", str(main), "--chipdb", str(chipdb), "--net", "n"]
     result = CliRunner().invoke(app, command)
     assert (result.exit_code, result.stdout) == (0, _FILLED)
@@ -619,7 +457,7 @@ def test_route_fills_the_gaps_of_the_named_nets(
 @pytest.mark.parametrize(
     ("nets", "line", "code", "message"),
     [
-        pytest.param([], 11, "no-path", _NO_PATH, id="no-path"),
+        pytest.param([], 8, "no-path", _NO_PATH, id="no-path"),
         pytest.param(
             ["x*"],
             None,
@@ -638,12 +476,12 @@ def test_route_names_what_it_cannot_fill(
     code: str,
     message: str,
 ) -> None:
-    with pytest.raises(DesignError) as caught:
-        route_design(parse_design(_OPEN), device=device, nets=nets)
-    (fault,) = caught.value.diagnostics
-    assert (fault.message, fault.code, fault.line) == (message, code, line)
     main = tmp_path / "open.fasmpp"
     main.write_text(_OPEN)
+    with pytest.raises(DesignError) as caught:
+        route_design(load_design(main, device=device), device=device, nets=nets)
+    (fault,) = caught.value.diagnostics
+    assert (fault.message, fault.code, fault.line) == (message, code, line)
     options = [option for net in nets for option in ("--net", net)]
     result = CliRunner().invoke(
         app, ["route", str(main), "--chipdb", str(chipdb), *options]
@@ -653,24 +491,24 @@ def test_route_names_what_it_cannot_fill(
     assert result.stderr == f"{place}: {message}\n"
 
 
-def test_fault_of_a_copy_names_both_places(
+def test_fault_in_a_macro_names_the_call(
     device: Device, chipdb: Path, tmp_path: Path
 ) -> None:
-    main = _write_library(tmp_path, "SPEED: WARP")
+    main = _write_library(tmp_path, "SPEED = WARP")
     library = tmp_path / "lib.fasmpp"
     message = (
-        "setting SPEED of site PAD_X0Y0 has no option WARP. Its options are FAST, SLOW"
+        "setting SPEED of Bel PAD_X0Y0 has no option WARP. Its options are FAST, SLOW"
     )
     with pytest.raises(DesignError) as caught:
-        compile_design(load_design(main), device=device)
-    place = f"line 5 of {library} (via inst u on line 4)"
+        compile_design(load_design(main, device=device), device=device)
+    place = f"line 5 of {library} (via u = m(...) on line 4)"
     assert str(caught.value) == f"{place}: {message}"
     (fault,) = caught.value.diagnostics
-    assert (fault.file, fault.via) == (library, (Via(copy="u", line=4),))
+    assert (fault.file, fault.via) == (library, (Via(call="u = m(...)", line=4),))
 
     command = ["compile", str(main), "--chipdb", str(chipdb)]
     result = CliRunner().invoke(app, command)
-    assert result.stderr == f"{library}:5 (via inst u on line 4): {message}\n"
+    assert result.stderr == f"{library}:5 (via u = m(...) on line 4): {message}\n"
     result = CliRunner().invoke(app, [*command, "--json"])
     assert json.loads(result.stderr) == [
         {
@@ -679,84 +517,94 @@ def test_fault_of_a_copy_names_both_places(
             "code": "unknown-option",
             "suggestions": [],
             "file": str(library),
-            "via": [{"copy": "u", "line": 4}],
+            "via": [{"call": "u = m(...)", "line": 4}],
         }
     ]
 
 
 @pytest.mark.parametrize(
-    ("command", "fault"),
+    ("command", "statements", "fault"),
     [
         pytest.param(
-            "elaborate",
-            "3: the anchor 'i' of macro 'm' is not one of its instances. "
-            "There are no instances",
-            id="elaborate",
+            "compile",
+            "a = MIX_X0Y0 {}\nb = MIX_X0Y0 {}\n",
+            ":4: Bel MIX_X0Y0 is already configured on line 3. "
+            "Put all its entries there",
+            id="second-configuration",
+        ),
+        pytest.param(
+            "compile",
+            "a = PAD_X0Y0 {}\na.Z ~> INT_X0Y0/MEET\n",
+            ":4: the path from a.Z to INT_X0Y0/MEET is open. Run `route` to fill it, "
+            "or write its steps",
+            id="open-gap",
         ),
         pytest.param(
             "upgrade",
-            "3: `macro` has no place in an upgraded design. Run `elaborate` first, "
-            "which writes out what it stands for",
+            "",
+            ": the design already has version 2. Use the design as it is",
             id="upgrade",
         ),
     ],
 )
-def test_cli_refuses_a_macro(
-    chipdb: Path, tmp_path: Path, command: str, fault: str
+def test_cli_names_a_fault_of_version_2(
+    chipdb: Path, tmp_path: Path, command: str, statements: str, fault: str
 ) -> None:
-    main = _write_files(tmp_path, {"a.fasmpp": "macro m<i> {\n}\n"})
+    main = _write_files(tmp_path, {"a.fasmpp": statements})
     result = CliRunner().invoke(app, [command, str(main), "--chipdb", str(chipdb)])
     assert (result.exit_code, result.stdout) == (1, "")
-    assert result.stderr == f"{main}:{fault}\n"
+    assert result.stderr == f"{main}{fault}\n"
 
 
-def test_properties_pick_what_version_1_has() -> None:
-    _, instance, data, zero = parse_design(_VERSION_2).items
-    assert isinstance(instance, Instance)
+def test_properties_pick_the_parts_of_an_item() -> None:
+    items = [item for item in _version_2_items() if isinstance(item, Instance | Net)]
+    mix, _, _, data, zero = items
+    assert isinstance(mix, Instance)
     assert isinstance(data, Net)
     assert isinstance(zero, Net)
-    assert instance.lines == parse_string("# own line\nAFF.ZINI").lines
-    assert data.source == Pin(instance="l0", name="AQ")
-    assert data.sinks == (Pin(instance="l0", name="A3"),)
-    assert data.pips == (PipName(tile="INT_R_X41Y56", source="A", destination="B"),)
+    assert mix.lines == parse_string("INIT[1:0] = 1").lines
+    pip = PipName(tile="T", source="A", destination="B")
+    kinds = (Outpin(Pin("a", "Q")), Inpin(Pin("b", "D")), pip)
+    listed = Net("n", None, statements=tuple(map(NetStatement, kinds)))
+    assert listed.source == Pin("a", "Q")
+    assert (listed.sinks, listed.pips) == ((Pin("b", "D"),), (pip,))
+    assert (data.source, data.sinks, data.pips) == (None, (), ())
     assert (zero.source, zero.sinks, zero.pips) == (Constant.GND, (), ())
     assert Net(name="open", constant=None, statements=()).source is None
 
 
 @pytest.mark.parametrize(
-    ("statement", "error", "message"),
+    ("number", "message"),
     [
         (
-            Setting("A", Number(16, ValueFormat.VERILOG_HEX, width=4)),
-            FasmValidationError,
+            Number(16, ValueFormat.VERILOG_HEX, width=4),
             "16 does not fit in its declared width 4",
         ),
-        (
-            Setting("A", Number(1, width=4)),
-            FasmValidationError,
-            "cannot declare the width 4",
-        ),
-        (Setting("A", 1), TypeError, "is not a str or a Number"),
-        (Lut("A", "O", "A1"), TypeError, "is not an expression"),
+        (Number(1, width=4), "cannot declare the width 4"),
     ],
 )
-def test_statement_that_no_text_gives_is_not_written(
-    statement: Setting | Lut, error: type[Exception], message: str
+def test_number_that_no_text_gives_is_not_written(
+    device: Device, number: Number, message: str
 ) -> None:
-    instance = Instance(name="i", kind="S", place="X", statements=(statement,))
-    with pytest.raises(error, match=message):
-        Design(header=None, items=(instance,)).to_string()
+    mix = Instance("i", "MIX", "MIX_X0Y0", statements=(Setting("TABLE", number),))
+    design = Design(Header(Version.V2, "d", "part-1"), items=(mix,))
+    with pytest.raises(FasmValidationError, match=message):
+        write_design(design, device=device)
 
 
-def test_function_of_any_depth_is_read_and_written() -> None:
-    function: Expression = Input("A")
+def test_function_of_any_depth_is_read_and_written(
+    device: Device, tmp_path: Path
+) -> None:
+    function: Expression = Input("A1")
     for _ in range(10_000):
-        function = Or(function, Input("B"))
-    instance = Instance("i", "S", "X", statements=(Lut("L", "O", function),))
-    design = Design(header=Header(Version.V2, "d", "p"), items=(instance,))
-    text = design.to_string()
-    assert text.count(" | B") == 10_000
-    assert parse_design(text).to_string() == text
+        function = Or(function, Input("A2"))
+    lut = Lut("ALUT", "O6", function)
+    instance = Instance("i", "SLICEL", "SLICE_X3Y0", statements=(lut,))
+    design = Design(Header(Version.V2, "d", "part-1"), items=(instance,))
+    text = write_design(design, device=device).text
+    assert text.count(" | A2") == 10_000
+    loaded = load_text(text, folder=tmp_path, device=device)
+    assert write_design(loaded, device=device).text == text
 
 
 _VERSION_2_DESIGNS = [
@@ -765,15 +613,13 @@ _VERSION_2_DESIGNS = [
         """\
 fasmpp 2
 design demo for "part-1"
-inst ff = SLICEL(SLICE_X2Y0) {
-  AFF.ZINI: ON
+ff = SLICE_X2Y0 {
+  AFF.ZINI = ON
 }
-inst lut = SLICEL(SLICE_X3Y0) {
+lut = SLICE_X3Y0 {
   ALUT.O6 = A1 & A2
 }
-net q {
-  ff.AQ -> INT_X0Y0/B -> lut.AX
-}
+q = ff.AQ -> INT_X0Y0/B -> lut.AX
 """,
         """\
 { part = "part-1" }
@@ -790,15 +636,13 @@ INT_X0Y0.C.B
         """\
 fasmpp 2
 design demo for "part-b"
-inst ff = FF(X0Y0.A.FF) {
-  ENABLE: ON
+ff = X0Y0.`A.FF` {
+  ENABLE = ON
 }
-inst lut = LUT4(X1Y0.A) {
+lut = X1Y0.A {
   LUT.O = I0 & I1 & I2 & I3
 }
-net q {
-  ff.Q -> X0Y0/OUT -> lut.I0
-}
+q = ff.Q -> X0Y0/OUT -> lut.I0
 """,
         """\
 { part = "part-b" }
@@ -815,10 +659,10 @@ X1Y0.IN.I0
 
 @pytest.mark.parametrize(("fabric", "text", "fasm"), _VERSION_2_DESIGNS)
 def test_version_2_compiles_to_fasm(
-    request: pytest.FixtureRequest, fabric: str, text: str, fasm: str
+    request: pytest.FixtureRequest, tmp_path: Path, fabric: str, text: str, fasm: str
 ) -> None:
     device = request.getfixturevalue(fabric)
-    design = parse_design(text)
+    design = load_text(text, folder=tmp_path, device=device)
     compiled = compile_design(design, device=device)
     assert compiled.to_string() == fasm
     occupancy = occupy(design, device=device)
@@ -837,8 +681,9 @@ def test_version_2_compiles_to_fasm(
         ),
     ],
 )
-def test_occupancy_names_what_is_reserved(
+def test_occupancy_names_what_is_prohibited(
     request: pytest.FixtureRequest,
+    tmp_path: Path,
     fabric: str,
     part: str,
     tile: str,
@@ -849,10 +694,12 @@ def test_occupancy_names_what_is_reserved(
     header = f'fasmpp 2\ndesign d for "{part}"\n'
     nodes = [device.node(device.wire(tile=device.tile(tile), name=wire))]
     named = [device.site(site) for site in sites]
-    for reserve, expected in [("", False), (f"reserve {tile}..{tile}\n", True)]:
-        occupancy = occupy(parse_design(header + reserve), device=device)
-        assert [occupancy.is_reserved(node) for node in nodes] == [expected]
-        assert [occupancy.is_site_reserved(site) for site in named] == [expected]
+    prohibit = f"prohibit(region({tile}, {tile}))\n"
+    for statement, expected in [("", False), (prohibit, True)]:
+        design = load_text(header + statement, folder=tmp_path, device=device)
+        occupancy = occupy(design, device=device)
+        assert [occupancy.is_prohibited(node) for node in nodes] == [expected]
+        assert [occupancy.is_site_prohibited(site) for site in named] == [expected]
 
 
 @pytest.mark.parametrize(
@@ -890,20 +737,20 @@ def test_constant_net_starts_at_tie_offs(device: Device) -> None:
         ('part "part-1"', 'part "other"', "targets other, but the device is part-1"),
         ("LUT.INIT[0]", "LUT.TYPO", "no feature 'LUT.TYPO'"),
         ("  AFF.ZINI", "  AFF.TYPO", "line 4: .*no feature"),
-        ("SLICE_X2Y0", "SLICE_X9Y9", "line 4: the device has no site"),
+        ("SLICE_X2Y0", "SLICE_X9Y9", "line 4: the device has no Bel"),
         ("SLICEL at SLICE_X2Y0", "SLICEM at SLICE_X2Y0", "line 4: .* is a SLICEL"),
-        ("SLICE_X3Y0", "SLICE_X2Y0", "line 7: site SLICE_X2Y0 already holds 'ff'"),
-        ('inst "lut"', 'inst "ff"', "line 7: instance 'ff' is placed twice"),
-        ('inpin "lut"', 'inpin "typo"', "line 12: no instance is called 'typo'"),
+        ("SLICE_X3Y0", "SLICE_X2Y0", "line 7: Bel SLICE_X2Y0 already holds 'ff'"),
+        ('inst "lut"', 'inst "ff"', "line 7: cell 'ff' is placed twice"),
+        ('inpin "lut"', 'inpin "typo"', "line 12: no cell is called 'typo'"),
         (
             "inpin",
             "pip INT_X0Y0 VCC -> B\n  inpin",
             "PIP INT_X0Y0 VCC -> B of net 'q' already",
         ),
         ("  pip INT_X0Y0 A -> B\n", "", "line 13: net 'q' does not reach PIP"),
-        ("  pip INT_X0Y0 B -> C", " ", "line 12: net 'q' does not reach inpin"),
+        ("  pip INT_X0Y0 B -> C", " ", "line 12: net 'q' does not reach pin"),
         ("A -> B", "B -> A", "line 13: the device has no PIP from INT_X0Y0/B"),
-        ("LUT_OUT -> CLK_IN", "LUT_IN -> LUT_OUT", "line 18: .*the site of 'lut'"),
+        ("LUT_OUT -> CLK_IN", "LUT_IN -> LUT_OUT", "line 18: .*the Bel of 'lut'"),
         ("INT_X0Y0.LUT.INIT[0]", "INT_X0Y0.B.A", "line 13: .*INT_X0Y0.B.A already"),
     ],
 )
@@ -981,7 +828,7 @@ _SINK = 'inst "x" SLICEL at SLICE_X3Y0 {\n}\n'
         "tie-off",
         "driven by a later net",
         "undocumented",
-        "through an occupied site",
+        "through an occupied Bel",
     ],
 )
 def test_suggestions_would_compile(
@@ -993,28 +840,12 @@ def test_suggestions_would_compile(
     assert found == suggestions
 
 
-@pytest.mark.parametrize(
-    ("text", "statement"),
-    [
-        pytest.param(
-            'net "n" gnd {\n  pip INT_X0Y0 B -> C\n}\n',
-            "pip INT_X0Y0 GND -> B",
-            id="version 1",
-        ),
-        pytest.param(
-            'fasmpp 2\ndesign d for "part-1"\n'
-            "net n = 1'b0 {\n  pip INT_X0Y0/B -> C\n}\n",
-            "pip INT_X0Y0/GND -> B",
-            id="version 2",
-        ),
-    ],
-)
-def test_fault_writes_a_pip_as_the_file_does(
-    device: Device, text: str, statement: str
-) -> None:
+def test_fault_writes_a_pip_as_version_1_does(device: Device) -> None:
+    text = 'net "n" gnd {\n  pip INT_X0Y0 B -> C\n}\n'
     with pytest.raises(DesignError) as caught:
         compile_design(parse_design(text), device=device)
-    assert str(caught.value).endswith(f". To connect it, add {statement}")
+    message = str(caught.value)
+    assert message.endswith(". To connect it, add pip INT_X0Y0 GND -> B")
 
 
 def test_loop_without_a_driver_is_rejected(device: Device) -> None:
@@ -1115,8 +946,8 @@ def test_cli_compile_without_fasm_names_writes_a_fault_as_json(
 @pytest.mark.parametrize(
     ("direction", "wire", "expected"),
     [
-        ("downhill", "A", "pip INT_X0Y0/A -> B\npip INT_X0Y0/A -> C  # hint\n"),
-        ("uphill", "CLK_IN", "pip INT_X0Y0/LUT_OUT -> CLK_IN  # always\n"),
+        ("downhill", "A", "INT_X0Y0/A -> B\nINT_X0Y0/A -> C  # hint\n"),
+        ("uphill", "CLK_IN", "INT_X0Y0/LUT_OUT -> CLK_IN  # always\n"),
     ],
 )
 def test_cli_query(chipdb: Path, direction: str, wire: str, expected: str) -> None:

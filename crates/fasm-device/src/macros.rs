@@ -1,413 +1,181 @@
-use crate::elaborate::ByAddress;
-use crate::fault::{Faults, Named};
-use crate::layout::{Layout, Sites, copy_names, is_array};
-use crate::{Device, Fault};
-use fasm::{
-    Design, Imported, Instance, Item, Macro, MacroItem, Net, NetStatementKind, Place, Port, Span,
-    Step, Version,
+use crate::compile::{Checked, check};
+use crate::evaluate::{NamedEnd, PlacedMacro, with_macro};
+use crate::{
+    DesignError, Device, Fault, NodeId, PinDirection, PipId, ProgramFault, SiteId, WireId,
 };
-use std::collections::hash_map::Entry;
-use std::collections::{HashMap, HashSet};
-use std::iter;
+use fasm::Version;
+use fasm::language::{Expression, LoadedProgram};
+use indexmap::{IndexMap, IndexSet};
+use std::collections::HashSet;
+use std::path::PathBuf;
 
-fn has_ends(net: &Net) -> bool {
-    net.statements.iter().any(|statement| {
-        matches!(&statement.kind, Some(NetStatementKind::Route(route))
-            if route.hops.iter().any(|hop| matches!(hop.step, Step::Ends(_))))
-    })
+/// A name of a macro for a pin or a wire that a net outside can join.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PortWire {
+    pub name: String,
+    pub wire: WireId,
+    /// `Output` if the driver of the net is in the macro.
+    pub direction: PinDirection,
 }
 
-/// The statement in `item` that elaboration writes out, if there is one.
-pub(crate) fn macro_statement<'a>(
-    item: &'a Item,
-    version: Version,
+/// What a macro uses of a device at one Bel, in the order of its text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Footprint {
+    /// The sites of its cells, then those that its PIPs pass through.
+    pub sites: Vec<SiteId>,
+    pub pips: Vec<PipId>,
+    pub ports: Vec<PortWire>,
+}
+
+/// The names of `placed` that a net outside can join. An input that a net of the macro has as
+/// a sink is not one of them.
+pub(crate) fn ports<'p>(
+    placed: &'p PlacedMacro,
+    checked: &Checked<'_>,
     device: &Device,
-) -> Option<(&'static str, Option<&'a Span>)> {
-    let (statement, span) = match item {
-        Item::Line(_) | Item::Reserve(_) | Item::Prohibit(_) => return None,
-        Item::Instance(Instance {
-            place, kind, span, ..
-        }) => match place {
-            Place::Sites(_) => ("inst NAME = MACRO([SITE])", span),
-            Place::Steps(_) => ("inst NAME = TYPE<STEP>(START)", span),
-            Place::Site(_) if version == Version::V1 || device.has_site_type(kind) => return None,
-            Place::Site(_) => ("inst NAME = MACRO(SITE)", span),
-        },
-        Item::Net(net) if net.port.is_some() => ("port", &net.span),
-        Item::Net(net) if has_ends(net) => ("~> [END, END]", &net.span),
-        Item::Net(_) => return None,
-        Item::Import(import) => ("import", &import.span),
-        Item::Macro(source) => ("macro", &source.span),
-    };
-    Some((statement, span.as_ref()))
-}
-
-/// What the text puts after the `=` of an instance.
-#[derive(Clone, Copy)]
-pub(crate) enum Kind<'a> {
-    SiteType,
-    Macro(&'a Macro),
-    /// Neither, which is a fault.
-    Unknown,
-}
-
-/// An instance, with what its names refer to.
-pub(crate) struct Placed<'a> {
-    pub(crate) instance: &'a Instance,
-    /// What the names of its file start with.
-    prefix: &'a str,
-    pub(crate) kind: Kind<'a>,
-    pub(crate) sites: Sites,
-}
-
-impl Placed<'_> {
-    pub(crate) fn names(&self) -> Vec<String> {
-        copy_names(self.instance, self.sites.len())
-    }
-}
-
-/// A statement of a design or of a macro.
-pub(crate) enum Part<'a> {
-    Instance(Placed<'a>),
-    Net(&'a Net),
-    /// One that stays as it is.
-    Kept(&'a Item),
-}
-
-pub(crate) fn ports_of(source: &Macro) -> impl Iterator<Item = (&Net, &Port)> {
-    source.items.iter().filter_map(|item| match item {
-        MacroItem::Net(net) => net.port.as_ref().map(|port| (net, port)),
-        _ => None,
-    })
-}
-
-fn instances<'p, 'a>(parts: &'p [Part<'a>]) -> impl Iterator<Item = &'p Placed<'a>> {
-    parts.iter().filter_map(|part| match part {
-        Part::Instance(placed) => Some(placed),
-        _ => None,
-    })
-}
-
-/// The names of a design or a macro, and where the first one of each is.
-#[derive(Default)]
-struct Names<'a> {
-    first: HashMap<String, (Named, Option<&'a Span>)>,
-}
-
-impl<'a> Names<'a> {
-    /// Returns whether `name` is new, and reports it if not. Two instances of site types are for
-    /// [`check`](crate::compile::check) to report.
-    fn add(
-        &mut self,
-        kind: Named,
-        name: String,
-        span: Option<&'a Span>,
-        faults: &mut Faults<'a>,
-    ) -> bool {
-        let entry = match self.first.entry(name) {
-            Entry::Vacant(entry) => {
-                entry.insert((kind, span));
-                return true;
-            }
-            Entry::Occupied(entry) => entry,
+) -> Vec<(&'p NamedEnd, PinDirection)> {
+    let sinks = (checked.nets.iter()).flat_map(|net| &net.sinks);
+    let sinks: HashSet<NodeId> = sinks
+        .filter_map(|sink| checked.placement.pin(sink.part, device).ok())
+        .map(|wire| device.node(wire))
+        .collect();
+    let ports = placed.ends.iter().filter_map(|end| {
+        let node = device.node(end.wire);
+        let is_driven = checked.occupancy.drivers.contains_key(&node) || sinks.contains(&node);
+        let has_output = || {
+            let mut pins = device.pins(node).into_iter();
+            pins.any(|pin| pin.direction == PinDirection::Output)
         };
-        let (other_kind, other) = *entry.get();
-        if (kind, other_kind) == (Named::Instance, Named::Instance) {
-            return false;
-        }
-        let fault = Fault::DeclaredTwice {
-            kind: if kind == other_kind {
-                kind
-            } else {
-                Named::Instance
-            },
-            name: entry.key().clone(),
-            other: other.map(|span| faults.sources.locate(span)),
+        let direction = match (end.pin, is_driven) {
+            (Some(PinDirection::Input), true) => return None,
+            (Some(direction), _) => direction,
+            (None, true) => PinDirection::Output,
+            (None, false) if has_output() => PinDirection::Output,
+            (None, false) => PinDirection::Input,
         };
-        faults.report(fault, span);
-        false
-    }
+        Some((end, direction))
+    });
+    ports.collect()
 }
 
-/// How far the search for cycles is with a macro.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Visit {
-    Open,
-    Done,
+fn checked<'a>(placed: &'a PlacedMacro, device: &'a Device) -> Result<Checked<'a>, DesignError> {
+    check(&placed.design, device, Version::V2, drop)
 }
 
-/// The macros of a design. None of them places itself.
-pub(crate) struct Macros<'a> {
-    by_name: HashMap<&'a str, &'a Macro>,
-    /// In the order of the text.
-    pub(crate) sources: Vec<&'a Macro>,
-    /// The parts of the design itself.
-    pub(crate) top: Vec<Part<'a>>,
-    bodies: HashMap<ByAddress<'a, Macro>, Vec<Part<'a>>>,
-    /// The macros that nothing places.
-    pub(crate) unplaced: Vec<&'a Macro>,
+/// The Bels with the same first fault.
+struct Misfit {
+    first: SiteId,
+    count: usize,
+    error: DesignError,
 }
 
-fn prefix_of(file: Option<&Imported>) -> &str {
-    file.map_or("", |file| &file.prefix)
-}
+/// The kind and the place of a fault.
+type FaultKey = (&'static str, Option<PathBuf>, Option<u32>);
 
-impl<'a> Macros<'a> {
-    /// Finds the macros and checks the names that the design and its macros state. Returns
-    /// `None` if a fault leaves nothing to write out.
-    pub(crate) fn read(
-        design: &'a Design,
-        device: &Device,
-        faults: &mut Faults<'a>,
-    ) -> Option<Self> {
-        for item in design.all_items() {
-            if let Item::Import(import) = item
-                && import.imported.is_none()
-            {
-                let path = import.path.clone();
-                faults.report(Fault::UnreadImport { path }, import.span.as_ref());
+/// Reads the first `most` places where a macro has no fault. A gap is no fault.
+///
+/// Fails if there is no such place, with the faults that the most Bels have. A Bel of a wrong
+/// type counts only if there are no others.
+pub(crate) fn places<T: Send>(
+    program: &LoadedProgram,
+    expression: &Expression,
+    device: &Device,
+    most: usize,
+    read: impl Fn(SiteId, &PlacedMacro, &Checked<'_>) -> T + Sync,
+) -> Result<Vec<T>, DesignError> {
+    with_macro(program, expression, device, |source| {
+        let mut found = Vec::new();
+        let mut misfits: IndexMap<FaultKey, Misfit> = IndexMap::new();
+        for bel in device.sites() {
+            if found.len() == most {
+                break;
             }
-        }
-        if !faults.found.is_empty() {
-            return None;
-        }
-        let sources = design
-            .items_by_file()
-            .filter_map(|(file, item)| match item {
-                Item::Macro(source) => Some((prefix_of(file), source)),
-                _ => None,
-            });
-        let sources: Vec<_> = sources.collect();
-        let mut macros = Self {
-            by_name: HashMap::new(),
-            sources: sources.iter().map(|&(_, source)| source).collect(),
-            top: Vec::new(),
-            bodies: HashMap::new(),
-            unplaced: Vec::new(),
-        };
-        let mut names = Names::default();
-        for &(prefix, source) in &sources {
-            let span = source.span.as_ref();
-            if device.has_site_type(&source.name[prefix.len()..]) {
-                let name = source.name[prefix.len()..].to_owned();
-                faults.report(Fault::MacroIsSiteType(name), span);
-            }
-            if names.add(Named::Macro, source.name.clone(), span, faults) {
-                macros.by_name.insert(&source.name, source);
-            }
-        }
-        macros.top = macros.parts_of_design(design, device);
-        macros.bodies = (sources.iter())
-            .map(|&(prefix, source)| {
-                let parts = macros.parts_of_macro(source, prefix, device);
-                (ByAddress(source), parts)
-            })
-            .collect();
-        macros.check_design(faults);
-        for &(_, source) in &sources {
-            macros.check_instances(macros.body(source), faults);
-            macros.check_macro(source, faults);
-        }
-        if macros.has_cycles(faults) {
-            return None;
-        }
-        let placed: HashSet<_> = (iter::once(&macros.top).chain(macros.bodies.values()))
-            .flat_map(|parts| instances(parts))
-            .filter_map(|placed| match placed.kind {
-                Kind::Macro(source) => Some(ByAddress(source)),
-                Kind::SiteType | Kind::Unknown => None,
-            })
-            .collect();
-        macros.unplaced = (macros.sources.iter().copied())
-            .filter(|source| !placed.contains(&ByAddress(source)))
-            .collect();
-        Some(macros)
-    }
-
-    fn placed(
-        &self,
-        instance: &'a Instance,
-        prefix: &'a str,
-        layout: &mut Layout,
-        device: &Device,
-    ) -> Part<'a> {
-        let kind = if device.has_site_type(&instance.kind) {
-            Kind::SiteType
-        } else {
-            (self.by_name.get(&*format!("{prefix}{}", instance.kind)))
-                .map_or(Kind::Unknown, |source| Kind::Macro(source))
-        };
-        Part::Instance(Placed {
-            instance,
-            prefix,
-            kind,
-            sites: layout.add(instance, prefix, device),
-        })
-    }
-
-    fn parts_of_design(&self, design: &'a Design, device: &Device) -> Vec<Part<'a>> {
-        let mut layouts: HashMap<_, Layout> = HashMap::new();
-        let parts = design
-            .items_by_file()
-            .filter_map(|(file, item)| match item {
-                Item::Line(_) | Item::Reserve(_) | Item::Prohibit(_) => Some(Part::Kept(item)),
-                Item::Instance(instance) => {
-                    let layout = layouts.entry(file.map(ByAddress)).or_default();
-                    Some(self.placed(instance, prefix_of(file), layout, device))
-                }
-                Item::Net(net) => Some(Part::Net(net)),
-                Item::Macro(_) | Item::Import(_) => None,
-            });
-        parts.collect()
-    }
-
-    /// The names of the instances in a macro have no prefix, but those of the macros have.
-    fn parts_of_macro(&self, source: &'a Macro, prefix: &'a str, device: &Device) -> Vec<Part<'a>> {
-        let mut layout = Layout::default();
-        let parts = source.items.iter().filter_map(|item| match item {
-            MacroItem::Instance(instance) => {
-                Some(self.placed(instance, prefix, &mut layout, device))
-            }
-            MacroItem::Net(net) => Some(Part::Net(net)),
-            MacroItem::Comment(_) => None,
-        });
-        parts.collect()
-    }
-
-    pub(crate) fn get(&self, name: &str) -> Option<&'a Macro> {
-        self.by_name.get(name).copied()
-    }
-
-    pub(crate) fn body(&self, source: &'a Macro) -> &[Part<'a>] {
-        &self.bodies[&ByAddress(source)]
-    }
-
-    /// The instance that a copy of `source` is placed by.
-    pub(crate) fn anchor(&self, source: &'a Macro) -> Option<&Placed<'a>> {
-        instances(self.body(source)).find(|placed| placed.instance.name == source.anchor)
-    }
-
-    /// The macros that a file whose names start with `prefix` can use, as it writes them.
-    fn known(&self, prefix: &str) -> Vec<String> {
-        let mut known: Vec<_> = (self.by_name.keys())
-            .filter_map(|name| name.strip_prefix(prefix))
-            .map(str::to_owned)
-            .collect();
-        known.sort_unstable();
-        known
-    }
-
-    pub(crate) fn unknown(&self, name: &str) -> Fault {
-        Fault::UnknownMacro {
-            name: name.to_owned(),
-            known: self.known(""),
-        }
-    }
-
-    fn check_design(&self, faults: &mut Faults<'a>) {
-        self.check_instances(&self.top, faults);
-        for part in &self.top {
-            if let Part::Net(net) = part
-                && let Some(port) = &net.port
-            {
-                let fault = Fault::PortOutsideMacro {
-                    net: net.name.clone(),
-                    port: port.name.clone(),
-                };
-                faults.report(fault, net.span.as_ref());
-            }
-        }
-    }
-
-    fn check_instances(&self, parts: &[Part<'a>], faults: &mut Faults<'a>) {
-        let mut names = Names::default();
-        for placed in instances(parts) {
-            let Instance {
-                name,
-                kind,
-                place,
-                statements,
-                span,
-                ..
-            } = placed.instance;
-            let (name, kind, span) = (name.clone(), kind.clone(), span.as_ref());
-            let named = match placed.kind {
-                Kind::SiteType => Named::Instance,
-                Kind::Macro(_) | Kind::Unknown => Named::Copy,
-            };
-            let base = is_array(place).then(|| name.clone());
-            (base.into_iter().chain(placed.names()))
-                .all(|name| names.add(named, name, span, faults));
-            match placed.kind {
-                Kind::SiteType if is_array(place) => {
-                    faults.report(Fault::ArrayOfSites { name, kind }, span);
-                }
-                Kind::Macro(_) if !statements.is_empty() => {
-                    faults.report(Fault::CopyWithBody { name, kind }, span);
-                }
-                Kind::Unknown => {
-                    let known = self.known(placed.prefix);
-                    faults.report(Fault::UnknownKind { name: kind, known }, span);
-                }
-                Kind::SiteType | Kind::Macro(_) => {}
-            }
-        }
-    }
-
-    fn check_macro(&self, source: &'a Macro, faults: &mut Faults<'a>) {
-        let mut names = Names::default();
-        for (net, port) in ports_of(source) {
-            names.add(Named::Port, port.name.clone(), net.span.as_ref(), faults);
-        }
-        if self.anchor(source).is_none() {
-            let known = instances(self.body(source)).map(|placed| placed.instance.name.clone());
-            let fault = Fault::UnknownAnchor {
-                name: source.name.clone(),
-                anchor: source.anchor.clone(),
-                known: known.collect(),
-            };
-            faults.report(fault, source.span.as_ref());
-        }
-    }
-
-    /// Reports each `inst` that makes a macro place itself.
-    fn has_cycles(&self, faults: &mut Faults<'a>) -> bool {
-        let before = faults.found.len();
-        let mut visits = HashMap::new();
-        for source in &self.sources {
-            self.find_cycles(source, &mut visits, &mut Vec::new(), faults);
-        }
-        faults.found.len() > before
-    }
-
-    /// `path` has the macros that lead to `source`.
-    fn find_cycles(
-        &self,
-        source: &'a Macro,
-        visits: &mut HashMap<ByAddress<'a, Macro>, Visit>,
-        path: &mut Vec<&'a Macro>,
-        faults: &mut Faults<'a>,
-    ) {
-        let place = ByAddress(source);
-        if visits.contains_key(&place) {
-            return;
-        }
-        visits.insert(place, Visit::Open);
-        path.push(source);
-        for placed in instances(self.body(source)) {
-            let Kind::Macro(next) = placed.kind else {
+            if !source.takes(bel) {
                 continue;
-            };
-            if visits.get(&ByAddress(next)) == Some(&Visit::Open) {
-                let open = path.iter().skip_while(|open| !std::ptr::eq(**open, next));
-                let chain = open.copied().chain([next]).map(|open| open.name.clone());
-                let fault = Fault::MacroCycle(chain.collect());
-                faults.report(fault, placed.instance.span.as_ref());
-            } else {
-                self.find_cycles(next, visits, path, faults);
+            }
+            let result = source.at(bel).and_then(|placed| {
+                let checked = checked(&placed, device)?;
+                Ok(read(bel, &placed, &checked))
+            });
+            match result {
+                Ok(value) => found.push(value),
+                Err(error) => {
+                    let first = &error.diagnostics[0];
+                    let file = first.location.as_ref().and_then(|place| place.file.clone());
+                    let key = (first.fault.code(), file, first.line());
+                    let misfit = misfits.entry(key).or_insert_with(|| Misfit {
+                        first: bel,
+                        count: 0,
+                        error,
+                    });
+                    misfit.count += 1;
+                }
             }
         }
-        path.pop();
-        visits.insert(place, Visit::Done);
-    }
+        if !found.is_empty() {
+            return Ok(found);
+        }
+        let expression = expression.to_string();
+        let common = (misfits.into_values().rev()).max_by_key(|misfit| {
+            let first = &misfit.error.diagnostics[0].fault;
+            let is_wrong_type = matches!(first, Fault::Program(ProgramFault::WrongType { .. }));
+            (!is_wrong_type, misfit.count)
+        });
+        let Some(Misfit { first, error, .. }) = common else {
+            return Err(Fault::NoBelOfType { expression }.into());
+        };
+        let bel = device.site_name(first).to_owned();
+        let mut faults = DesignError::from(Fault::NoAnchor { expression, bel });
+        faults.diagnostics.extend(error.diagnostics);
+        Err(faults)
+    })?
+}
+
+/// The Bels where the macro that `expression` names, such as `column<stage, 4>`, has no fault,
+/// sorted. A gap does not leave a Bel out.
+///
+/// The macro is alone: the cells, the nets and the `prohibit` calls of its file do not count.
+///
+/// Fails with the faults of the program, or if the macro fits at no Bel.
+pub fn anchors(
+    program: &LoadedProgram,
+    expression: &Expression,
+    device: &Device,
+) -> Result<Vec<SiteId>, DesignError> {
+    places(program, expression, device, usize::MAX, |bel, _, _| bel)
+}
+
+/// What the macro that `expression` names uses of `device` at `bel`.
+///
+/// Fails with every fault that [`compile`](crate::compile) finds in the macro there, a gap
+/// included.
+pub fn footprint(
+    program: &LoadedProgram,
+    expression: &Expression,
+    bel: SiteId,
+    device: &Device,
+) -> Result<Footprint, DesignError> {
+    let placed = with_macro(program, expression, device, |source| source.at(bel))??;
+    let checked = checked(&placed, device)?.closed()?;
+    let pips: Vec<_> = (checked.nets.iter())
+        .flat_map(|net| net.arcs.iter().map(|arc| arc.pip.part))
+        .collect();
+    let cells = (placed.design.items.iter()).filter_map(|item| match item {
+        fasm::Item::Instance(instance) => checked.placement.site(&instance.name),
+        _ => None,
+    });
+    let through = pips.iter().filter_map(|&pip| device.site_through(pip));
+    let sites: IndexSet<_> = cells.chain(through).collect();
+    let ports = ports(&placed, &checked, device).into_iter();
+    Ok(Footprint {
+        sites: sites.into_iter().collect(),
+        ports: ports
+            .map(|(end, direction)| PortWire {
+                name: end.name.clone(),
+                wire: end.wire,
+                direction,
+            })
+            .collect(),
+        pips,
+    })
 }

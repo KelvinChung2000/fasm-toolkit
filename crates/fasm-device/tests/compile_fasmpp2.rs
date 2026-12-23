@@ -1,41 +1,33 @@
-use fasm::{Expression, InstanceStatement, Item, NetStatementKind, Step, Version};
-use fasm_device::{compile, occupy, upgrade};
+use fasm::{Expression, InstanceStatement, Item, NetStatementKind, Step};
+use fasm_device::{compile, occupy};
 use rstest::rstest;
 use std::collections::{HashMap, HashSet};
 
 mod common;
-use common::names::{Names, SOURCE_FIRST, TWO_TILE, codes, mix, net};
+use common::names::{Names, SOURCE_FIRST, TWO_TILE, codes};
+use common::program::{mix, net};
 
 impl Names {
-    /// The FASM of a design with `statements`, or its faults and their codes.
-    fn compile(&self, statements: &str) -> Result<String, (String, Vec<&'static str>)> {
-        compile(&self.design(statements), &self.device())
-            .map(fasm::to_text)
-            .map_err(|error| {
-                let codes = (error.diagnostics.iter()).map(|found| found.fault.code());
-                (error.to_string(), codes.collect())
-            })
-    }
-
-    fn assert_faults(&self, statements: &str, faults: &str, codes: &[&str]) {
-        let expected = self.fill(faults);
-        assert_eq!(self.compile(statements), Err((expected, codes.to_vec())));
+    fn assert_faults(&self, statements: &str, faults: &str, expected: &[&str]) {
+        let error = self.compiled(statements).unwrap_err();
+        assert_eq!(error.to_string(), self.fill(faults));
+        assert_eq!(codes(&error), expected);
     }
 
     fn assert_fasm(&self, statements: &str, fasm: &str) {
         let expected = self.fill(&format!("{{ part = \"PART\" }}\n{fasm}"));
-        assert_eq!(self.compile(statements), Ok(expected));
+        assert_eq!(self.compiled(statements).unwrap(), expected);
     }
 }
 
 #[rstest]
-#[case::option("CLOCK: RISING", "TILE.CLOCK.RISING\n")]
-#[case::option_with_two_features("LEVEL: \"1.8\"", "TILE.MIX_NAME.L0\nTILE.MIX_NAME.L1\n")]
-#[case::option_without_features("LEVEL: \"1.0\"", "")]
-#[case::option_twice("CLOCK: RISING\nCLOCK: RISING", "TILE.CLOCK.RISING\n")]
-#[case::number("TABLE: 8'h2D", "TILE.MIX_NAME.INIT[7:0] = 8'h2D\n")]
-#[case::number_without_a_width("TABLE: 45", "TILE.MIX_NAME.INIT[7:0] = 45\n")]
-#[case::number_in_two_formats("TABLE: 8'h2D\nTABLE: 45", "TILE.MIX_NAME.INIT[7:0] = 8'h2D\n")]
+#[case::option("CLOCK = RISING", "TILE.CLOCK.RISING\n")]
+#[case::option_with_two_features("LEVEL = \"1.8\"", "TILE.MIX_NAME.L0\nTILE.MIX_NAME.L1\n")]
+#[case::option_without_features("LEVEL = \"1.0\"", "")]
+#[case::option_twice("CLOCK = RISING\nCLOCK = RISING", "TILE.CLOCK.RISING\n")]
+#[case::number("TABLE = 8'h2D", "TILE.MIX_NAME.INIT[7:0] = 8'h2D\n")]
+#[case::number_without_a_width("TABLE = 45", "TILE.MIX_NAME.INIT[7:0] = 45\n")]
+#[case::number_in_two_formats("TABLE = 8'h2D\nTABLE = 45", "TILE.MIX_NAME.INIT[7:0] = 8'h2D\n")]
 #[case::equation("TABLE.LOW = I0 & ~I1", "TILE.MIX_NAME.INIT[7:0] = 8'h2\n")]
 #[case::equation_above_bit_0("TABLE.HIGH = I0 & ~I1", "TILE.MIX_NAME.INIT[7:0] = 8'h40\n")]
 #[case::two_outputs(
@@ -47,7 +39,7 @@ impl Names {
     "TILE.MIX_NAME.INIT[7:0] = 8'hF\n"
 )]
 #[case::equation_and_number_agree(
-    "TABLE.LOW = I0\nCLOCK: RISING\nTABLE: 8'b10101010",
+    "TABLE.LOW = I0\nCLOCK = RISING\nTABLE = 8'b10101010",
     "TILE.MIX_NAME.INIT[7:0] = 8'b10101010\nTILE.CLOCK.RISING\n"
 )]
 #[case::equation_and_line_agree(
@@ -64,21 +56,21 @@ fn instance_compiles(
 
 #[rstest]
 #[case::option(
-    "CLOCK: RISING { a = \"1\", b = \"2\" } # note",
+    "CLOCK = RISING { a = \"1\", b = \"2\" } # note",
     "TILE.CLOCK.RISING { a = \"1\", b = \"2\" }\n"
 )]
 #[case::option_with_two_features(
-    "LEVEL: \"1.8\" { a = \"1\" }",
+    "LEVEL = \"1.8\" { a = \"1\" }",
     "TILE.MIX_NAME.L0 { a = \"1\" }\nTILE.MIX_NAME.L1 { a = \"1\" }\n"
 )]
-#[case::option_without_features("LEVEL: \"1.0\" { a = \"1\" }", "")]
+#[case::option_without_features("LEVEL = \"1.0\" { a = \"1\" }", "")]
 #[case::option_twice(
-    "CLOCK: RISING { a = \"1\" }\nCLOCK: RISING { a = \"2\" }",
+    "CLOCK = RISING { a = \"1\" }\nCLOCK = RISING { a = \"2\" }",
     "TILE.CLOCK.RISING { a = \"1\", a = \"2\" }\n"
 )]
 #[case::word_of_several_statements(
     "TABLE.LOW = I0 { a = \"1\" }\nTABLE.HIGH = I0 { b = \"2\", a = \"1\" }\n\
-     TABLE: 8'hCA { c = \"3\" }",
+     TABLE = 8'hCA { c = \"3\" }",
     "TILE.MIX_NAME.INIT[7:0] = 8'hCA { a = \"1\", b = \"2\", c = \"3\" }\n"
 )]
 fn annotations_go_to_the_lines_of_their_statements(
@@ -92,19 +84,19 @@ fn annotations_go_to_the_lines_of_their_statements(
 #[rstest]
 #[case::two_inputs(
     TWO_TILE,
-    "SLICEL(SLICE_X3Y0)",
+    "SLICE_X3Y0",
     "ALUT.O6 = A1 & A2",
     "INT_X0Y0.SLICEL_X1.ALUT.INIT[3:0] = 4'h8\n"
 )]
 #[case::outputs_that_share_entries(
     TWO_TILE,
-    "SLICEL(SLICE_X3Y0)",
+    "SLICE_X3Y0",
     "ALUT.O5 = ~A1\n  ALUT.O6 = ~A1 & ~A2",
     "INT_X0Y0.SLICEL_X1.ALUT.INIT[3:0] = 4'h1\n"
 )]
 #[case::four_inputs(
     SOURCE_FIRST,
-    "LUT4(X1Y0.A)",
+    "X1Y0.A",
     "LUT.O = I0 & I1 & I2 & I3 | ~(I0 | I1 | I2 | I3)",
     "X1Y0.A.INIT[15:0] = 16'h8001\n"
 )]
@@ -114,18 +106,18 @@ fn lut_of_each_size_compiles(
     #[case] statement: &str,
     #[case] fasm: &str,
 ) {
-    fabric.assert_fasm(&format!("inst i = {site} {{\n  {statement}\n}}\n"), fasm);
+    fabric.assert_fasm(&format!("i = {site} {{\n  {statement}\n}}\n"), fasm);
 }
 
 /// `O5` is the half of `O6` where `A2` is low, and `HIGH` is the half where it is high.
 fn slice(equations: &str) -> String {
-    format!("inst i = SLICEL(SLICE_X3Y0) {{\n{equations}\n}}\n")
+    format!("i = SLICE_X3Y0 {{\n{equations}\n}}\n")
 }
 
 #[rstest]
 #[case::low_half("ALUT.O5 = ~A1", "ALUT.O6 = A1", "4'h9")]
 #[case::constant("ALUT.O5 = A1", "ALUT.O6 = 1'b0", "4'h2")]
-#[case::number_of_both("ALUT.O5 = ~A1\nALUT.INIT: 4'h9", "ALUT.O6 = A1", "4'h9")]
+#[case::number_of_both("ALUT.O5 = ~A1\nALUT.INIT = 4'h9", "ALUT.O6 = A1", "4'h9")]
 #[case::input_that_is_not_needed("ALUT.O5 = ~A1", "ALUT.O6 = A1 & (A2 | ~A2)", "4'h9")]
 fn output_leaves_the_low_half_to_a_smaller_one(
     #[case] first: &str,
@@ -143,31 +135,28 @@ fn output_leaves_the_low_half_to_a_smaller_one(
 #[case::half_where_the_input_is_high("ALUT.HIGH = ~A1\nALUT.O6 = A1")]
 #[case::two_equations_of_one_output("ALUT.O6 = ~A1\nALUT.O6 = A1")]
 fn outputs_that_both_hold_as_written(#[case] equations: &str) {
-    let (_, codes) = TWO_TILE.compile(&slice(equations)).unwrap_err();
-    assert_eq!(codes, ["word-conflict"]);
+    let error = TWO_TILE.compiled(&slice(equations)).unwrap_err();
+    assert_eq!(codes(&error), ["word-conflict"]);
 }
 
-const ZERO: &str = "net zero {\n  1'b0 -> INT_X0Y0/LUT_IN2\n}\n";
-const ONE: &str = "net one {\n  1'b1 -> INT_X0Y0/LUT_IN2 -> i.A2\n}\n";
+const ZERO: &str = "zero = 1'b0 -> INT_X0Y0/LUT_IN2\n";
+
+const ONE: &str = "one = 1'b1 -> INT_X0Y0/LUT_IN2 -> i.A2\n";
 
 #[rstest]
 #[case::net_that_drives_it("O6 = A1", ZERO, Some("zero"))]
-#[case::net_that_ends_at_it(
-    "O6 = A1",
-    "net n = 1'b0 {\n  pip INT_X0Y0/GND -> LUT_IN2\n  inpin i.A2\n}\n",
-    Some("n")
-)]
+#[case::net_that_ends_at_it("O6 = A1", "n = 1'b0 -> INT_X0Y0/GND -> LUT_IN2 -> i.A2\n", Some("n"))]
 #[case::vcc_net("O6 = A1", ONE, None)]
 #[case::same_value_in_both_halves("O6 = ~A1", ZERO, None)]
 #[case::input_in_the_equation("O6 = A2 & A1 | ~A2 & ~A1", ZERO, None)]
 fn input_that_must_be_high(#[case] equation: &str, #[case] net: &str, #[case] user: Option<&str>) {
     let design = slice(&format!("ALUT.O5 = ~A1\nALUT.{equation}")) + net;
     let Some(user) = user else {
-        TWO_TILE.compile(&design).unwrap();
+        TWO_TILE.compiled(&design).unwrap();
         return;
     };
     let fault = format!(
-        "line 5: output O6 of LUT ALUT of site SLICE_X3Y0 is right only while input A2 is high, \
+        "line 5: output O6 of LUT ALUT of Bel SLICE_X3Y0 is right only while input A2 is high, \
          but net '{user}' uses that pin. Tie A2 to a `1'b1` net, or write A2 in the equation, \
          such as `A2 & f | ~A2 & g`"
     );
@@ -178,8 +167,8 @@ fn input_that_must_be_high(#[case] equation: &str, #[case] net: &str, #[case] us
 fn feature_that_two_instances_share_is_written_once(
     #[values(TWO_TILE, SOURCE_FIRST)] fabric: Names,
 ) {
-    let design = "inst mix = MIX(MIX_SITE) {\n  CLOCK: RISING\n}\n\
-                  inst pad = PAD(PAD_SITE) {\n  CLOCK: RISING\n}\n";
+    let design = "mix = MIX_SITE {\n  CLOCK = RISING\n}\n\
+                  pad = PAD_SITE {\n  CLOCK = RISING\n}\n";
     fabric.assert_fasm(design, "TILE.CLOCK.RISING\n");
 }
 
@@ -190,21 +179,17 @@ fn feature_that_two_instances_share_is_written_once(
 #[case::inferred_way_to_a_wire("pad.Z -> TILE/TAP", "TILE.TWIN0>TAP\n")]
 #[case::step_with_a_tile("pad.Z -> TILE/TWIN0 -> TILE/TAP", "TILE.TWIN0>TAP\n")]
 #[case::through(
-    "pad.Z -> MIX_SITE(I -> O) -> TILE/TAP_OUT",
+    "pad.Z -> MIX_SITE.I -> MIX_SITE.O -> TILE/TAP_OUT",
     "TILE.TWIN0>TAP\nTILE.MIX_NAME.BYPASS\n"
 )]
-#[case::start_wire_that_the_net_reaches("outpin pad.Z\nTILE/TWIN0 -> TAP", "TILE.TWIN0>TAP\n")]
 #[case::start_wire_that_a_later_route_drives(
-    "TILE/TAP -> MIX_SITE(I -> O)\npad.Z -> TILE/TAP",
+    "TILE/TAP -> MIX_SITE.I -> MIX_SITE.O\npad.Z -> TILE/TAP",
     "TILE.MIX_NAME.BYPASS\nTILE.TWIN0>TAP\n"
 )]
-#[case::outpin_after_its_route("pad.Z -> TILE/TAP\noutpin pad.Z", "TILE.TWIN0>TAP\n")]
 #[case::pip_in_two_routes(
-    "pad.Z -> TILE/TWIN0 -> TAP\npad.Z -> TILE/TWIN0 -> MEET\n\
-     pip TILE/TWIN0 -> TAP",
+    "pad.Z -> TILE/TWIN0 -> TAP\npad.Z -> TILE/TWIN0 -> MEET\nTILE/TWIN0 -> TAP",
     "TILE.TWIN0>TAP\nTILE.TWIN0>MEET\n"
 )]
-#[case::unused_driver("outpin pad.Z", "")]
 fn route_compiles(
     #[values(TWO_TILE, SOURCE_FIRST)] fabric: Names,
     #[case] statements: &str,
@@ -222,95 +207,81 @@ fn pin_step_finds_the_way_in(#[values(TWO_TILE, SOURCE_FIRST)] fabric: Names) {
 #[rstest]
 #[case::wire_of_a_node_in_another_tile(
     SOURCE_FIRST,
-    "inst ff = FF(X0Y0.A.FF) {\n}\ninst lut = LUT4(X1Y0.A) {\n}\n\
-     net n {\n  ff.Q -> X0Y0/OUT -> X1Y0/IN -> I0 -> lut.I0\n}\n",
+    "ff = X0Y0.`A.FF` {}\nlut = X1Y0.A {}\n\
+     n = ff.Q -> X0Y0/OUT -> X1Y0/IN -> I0 -> lut.I0\n",
     "# net n\nX0Y0.Q.OUT\nX1Y0.IN.I0\n"
 )]
 #[case::route_through_a_buffer(
     TWO_TILE,
-    "inst lut = SLICEL(SLICE_X3Y0) {\n}\n\
-     net n {\n  lut.A -> BUFHCE_X1Y13(I -> O) -> INT_X0Y0/SPINE\n}\n",
+    "lut = SLICE_X3Y0 {}\n\
+     n = lut.A -> BUFHCE_X1Y13.I -> BUFHCE_X1Y13.O -> INT_X0Y0/SPINE\n",
     "# net n\nINT_X0Y0.CLK_IN.LUT_OUT\nINT_X0Y0.BUFHCE.BUFHCE_X1Y1.IN_USE\n\
      INT_X0Y0.BUFHCE.BUFHCE_X1Y1.ZINV_CE\nINT_X0Y0.SPINE.CLK_OUT\n"
 )]
 #[case::constant_of_the_net(
     TWO_TILE,
-    "net n {\n  1'b0 -> INT_X0Y0/B -> C\n}\n",
+    "n = 1'b0 -> INT_X0Y0/B -> C\n",
     "# net n\nINT_X0Y0.B.GND\nINT_X0Y0.C.B\n"
 )]
-#[case::constant_of_the_route(
-    TWO_TILE,
-    "net n {\n  1'b1 -> INT_X0Y0/B\n}\n",
-    "# net n\nINT_X0Y0.B.VCC\n"
-)]
-#[case::start_wire_that_a_default_pip_drives(
-    TWO_TILE,
-    "net n = 1'b1 {\n  INT_X0Y0/B -> C\n}\n",
-    "# net n\nINT_X0Y0.C.B\nINT_X0Y0.B.VCC\n"
-)]
-#[case::start_wire_of_a_constant(
-    TWO_TILE,
-    "net n = 1'b0 {\n  INT_X0Y0/GND -> B\n}\n",
-    "# net n\nINT_X0Y0.B.GND\n"
-)]
+#[case::constant_of_the_route(TWO_TILE, "n = 1'b1 -> INT_X0Y0/B\n", "# net n\nINT_X0Y0.B.VCC\n")]
 fn route_on_one_fabric_compiles(#[case] fabric: Names, #[case] design: &str, #[case] fasm: &str) {
     fabric.assert_fasm(design, fasm);
 }
 
 #[rstest]
 #[case::unknown_setting(
-    "TYPO: 1",
-    "line 4: site MIX_SITE has no setting 'TYPO'. Its settings are CLOCK, TABLE, LEVEL",
-    "unknown-setting"
+    "TYPO = 1",
+    "line 4: tile type KIND has no feature 'MIX_NAME.TYPO' (from TILE.MIX_NAME.TYPO)",
+    "unknown-feature"
 )]
 #[case::unknown_option(
-    "CLOCK: TYPO",
-    "line 4: setting CLOCK of site MIX_SITE has no option TYPO. Its options are RISING, FALLING",
+    "CLOCK = TYPO",
+    "line 4: setting CLOCK of Bel MIX_SITE has no option TYPO. Its options are RISING, FALLING",
     "unknown-option"
 )]
 #[case::number_for_an_option(
-    "CLOCK: 1",
-    "line 4: setting CLOCK of site MIX_SITE has no option 1. Its options are RISING, FALLING",
+    "CLOCK = 1",
+    "line 4: setting CLOCK of Bel MIX_SITE has no option 1. Its options are RISING, FALLING",
     "unknown-option"
 )]
 #[case::unknown_quoted_option(
-    "LEVEL: \"2.5\"",
-    "line 4: setting LEVEL of site MIX_SITE has no option \"2.5\". Its options are \"1.0\", \"1.8\"",
+    "LEVEL = \"2.5\"",
+    "line 4: setting LEVEL of Bel MIX_SITE has no option \"2.5\". Its options are \"1.0\", \"1.8\"",
     "unknown-option"
 )]
 #[case::option_for_a_number(
-    "TABLE: RISING",
-    "line 4: setting TABLE of site MIX_SITE is a number of 8 bits, not RISING",
+    "TABLE = \"RISING\"",
+    "line 4: setting TABLE of Bel MIX_SITE is a number of 8 bits, not RISING",
     "option-for-number"
 )]
 #[case::number_too_wide(
-    "TABLE: 256",
-    "line 4: 256 does not fit in the 8 bits of setting TABLE of site MIX_SITE",
+    "TABLE = 256",
+    "line 4: 256 does not fit in the 8 bits of setting TABLE of Bel MIX_SITE",
     "number-too-wide"
 )]
 #[case::width_too_wide(
-    "TABLE: 9'h1",
-    "line 4: 9'h1 does not fit in the 8 bits of setting TABLE of site MIX_SITE",
+    "TABLE = 9'h1",
+    "line 4: 9'h1 does not fit in the 8 bits of setting TABLE of Bel MIX_SITE",
     "number-too-wide"
 )]
 #[case::setting_twice(
-    "CLOCK: RISING\nCLOCK: FALLING",
-    "line 5: setting CLOCK of instance 'mix' is FALLING here, but RISING on line 4. Keep one of them",
+    "CLOCK = RISING\nCLOCK = FALLING",
+    "line 5: setting CLOCK of cell 'mix' is FALLING here, but RISING on line 4. Keep one of them",
     "setting-twice"
 )]
 #[case::unknown_lut(
     "TYPO.LOW = I0",
-    "line 4: site MIX_SITE has no LUT 'TYPO'. Its LUTs are TABLE",
-    "unknown-lut"
+    "line 4: Bel MIX_SITE has no setting 'TYPO.LOW'. Its settings are CLOCK, TABLE, LEVEL",
+    "unknown-setting"
 )]
 #[case::unknown_output(
     "TABLE.TYPO = I0",
-    "line 4: LUT TABLE of site MIX_SITE has no output TYPO. Its outputs are LOW, HIGH",
+    "line 4: LUT TABLE of Bel MIX_SITE has no output TYPO. Its outputs are LOW, HIGH",
     "unknown-lut-output"
 )]
 #[case::unknown_input(
     "TABLE.LOW = I0 & TYPO",
-    "line 4: output LOW of LUT TABLE of site MIX_SITE has no input TYPO. Its inputs are I0, I1",
+    "line 4: output LOW of LUT TABLE of Bel MIX_SITE has no input TYPO. Its inputs are I0, I1",
     "unknown-lut-input"
 )]
 #[case::equations_disagree(
@@ -319,17 +290,17 @@ fn route_on_one_fabric_compiles(#[case] fabric: Names, #[case] design: &str, #[c
     "word-conflict"
 )]
 #[case::equation_after_a_number(
-    "TABLE: 0\nTABLE.HIGH = I0",
+    "TABLE = 0\nTABLE.HIGH = I0",
     "line 5: `TABLE.HIGH` and `TABLE` on line 4 disagree on bit 6 of TILE.MIX_NAME.INIT, which is entry 2 of HIGH (I1=0, I0=1). Change one of them",
     "word-conflict"
 )]
 #[case::number_after_an_equation(
-    "TABLE.HIGH = I0\nTABLE: 0",
+    "TABLE.HIGH = I0\nTABLE = 0",
     "line 5: `TABLE` and `TABLE.HIGH` on line 4 disagree on bit 6 of TILE.MIX_NAME.INIT, which is entry 2 of HIGH (I1=0, I0=1). Change one of them",
     "word-conflict"
 )]
 #[case::line_after_a_number(
-    "TABLE: 0\nINIT[3:2] = 2'b10",
+    "TABLE = 0\nINIT[3:2] = 2'b10",
     "line 5: `TILE.MIX_NAME.INIT[3:2]` and `TABLE` on line 4 disagree on bit 3 of TILE.MIX_NAME.INIT. Change one of them",
     "word-conflict"
 )]
@@ -350,43 +321,13 @@ fn faulty_instance(
 #[rstest]
 #[case::no_driver(
     "TILE/TWIN0 -> TAP",
-    "line 5: net 'n' has 0 drivers. Give it one outpin, or make it a constant net",
-    "not-one-driver"
-)]
-#[case::two_drivers(
-    "outpin pad.Z\n1'b0 -> TILE/TAP",
-    "line 5: net 'n' has 2 drivers. Give it one outpin, or make it a constant net",
-    "not-one-driver"
-)]
-#[case::driver_without_an_instance(
-    "typo.Z -> TILE/TAP",
-    "line 6: no instance is called 'typo'",
-    "unknown-instance"
-)]
-#[case::sink_without_an_instance(
-    "pad.Z -> typo.D",
-    "line 6: no instance is called 'typo'",
-    "unknown-instance"
-)]
-#[case::unknown_pin(
-    "pad.Z -> pad.TYPO",
-    "line 6: site PAD_SITE has no routable pin 'TYPO'",
-    "unknown-pin"
+    "line 6: no net reaches wire TILE/TWIN0, where this path starts. Start it at a pin, or write a path to that wire",
+    "no-net-at-wire"
 )]
 #[case::unknown_wire(
     "pad.Z -> TILE/TYPO",
-    "line 6: tile TILE has no wire 'TYPO'",
+    "line 6: tile TILE has no wire `TYPO`. Correct the name, or choose another tile",
     "unknown-wire"
-)]
-#[case::unknown_tile(
-    "pad.Z -> TYPO/TAP",
-    "line 6: the device has no tile 'TYPO'",
-    "unknown-tile"
-)]
-#[case::unknown_site(
-    "pad.Z -> TYPO(I -> O)",
-    "line 6: the device has no site 'TYPO'",
-    "unknown-site"
 )]
 #[case::no_pip(
     "pad.Z -> TILE/MIX_I0",
@@ -415,38 +356,18 @@ fn faulty_instance(
 )]
 #[case::hidden_through(
     "pad.Z -> TILE/TAP -> TAP_OUT",
-    "line 6: PIP TILE/TAP -> TAP_OUT passes through a site. Write it in a path as the step `MIX_SITE(I -> O)`",
+    "line 6: PIP TILE/TAP -> TAP_OUT passes through a Bel. Write it in a path as `MIX_SITE.I -> MIX_SITE.O`",
     "hidden-through"
-)]
-#[case::hidden_through_pip(
-    "pad.Z -> TILE/TAP\npip TILE/TAP -> TAP_OUT",
-    "line 7: PIP TILE/TAP -> TAP_OUT passes through a site. Write it in a path as the step `MIX_SITE(I -> O)`",
-    "hidden-through"
-)]
-#[case::no_path_between_the_pins(
-    "pad.Z -> MIX_SITE(I -> I0)",
-    "line 6: site MIX_SITE has no path from I to I0. Its paths are `MIX_SITE(I -> O)`",
-    "no-path-through"
 )]
 #[case::site_without_paths(
-    "pad.Z -> PAD_SITE(D -> Z)",
-    "line 6: site PAD_SITE has no path from D to Z. It has no paths. Choose another site",
+    "pad.Z -> PAD_SITE.D -> PAD_SITE.Z",
+    "line 6: Bel PAD_SITE has no path from D to Z. It has no paths. Choose another Bel",
     "no-path-through"
 )]
 #[case::unreached_start(
     "pad.Z -> TILE/TWIN0\nTILE/MEET -> MEET",
-    "line 7: net 'n' does not reach wire TILE/MEET. To connect it, add pip TILE/TWIN0 -> MEET or pip TILE/TWIN1 -> MEET",
+    "line 7: net 'n' does not reach wire TILE/MEET. To connect it, add `TILE/TWIN0 -> MEET` or `TILE/TWIN1 -> MEET`",
     "unreached-wire"
-)]
-#[case::unreached_pip(
-    "outpin pad.Z\nTILE/TAP -> MIX_SITE(I -> O)",
-    "line 7: net 'n' does not reach PIP TILE/TAP -> TAP_OUT",
-    "unreached-pip"
-)]
-#[case::unreached_sink(
-    "outpin pad.Z\ninpin pad.D\npip TILE/PAD_OUT -> TWIN0",
-    "line 7: net 'n' does not reach inpin pad.D. To connect it, add pip TILE/TWIN0 -> MEET or pip TILE/TWIN1 -> MEET",
-    "unreached-sink"
 )]
 #[case::second_driver(
     "pad.Z -> TILE/TWIN0 -> MEET\npad.Z -> TILE/TWIN0 -> TWIN1 -> MEET",
@@ -462,13 +383,13 @@ fn faulty_route(
     fabric.assert_faults(&net(statements), fault, &[code]);
 }
 
-const TWO_CLOCKS: &str = "inst mix = MIX(MIX_SITE) {\n  CLOCK: RISING\n}\n\
-                          inst pad = PAD(PAD_SITE) {\n  CLOCK: FALLING\n}\n";
+const TWO_CLOCKS: &str = "mix = MIX_SITE {\n  CLOCK = RISING\n}\n\
+                          pad = PAD_SITE {\n  CLOCK = FALLING\n}\n";
 
 #[rstest]
 #[case::settings_of_two_instances(TWO_CLOCKS.to_owned(), "line 7: feature TILE.CLOCK.FALLING and TILE.CLOCK.RISING on line 4 disagree on bit 53 of tile TILE. Remove one of them", &["bit-conflict"])]
 #[case::line_and_setting(
-    format!("TILE.CLOCK.FALLING\n{}", mix("CLOCK: RISING")),
+    format!("TILE.CLOCK.FALLING\n{}", mix("CLOCK = RISING")),
     "line 5: feature TILE.CLOCK.RISING and TILE.CLOCK.FALLING on line 3 disagree on bit 53 of tile TILE. Remove one of them",
     &["bit-conflict"]
 )]
@@ -478,7 +399,7 @@ const TWO_CLOCKS: &str = "inst mix = MIX(MIX_SITE) {\n  CLOCK: RISING\n}\n\
     &["bit-conflict"]
 )]
 #[case::line_and_word(
-    format!("TILE.MIX_NAME.INIT[5]\n{}", mix("TABLE: 1")),
+    format!("TILE.MIX_NAME.INIT[5]\n{}", mix("TABLE = 1")),
     "line 3: `TILE.MIX_NAME.INIT[5]` and `TABLE` on line 5 disagree on bit 5 of TILE.MIX_NAME.INIT. Change one of them",
     &["word-conflict"]
 )]
@@ -488,14 +409,14 @@ const TWO_CLOCKS: &str = "inst mix = MIX(MIX_SITE) {\n  CLOCK: RISING\n}\n\
     &["second-driver"]
 )]
 #[case::through_a_used_site(
-    mix("") + &net("pad.Z -> MIX_SITE(I -> O)"),
-    "line 9: PIP TILE/TAP -> TAP_OUT passes through the site of 'mix'",
+    mix("") + &net("pad.Z -> MIX_SITE.I -> MIX_SITE.O"),
+    "line 9: PIP TILE/TAP -> TAP_OUT passes through the Bel of 'mix'",
     &["through-used-site"]
 )]
 #[case::every_statement(
-    mix("TYPO: 1\nCLOCK: TYPO") + &net("pad.Z -> TILE/TYPO"),
-    "line 4: site MIX_SITE has no setting 'TYPO'. Its settings are CLOCK, TABLE, LEVEL\nline 5: setting CLOCK of site MIX_SITE has no option TYPO. Its options are RISING, FALLING\nline 10: tile TILE has no wire 'TYPO'",
-    &["unknown-setting", "unknown-option", "unknown-wire"]
+    mix("TYPO = 1\nCLOCK = TYPO") + &net("pad.Z -> TILE/TYPO"),
+    "line 5: setting CLOCK of Bel MIX_SITE has no option TYPO. Its options are RISING, FALLING\nline 10: tile TILE has no wire `TYPO`. Correct the name, or choose another tile",
+    &["unknown-option", "unknown-wire"]
 )]
 fn statements_that_disagree(
     #[values(TWO_TILE, SOURCE_FIRST)] fabric: Names,
@@ -509,8 +430,8 @@ fn statements_that_disagree(
 #[rstest]
 fn undocumented_pip_of_a_route_is_a_fault() {
     TWO_TILE.assert_faults(
-        "net n {\n  1'b1 -> TILE/C\n}\n",
-        "line 4: the database has no feature for PIP TILE VCC -> C",
+        "n = 1'b1 -> TILE/C\n",
+        "line 3: the database has no feature for PIP TILE VCC -> C",
         &["undocumented-pip"],
     );
 }
@@ -584,17 +505,13 @@ fn step_without_a_tile_is_a_fault(#[values(TWO_TILE, SOURCE_FIRST)] fabric: Name
     "line 6: the path from TILE/TWIN0 to pad.D is open. FILL"
 )]
 #[case::to_a_path_through_a_site(
-    "pad.Z ~> MIX_SITE(I -> O)",
-    "line 6: the path from pad.Z to MIX_SITE I is open. FILL"
+    "pad.Z ~> MIX_SITE.I -> MIX_SITE.O",
+    "line 6: the path from pad.Z to MIX_SITE.I is open. FILL"
 )]
 #[case::two_gaps(
-    "TILE/TWIN1 ~> TAP ~> MEET\noutpin pad.Z",
+    "TILE/TWIN1 ~> TAP ~> MEET\npad.Z -> TILE/TWIN0",
     "line 6: the path from TILE/TWIN1 to TILE/TAP is open. FILL\n\
      line 6: the path from TILE/TAP to TILE/MEET is open. FILL"
-)]
-#[case::pin_of_a_net_without_a_path(
-    "inpin pad.D # far\noutpin pad.Z",
-    "line 6: the path from pad.Z to pad.D is open. FILL"
 )]
 fn gap_is_a_fault(
     #[values(TWO_TILE, SOURCE_FIRST)] fabric: Names,
@@ -604,13 +521,9 @@ fn gap_is_a_fault(
     let (design, device) = (fabric.design(&net(statements)), fabric.device());
     let faults = fabric.fill(faults);
     let faults = faults.replace("FILL", "Run `route` to fill it, or write its steps");
-    for error in [
-        compile(&design, &device).unwrap_err(),
-        upgrade(&design, &device).unwrap_err(),
-    ] {
-        assert_eq!(error.to_string(), faults);
-        assert_eq!(codes(&error), vec!["open-gap"; faults.lines().count()]);
-    }
+    let error = compile(&design, &device).unwrap_err();
+    assert_eq!(error.to_string(), faults);
+    assert_eq!(codes(&error), vec!["open-gap"; faults.lines().count()]);
 }
 
 #[rstest]
@@ -626,15 +539,4 @@ fn net_with_a_gap_still_uses_its_wires(#[values(TWO_TILE, SOURCE_FIRST)] fabric:
     let design = fabric.design(&net("pad.Z -> TILE/TWIN0 ~> pad.D"));
     let used = occupy(&design, &device).unwrap().drivers;
     assert_eq!(used.len(), 2);
-}
-
-#[rstest]
-fn new_statement_in_version_1_is_a_fault(#[values(TWO_TILE, SOURCE_FIRST)] fabric: Names) {
-    let mut design = fabric.design("net z = 1'b0 {\n}\nreserve MIX_SITE\n");
-    design.header.as_mut().unwrap().version = Version::V1;
-    let needed = "needs FASM++ 2. Give the design a header with that version";
-    assert_eq!(
-        compile(&design, &fabric.device()).unwrap_err().to_string(),
-        format!("line 5: `reserve` {needed}")
-    );
 }

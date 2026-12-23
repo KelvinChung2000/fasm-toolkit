@@ -43,7 +43,7 @@ impl<'a> Routing<'a> {
         };
         for (prefix, instance) in instances {
             let sites = routing.layout.add(instance, prefix, device);
-            if let ([Ok(site)], true) = (&*sites, device.has_site_type(&instance.kind)) {
+            if let ([Some(site)], true) = (&*sites, device.has_site_type(&instance.kind)) {
                 routing.placement.add(instance, *site);
                 routing.instances.insert(*site, &instance.name);
             }
@@ -59,7 +59,7 @@ impl<'a> Routing<'a> {
     /// The site of one more instance at `place`, unless it is an array or a fault.
     pub fn site_at(&self, place: &fasm::Place) -> Option<SiteId> {
         match &*self.layout.sites(place, "", self.device) {
-            [Ok(site)] => Some(*site),
+            [Some(site)] => Some(*site),
             _ => None,
         }
     }

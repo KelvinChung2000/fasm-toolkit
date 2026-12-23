@@ -27,21 +27,22 @@ def _write(tmp_path: Path, text: str) -> Path:
             '  inpin "j" I\n  pip T A -> B # c\n} # d\n',
         ),
         (
-            'fasmpp 2\ndesign d for "p"\ninst i=S( X ){\n A:"O6" # a\n'
-            ' # b\n} # c\nnet "n" {\n i.O->T/A->T/B\n}\n',
-            'fasmpp 2\ndesign d for "p"\n\ninst i = S(X) {\n  A: O6 # a\n'
-            "  # b\n} # c\n\nnet n = i.O -> T/A -> B\n",
+            'fasmpp 2\ndesign d for "p"\ni= X {\n A="O6" # a\n # b\n} # c\n'
+            "n=[i.O->T/A->T/B , 1'b0~>i.D]\nprohibit( region(T,U) )\n",
+            'fasmpp 2\ndesign d for "p"\n\ni = X {\n  A = "O6" # a\n  # b\n} # c\n'
+            "n = [i.O -> T/A -> T/B, 1'b0 ~> i.D]\nprohibit(region(T, U))\n",
         ),
         (
             'fasmpp 2\ndesign d for "p"\nimport "no/such/file"as x # a\n\n'
-            "macro m<i>{ # b\n# c\n\ninst p=o([X,Y]) # d\n} # e\n"
-            "reserve T..U except[A,B] # f\n",
+            "macro m<M:Macro,N:Int>(at:Bel<S>){ # b\n# c\n\nfor i in 0..N{\n"
+            "p[i]=M(down(at,i)) # d\nif i>0{\np[i-1].q~>p[i].d\n}\n}\n} # e\n",
             'fasmpp 2\ndesign d for "p"\n\nimport "no/such/file" as x # a\n\n'
-            "macro m<i> { # b\n  # c\n  inst p = o([X, Y]) # d\n} # e\n\n"
-            "reserve T..U except [A, B] # f\n",
+            "macro m<M: Macro, N: Int>(at: Bel<S>) { # b\n  # c\n\n"
+            "  for i in 0..N {\n    p[i] = M(down(at, i)) # d\n    if i > 0 {\n"
+            "      p[i - 1].q ~> p[i].d\n    }\n  }\n} # e\n",
         ),
     ],
-    ids=["FASM", "version 1", "version 2", "macros"],
+    ids=["FASM", "version 1", "version 2", "program"],
 )
 def test_format_command(tmp_path: Path, text: str, formatted: str) -> None:
     file = _write(tmp_path, text)

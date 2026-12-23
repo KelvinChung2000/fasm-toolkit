@@ -25,12 +25,9 @@ _VERSION_1 = f"{_HEADER}{_INSTANCES}{_NET}"
 _VERSION_2 = """\
 fasmpp 2
 design top for "part-1"
-inst a = SLICEL(SLICE_X2Y0)
-inst b = SLICEL(SLICE_X3Y0)
-net q {
-  outpin a.AQ
-  pip INT_X0Y0/A -> B
-}
+a = SLICE_X2Y0 {}
+b = SLICE_X3Y0 {}
+q = a.AQ -> INT_X0Y0/B
 """
 _THROUGH_BUFFER = [
     "INT_X0Y0 LUT_OUT -> CLK_IN",
@@ -119,7 +116,7 @@ def test_design_with_a_wrong_name_is_not_searched(device: Device) -> None:
             ["SLICE_X2Y0", "AQ", "SLICE_X3Y0", "AX"],
             [],
             0,
-            "# route 1, 1 PIP(s)\npip INT_X0Y0/A -> C  # hint\n",
+            "# route 1, 1 PIP(s)\nINT_X0Y0/A -> C  # hint\n",
         ),
         (
             ["SLICE_X2Y0", "AQ", "SLICE_X3Y0", "AX"],

@@ -67,7 +67,7 @@ class SitePin:
 
 @dataclass(frozen=True, slots=True)
 class PortWire:
-    """A port of a macro, at the wire where a net outside joins it.
+    """A name of a macro for a pin or a wire that a net outside can join.
 
     ``direction`` is ``OUTPUT`` if the driver of the net is in the macro.
     """
@@ -81,7 +81,7 @@ class PortWire:
 class Footprint:
     """What a macro uses of a device at one place, in the order of its text.
 
-    ``sites`` has the sites of its instances, then those that its PIPs pass through.
+    ``sites`` has the sites of its cells, then those that its PIPs pass through.
     """
 
     sites: tuple[SiteId, ...]

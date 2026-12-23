@@ -6,7 +6,7 @@ from types import ModuleType
 
 import pytest
 
-from fasm_toolkit import Device
+from fasm_toolkit import Design, Device, load_design
 
 DATA_DIR = Path(__file__).parent / "data"
 EXAMPLES_DIR = Path(__file__).parent.parent / "examples"
@@ -30,6 +30,13 @@ def load_example(name: str) -> ModuleType:
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def load_text(text: str, *, folder: Path, device: Device) -> Design:
+    """Write ``text`` to a file of ``folder`` and load it on ``device``."""
+    path = folder / "top.fasmpp"
+    path.write_text(text, encoding="utf-8")
+    return load_design(path, device=device)
 
 
 @pytest.fixture

@@ -26,18 +26,17 @@ def _place(file: Path | None, line: int | None) -> str:
 
 @dataclass(frozen=True, slots=True)
 class Via:
-    """The ``inst`` statement of a copy. ``file`` is None if it is the main one."""
+    """The call of a macro or a function. ``file`` is None if it is the main one."""
 
-    copy: str
+    call: str
     line: int | None
     file: Path | None = None
 
     def __str__(self) -> str:
-        """Return the name of the copy and its line, such as ``inst u on line 9``."""
-        copy = f"inst {self.copy}"
-        return (
-            copy if self.line is None else f"{copy} on {_place(self.file, self.line)}"
-        )
+        """Return the call and its line, such as ``u = column(...) on line 9``."""
+        if self.line is None:
+            return self.call
+        return f"{self.call} on {_place(self.file, self.line)}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,7 +45,7 @@ class Diagnostic:
 
     ``code`` is one word for its kind, such as ``second-driver``. Any one of
     ``suggestions`` joins the net at this fault, in a file of ``version``. ``file`` is
-    None for the main file. ``via`` has the copies around the line, the inner one first.
+    None for the main file. ``via`` has the calls around the line, the inner one first.
     """
 
     message: str
@@ -59,12 +58,12 @@ class Diagnostic:
 
     @property
     def via_text(self) -> str:
-        """The copies in brackets with a space before, or nothing."""
+        """The calls in brackets with a space before, or nothing."""
         return f" (via {', '.join(map(str, self.via))})" if self.via else ""
 
     @property
     def location(self) -> str | None:
-        """Where the fault is, such as ``line 7 (via inst u on line 9)``."""
+        """Where the fault is, such as ``line 7 (via u = column(...) on line 9)``."""
         if self.file is None and self.line is None:
             return None
         return _place(self.file, self.line) + self.via_text
@@ -74,7 +73,7 @@ class Diagnostic:
         if not self.suggestions:
             return self.message
         pips = " or ".join(
-            f"pip {pip if self.version is Version.V1 else pip.path}"
+            f"pip {pip}" if self.version is Version.V1 else f"`{pip.path}`"
             for pip in self.suggestions
         )
         return f"{self.message}. To connect it, add {pips}"
@@ -101,32 +100,21 @@ def occupy(design: Design, *, device: Device) -> Occupancy:
     return _native.occupy(design, device=device)
 
 
-def elaborate_design(design: Design, *, device: Device) -> Design:
-    """Return ``design`` with its copies and its imported files written out.
-
-    With a copy or an ``import`` at the top level, the result has no ``reserve``.
-    Raises :class:`DesignError` with every name, site and wire that a copy cannot have,
-    and with every other fault if a ``reserve`` is left out.
-    """
-    return _native.elaborate(design, device=device)
-
-
 def route_design(design: Design, *, device: Device, nets: Sequence[str] = ()) -> Design:
     """Return ``design`` with a path in the place of each gap.
 
     ``nets`` has patterns for the nets to fill, with ``*`` for any text. No net moves
-    to make room, and no imported file changes. Raises :class:`DesignError` with each
-    gap that has no free path or is in an imported file.
+    to make room. Raises :class:`DesignError` with each gap that has no free path.
     """
     return _native.route(design, device=device, nets=nets)
 
 
 def upgrade_design(design: Design, *, device: Device) -> Design:
-    """Return the FASM++ 2 form of ``design``, which compiles to the same bits.
+    """Return the version 2 form of the version 1 ``design``.
 
-    The paths of a net become routes, and lines of an instance become settings. An
-    imported file stays as it is.
-    Raises :class:`DesignError` with every fault by the rules of version 2.
+    It compiles to the same bits. The PIPs of a net become routes, and lines of an
+    instance become settings. Comments go. Raises :class:`DesignError` with every fault
+    by the rules of version 2.
     """
     return _native.upgrade(design, device=device)
 

@@ -17,6 +17,7 @@ mod grammar;
 pub mod language;
 mod model;
 mod parser;
+mod source;
 mod tokens;
 mod writer;
 
@@ -29,11 +30,12 @@ pub use design::{
     SettingValue, Span, Step, Steps, Version, WireName,
 };
 pub use design_loader::{
-    Disk, Files, ImportPlace, LoadError, LoadFault, load_design, load_design_from, with_line_feeds,
+    Disk, Files, ImportPlace, LoadError, LoadFault, load_design_from, with_line_feeds,
 };
 pub use design_parser::{is_name, is_site_name, parse_design};
 pub use error::{ParseError, ValidationError};
 pub use model::{Address, Annotation, Line, SetFeature, Value, ValueFormat};
 pub use parser::parse;
+pub use source::{Source, format, is_program, load_source};
 pub use tokens::{Role, Token, Tokenizer, unquoted};
 pub use writer::{to_canonical_text, to_text};

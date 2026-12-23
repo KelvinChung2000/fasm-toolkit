@@ -5,14 +5,6 @@ use crate::{Constant, Device, NodeId, PipId, PipKind, WireId};
 use fasm::{Link, Pin, Route, RouteStart, Step, is_name};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-/// A route, and what it adds to its net.
-pub(crate) struct Written<'a> {
-    pub(crate) route: Route,
-    pub(crate) sink: Option<&'a Pin>,
-    pub(crate) end: WireId,
-    pub(crate) pips: Vec<PipId>,
-}
-
 enum Start<'a> {
     Driver {
         pin: &'a Pin,
@@ -42,7 +34,7 @@ pub(crate) fn routes<'a>(
     device: &'a Device,
     net: &RoutedNet<'a>,
     sinks: impl IntoIterator<Item = (&'a Pin, WireId)>,
-) -> Vec<Written<'a>> {
+) -> Vec<Route> {
     let mut tree = Tree::new(device, net);
     let mut written: Vec<_> = (sinks.into_iter())
         .map(|(pin, wire)| tree.route(wire, Some(pin)))
@@ -74,7 +66,7 @@ pub(crate) fn routes<'a>(
 impl<'a, 'n> Tree<'a, 'n> {
     fn new(device: &'a Device, net: &'n RoutedNet<'a>) -> Self {
         let roots = match net.driver {
-            Driver::Pin { wire, .. } | Driver::Port { wire, .. } => (wire.into_iter())
+            Driver::Pin { wire, .. } => (wire.into_iter())
                 .map(|wire| (device.node(wire), wire))
                 .collect(),
             Driver::Constant(constant) => (net.arcs.iter())
@@ -111,7 +103,7 @@ impl<'a, 'n> Tree<'a, 'n> {
     }
 
     /// The route to `end` from the driver, or from where it leaves the routes so far.
-    fn route(&mut self, end: WireId, sink: Option<&'a Pin>) -> Written<'a> {
+    fn route(&mut self, end: WireId, sink: Option<&Pin>) -> Route {
         let mut pips = Vec::new();
         let mut wire = end;
         let start = loop {
@@ -126,7 +118,7 @@ impl<'a, 'n> Tree<'a, 'n> {
                     Driver::Pin { pin, .. } if is_new || !self.is_writable(wire) => {
                         Start::Driver { pin, wire: root }
                     }
-                    Driver::Pin { .. } | Driver::Port { .. } => Start::Wire(wire),
+                    Driver::Pin { .. } => Start::Wire(wire),
                 };
             }
             let pip = self.drivers[&node];
@@ -140,13 +132,7 @@ impl<'a, 'n> Tree<'a, 'n> {
             (wire, _) = self.device.endpoints(pip);
         };
         pips.reverse();
-        let route = self.text(&start, &pips, sink.map(|pin| (pin, end)));
-        Written {
-            route,
-            sink,
-            end,
-            pips,
-        }
+        self.text(&start, &pips, sink.map(|pin| (pin, end)))
     }
 
     /// The names of the route that stands for `pips` and ends at `sink`.
@@ -192,7 +178,7 @@ impl<'a, 'n> Tree<'a, 'n> {
                 }
             }
         };
-        let steps = hops(device, &[track]).into_iter().map(step);
+        let steps = hops(device, &track).into_iter().map(step);
         let hops = steps.map(|step| fasm::Hop {
             link: Link::Path,
             step,
@@ -224,7 +210,7 @@ pub(crate) enum End {
     Wire(WireId),
 }
 
-/// The PIPs of a path in order, at one place of the device.
+/// The PIPs of a path in order.
 pub(crate) struct Track {
     pub(crate) start: Position,
     /// The tie-off that a path from a constant uses.
@@ -251,61 +237,48 @@ impl Track {
     }
 }
 
-/// The fewest steps, taken one after the other, that the reader turns into the PIPs of the
-/// first of `tracks`. The others are the same path elsewhere, and the same steps give their
-/// PIPs. Each PIP with bits or through a site has its own step.
-pub(crate) fn hops(device: &Device, tracks: &[Track]) -> Vec<Hop> {
-    let first = &tracks[0];
-    let mut positions: Vec<_> = tracks.iter().map(|track| track.start).collect();
+/// The fewest steps, taken one after the other, that the reader turns into the PIPs of `track`.
+/// Each PIP with bits or through a site has its own step.
+pub(crate) fn hops(device: &Device, track: &Track) -> Vec<Hop> {
+    let Track { pips, end, .. } = track;
+    let pin = track.pin();
+    let mut position = track.start;
     let (mut done, mut is_at_start) = (0, true);
     let mut hops = Vec::new();
-    while done < first.pips.len() || first.pin().is_some() {
+    while done < pips.len() || pin.is_some() {
         let has_own_step = |&pip: &PipId| {
             device.kind(pip) == PipKind::Programmable || device.site_through(pip).is_some()
         };
-        let own = first.pips[done..].iter().position(has_own_step);
-        let farthest = own.map_or(first.pips.len(), |place| done + place + 1);
-        let last = own.is_none().then(|| first.pin()).flatten();
-        let read = |hop_of: &dyn Fn(&Track) -> Hop, count: usize| {
-            let reach = |(track, &position): (&Track, &Position)| {
-                let reached = read_step(device, position, hop_of(track)).ok()?;
-                (reached.pips == track.pips[done..count]).then_some(reached.position)
-            };
-            (tracks.iter().zip(&positions).map(reach)).collect::<Option<Vec<_>>>()
+        let own = pips[done..].iter().position(has_own_step);
+        let farthest = own.map_or(pips.len(), |place| done + place + 1);
+        let read = |hop: Hop, count: usize| {
+            let reached = read_step(device, position, hop).ok()?;
+            (reached.pips == pips[done..count]).then_some((hop, count, reached.position))
         };
-        let to_pin = last.and_then(|hop| {
-            let pin = |track: &Track| track.pin().expect("every track of a path ends alike");
-            Some((hop, first.pips.len(), read(&pin, first.pips.len())?))
-        });
-        let found = to_pin.or_else(|| {
-            (done + 1..=farthest).rev().find_map(|count| {
-                let next = read(&|track| track.hop_after(count, device), count)?;
-                Some((first.hop_after(count, device), count, next))
-            })
+        let to_pin = pin.filter(|_| own.is_none());
+        let found = to_pin.and_then(|pin| read(pin, pips.len())).or_else(|| {
+            (done + 1..=farthest)
+                .rev()
+                .find_map(|count| read(track.hop_after(count, device), count))
         });
         let Some((hop, count, next)) = found else {
-            let source = |track: &Track| {
-                let tie_off = track.tie_off.filter(|_| is_at_start);
-                let source = || track.pips.get(done).map(|&pip| device.endpoints(pip).0);
-                tie_off.or_else(source).map(Position::Wire)
-            };
-            let named: Option<Vec<_>> = tracks.iter().map(source).collect();
-            positions = (named.filter(|named| *named != positions))
+            let tie_off = track.tie_off.filter(|_| is_at_start);
+            let source = || pips.get(done).map(|&pip| device.endpoints(pip).0);
+            let wire = (tie_off.or_else(source))
+                .filter(|&wire| position != Position::Wire(wire))
                 .expect("the reader takes the PIP from the wire that the route named last");
-            let Position::Wire(wire) = positions[0] else {
-                unreachable!("only the start of a track is a constant")
-            };
+            position = Position::Wire(wire);
             hops.push(Hop::Wire(wire));
             is_at_start = false;
             continue;
         };
         hops.push(hop);
-        (done, positions, is_at_start) = (count, next, false);
+        (done, position, is_at_start) = (count, next, false);
         if matches!(hop, Hop::Pin(_)) {
             break;
         }
     }
-    if let End::Wire(wire) = first.end
+    if let End::Wire(wire) = *end
         && hops.last() != Some(&Hop::Wire(wire))
     {
         hops.push(Hop::Wire(wire));

@@ -2,44 +2,19 @@ use fasm::language::{LoadedProgram, load_program, parse_expression, parse_progra
 use fasm::{Design, FileId};
 use fasm_device::{
     DesignError, LIBRARY, NameMeaning, NamedValue, Reachable, RouteOptions, Subject, compile,
-    evaluate, evaluate_macro, flat_program, name_at, names_at, route,
+    evaluate, flat_program, name_at, names_at, route,
 };
 use rstest::rstest;
 use std::fs;
 
 mod common;
+
 use common::names::{COLUMN, Names, ROW, codes};
+use common::program::{HEADER, STAGE};
 
-const HEADER: &str = "fasmpp 2\ndesign d for \"PART\"\n\n";
-
-/// A cell on line 5 and a macro that puts `N` of them in a line.
-const STAGE: &str = "\
-macro stage(at: Bel<MIX>) {
-  mix = at {
-    TABLE.LOW = I0
-  }
-  d = mix.I0
-  q = mix.O
-}
-macro line<M: Macro, N: Int>(base: Bel) {
-  for i in 0..N {
-    s[i] = M(AHEAD(base, i))
-    if i > 0 {
-      s[i - 1].q ~> s[i].d
-    }
-  }
-  d = s[0].d
-  q = s[N - 1].q
-}
-";
-
-fn program(fabric: &Names, statements: &str) -> LoadedProgram {
-    let text = fabric.fill(&format!("{HEADER}{statements}"));
-    parse_program(&text, FileId::MAIN).unwrap().into()
-}
-
+/// The design of a program whose first statement is on line 4.
 fn evaluated(fabric: &Names, statements: &str) -> Result<Design, DesignError> {
-    evaluate(&program(fabric, statements), &fabric.device())
+    fabric.evaluated(&format!("\n{statements}"))
 }
 
 /// The statements of the flat text of `design`. A program with that text has the same one.
@@ -51,7 +26,7 @@ fn flat(design: &Design, fabric: &Names) -> String {
     let again = parse_program(&text, FileId::MAIN).unwrap();
     let again = evaluate(&again.into(), &device).unwrap();
     assert_eq!(flat_program(&again, &device).unwrap(), flat, "{text}");
-    text.strip_prefix(&fabric.fill(HEADER)).unwrap().to_owned()
+    fabric.written(design)
 }
 
 #[rstest]
@@ -139,7 +114,9 @@ fn program_gives_a_flat_design(
     #[case] text: &str,
     #[case] expected: &str,
 ) {
-    let design = evaluated(&fabric, text).unwrap_or_else(|error| panic!("{error}"));
+    let design = fabric
+        .evaluated(text)
+        .unwrap_or_else(|error| panic!("{error}"));
     let text = flat(&design, &fabric);
     assert_eq!(text, fabric.fill(expected));
     assert_eq!(evaluated(&fabric, &text).unwrap(), design);
@@ -188,12 +165,12 @@ fn program_gives_a_flat_design(
 )]
 #[case::wrong_result(
     "fn f() -> List<Bel> {\n  return [1]\n}\nx = f()",
-    "line 4 (via inst f on line 7): `f` must return a List<Bel>, but this is a List",
+    "line 4 (via f(...) on line 7): `f` must return a List<Bel>, but this is a List",
     &["wrong-type"]
 )]
 #[case::no_return(
     "fn f(n: Int) -> Int {\n  if n > 1 {\n    return n\n  }\n}\nx = f(1)",
-    "line 4 (via inst f on line 9): `f` ends without a `return`. Add one",
+    "line 4 (via f(...) on line 9): `f` ends without a `return`. Add one",
     &["no-return"]
 )]
 #[case::wrong_count(
@@ -299,8 +276,8 @@ fn program_gives_a_flat_design(
 )]
 #[case::steps_out_of_the_bels(
     "x = AHEAD(MIX4, 1)",
-    "line 4: the steps AHEAD from MIX4 need a MIX at step 1, but the last one is at step 0. \
-     Choose another start or fewer steps",
+    "line 4: the device has no MIX at step 1 AHEAD from MIX4. The last one is at step 0. \
+     Start at another Bel, or go fewer steps",
     &["too-few-sites"]
 )]
 #[case::steps_out_of_the_grid(
@@ -331,7 +308,7 @@ fn program_gives_a_flat_design(
 )]
 #[case::hardware_in_a_function(
     "fn f() -> Int {\n  MIX1 {}\n  return 1\n}\nx = f()",
-    "line 5 (via inst f on line 8): a `fn` only computes a value, so the configuration of a \
+    "line 5 (via f(...) on line 8): a `fn` only computes a value, so the configuration of a \
      Bel is not possible. Use a `macro`",
     &["hardware-in-function"]
 )]
@@ -352,7 +329,7 @@ fn program_gives_a_flat_design(
 )]
 #[case::bel_configured_twice(
     "macro m(at: Bel) {\n  at {}\n}\na = m(MIX1)\nb = m(MIX1)",
-    "line 5 (via inst b on line 8): Bel MIX1 is already configured on line 5 (via inst a on \
+    "line 5 (via b = m(...) on line 8): Bel MIX1 is already configured on line 5 (via a = m(...) on \
      line 7). Put all its entries there",
     &["configured-twice"]
 )]
@@ -431,7 +408,7 @@ fn program_gives_a_flat_design(
 )]
 #[case::no_path_through_a_bel(
     "MIX1.I0 -> MIX1.O",
-    "line 4: site MIX1 has no path from I0 to O. Its paths are `MIX1(I -> O)`",
+    "line 4: Bel MIX1 has no path from I0 to O. Its paths are `MIX1.I -> MIX1.O`",
     &["no-path-through"]
 )]
 #[case::line_without_a_tile(
@@ -452,12 +429,12 @@ fn program_gives_a_flat_design(
 )]
 #[case::unknown_option(
     "MIX1 {\n  CLOCK = RISIN\n}",
-    "line 5: setting CLOCK of site MIX1 has no option RISIN. Its options are RISING, FALLING",
+    "line 5: setting CLOCK of Bel MIX1 has no option RISIN. Its options are RISING, FALLING",
     &["unknown-option"]
 )]
 #[case::unknown_setting(
     "MIX1 {\n  CLOK = RISING\n}",
-    "line 5: site MIX1 has no setting 'CLOK'. Its settings are CLOCK, TABLE, LEVEL",
+    "line 5: Bel MIX1 has no setting 'CLOK'. Its settings are CLOCK, TABLE, LEVEL",
     &["unknown-setting"]
 )]
 #[case::wrong_type_of_a_setting(
@@ -468,12 +445,12 @@ fn program_gives_a_flat_design(
 )]
 #[case::unknown_input(
     "MIX1 {\n  TABLE.LOW = A1\n}",
-    "line 5: output LOW of LUT TABLE of site MIX1 has no input A1. Its inputs are I0, I1",
+    "line 5: output LOW of LUT TABLE of Bel MIX1 has no input A1. Its inputs are I0, I1",
     &["unknown-lut-input"]
 )]
 #[case::unknown_output(
     "MIX1 {\n  TABLE.O = I0\n}",
-    "line 5: LUT TABLE of site MIX1 has no output O. Its outputs are LOW, HIGH",
+    "line 5: LUT TABLE of Bel MIX1 has no output O. Its outputs are LOW, HIGH",
     &["unknown-lut-output"]
 )]
 #[case::wrong_function(
@@ -570,18 +547,18 @@ fn import_brings_the_names_of_a_file(
 }
 
 #[rstest]
-#[case::bel("MIX2", "unused {}", "reserved-site")]
+#[case::bel("MIX2", "unused {}", "prohibited-site")]
 #[case::bel_that_a_path_passes(
     "MIX1",
     "PAD1.Z -> TILE1/TWIN0 -> TAP -> MIX1.I -> MIX1.O",
-    "reserved-site"
+    "prohibited-site"
 )]
-#[case::wire("TILE1/TWIN0", "PAD1.Z -> TILE1/TWIN0 -> TAP", "reserved-wire")]
+#[case::wire("TILE1/TWIN0", "PAD1.Z -> TILE1/TWIN0 -> TAP", "prohibited-wire")]
 #[case::pip("TILE1/TWIN0 -> TAP", "PAD1.Z -> TILE1/TWIN0 -> TAP", "prohibited-pip")]
 #[case::region(
     "region(TILE1, TILE1)",
     "PAD1.Z -> TILE1/TWIN0 -> TAP",
-    "reserved-site"
+    "prohibited-site"
 )]
 fn prohibited_part_is_not_for_a_macro_either(
     #[values(COLUMN, ROW)] fabric: Names,
@@ -609,52 +586,6 @@ fn gap_goes_around_a_prohibited_pip(#[values(COLUMN, ROW)] fabric: Names) {
     assert_eq!(routed(""), fabric.fill(direct));
     let around = "PAD1.Z -> TILE1/EAST -> TILE2/GOAL";
     assert_eq!(routed("prohibit(TILE2/RAIL -> GOAL)"), fabric.fill(around));
-}
-
-#[rstest]
-fn macro_is_evaluated_at_each_bel(#[values(COLUMN, ROW)] fabric: Names) {
-    let device = fabric.device();
-    let program = program(&fabric, &format!("{STAGE}other = MIX1 {{}}\n"));
-    let bels = ["MIX1", "MIX3", "MIX4", "PAD1"];
-    let bels = bels.map(|bel| device.site(&fabric.fill(bel)).unwrap());
-    let expression = parse_expression("line<stage, 2>").unwrap();
-    let designs = evaluate_macro(&program, &expression, &device, &bels).unwrap();
-    let found: Vec<_> = designs
-        .iter()
-        .map(|design| match design {
-            Ok(design) => Ok(flat(design, &fabric).lines().last().unwrap().to_owned()),
-            Err(error) => Err(codes(error)),
-        })
-        .collect();
-    assert_eq!(
-        found,
-        [
-            Ok("s[0].mix.O ~> s[1].mix.I0".to_owned()),
-            Ok("s[0].mix.O ~> s[1].mix.I0".to_owned()),
-            Err(vec!["too-few-sites"]),
-            Err(vec!["wrong-type"]),
-        ]
-    );
-    let wrong = parse_expression("line").unwrap();
-    let error = evaluate_macro(&program, &wrong, &device, &bels).unwrap_err();
-    assert_eq!(codes(&error), ["wrong-generics"]);
-}
-
-#[rstest]
-#[case::net_of_the_file("n ~> at.I0", "outer-net")]
-#[case::bel_of_the_file("top.O ~> at.I0", "")]
-fn macro_at_a_bel_is_without_its_file(#[case] statement: &str, #[case] code: &str) {
-    let device = COLUMN.device();
-    let text =
-        format!("top = MIX1 {{}}\nn = top.O ~> MIX2.I0\nmacro m(at: Bel) {{\n  {statement}\n}}\n");
-    let bel = device.site(&COLUMN.fill("MIX3")).unwrap();
-    let expression = parse_expression("m").unwrap();
-    let designs = evaluate_macro(&program(&COLUMN, &text), &expression, &device, &[bel]).unwrap();
-    match &designs[..] {
-        [Ok(design)] => assert_eq!((design.items.len(), code), (3, "")),
-        [Err(error)] => assert_eq!(codes(error), [code]),
-        _ => panic!("there is one design for each Bel"),
-    }
 }
 
 #[rstest]
@@ -692,7 +623,7 @@ fn older_design_has_a_text(
     let renamed = renamed.iter().map(|&(name, new)| (name, fabric.fill(new)));
     assert_eq!(names, renamed.collect::<Vec<_>>());
     let text = flat.program.to_string();
-    assert_eq!(text, fabric.fill(&format!("{HEADER}{expected}")));
+    assert_eq!(text, fabric.fill(&format!("{HEADER}\n{expected}")));
     let program = parse_program(&text, FileId::MAIN).unwrap();
     let evaluated = evaluate(&program.into(), &device).unwrap();
     let fasm = |design| fasm::to_canonical_text(compile(design, &device).unwrap());

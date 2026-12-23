@@ -3,19 +3,20 @@ use fasm_device::{Routing, diagnose};
 use rstest::rstest;
 
 mod common;
-use common::names::{Names, SOURCE_FIRST, TWO_TILE, mix, net};
+use common::names::{Names, SOURCE_FIRST, TWO_TILE};
+use common::program::{mix, net};
 
 #[rstest]
-#[case::nothing(mix("CLOCK: RISING"), &[])]
+#[case::nothing(mix("CLOCK = RISING"), &[])]
 #[case::gap(net("pad.Z ~> TILE/MEET"), &["open-gap"])]
 #[case::gap_and_fault(
-    mix("CLOCK: BLUE") + &net("pad.Z ~> TILE/MEET"),
+    mix("CLOCK = \"BLUE\"") + &net("pad.Z ~> TILE/MEET"),
     &["unknown-option", "open-gap"]
 )]
-#[case::fault_in_the_body(net("outpin pad.Z\ninpin pad.D\npip TILE/PAD_OUT -> TWIN0"), &["unreached-sink"])]
-#[case::pin_without_a_path(net("outpin pad.Z\ninpin pad.D"), &["open-gap"])]
-#[case::unknown_driver(net("inpin pad.D\noutpin typo.Z"), &["unknown-instance"])]
-#[case::unknown_pin(net("outpin pad.Z\ninpin typo.D"), &["unknown-instance"])]
+#[case::sink_that_no_other_path_reaches(
+    net("pad.Z -> TILE/TWIN0\nTILE/MEET -> pad.D"),
+    &["unreached-sink"]
+)]
 fn every_fault_is_found(
     #[values(TWO_TILE, SOURCE_FIRST)] fabric: Names,
     #[case] statements: String,
@@ -47,9 +48,8 @@ fn a_text_without_a_header_is_plain_fasm(
     1,
     &["MEET", "TAP", "pad.D", "mix.I"]
 )]
-#[case::through_a_site("pad.Z -> TILE/TAP -> MIX_SITE(I -> O)", 1, &["MIX_SITE(I -> O)", "mix.I"])]
+#[case::through_a_site("pad.Z -> TILE/TAP -> MIX_SITE.I -> MIX_SITE.O", 1, &["MIX_SITE(I -> O)", "mix.I"])]
 #[case::after_a_constant("1'b1 -> TILE/MEET", 0, &[])]
-#[case::after_a_fault("none.Z -> TILE/TWIN0", 0, &[])]
 fn next_steps_are_those_that_compile_takes(
     #[values(TWO_TILE, SOURCE_FIRST)] fabric: Names,
     #[case] route: &str,

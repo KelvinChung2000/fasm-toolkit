@@ -1,25 +1,34 @@
+use fasm::language::parse_expression;
 use fasm_device::Hdl::{self, Verilog, Vhdl};
-use fasm_device::stub;
+use fasm_device::{DesignError, stub};
 use rstest::rstest;
 
 mod common;
-use common::names::{CELL, COLUMN, Names, ROW, anchored, codes};
+use common::names::{COLUMN, Names, ROW, codes};
 
-const BUSES: &str = "\
-port o[1] = b.Z as o1 {
+const MACROS: &str = "\
+macro cell<K: Str, N: Int>(at: Bel<MIX>) {
+  mix = at {}
+  ci = mix.I0
+  en = mix.I1
+  co = mix.O
 }
-port i = a.I0 {
+macro m(at: Bel<MIX>) {
+  a = at {}
+  b = PAD1 {}
+  i = a.I0
+  o[1] = b.Z
+  o[0] = a.O
+  e[0] = a.I1
+  inner = b.D
+  b.Z -> TILE1/TWIN0 -> MEET -> inner
 }
-port o[0] = a.O as o0 {
-}
-port e[0] = a.I1 as e0 {
-}
-inst b = PAD(PAD1) {
-}";
+macro bare(at: Bel) {}
+";
 
 const VERILOG: &str = "\
 (* blackbox *)
-module \\cell  (
+module cell_MIX_2 (
   input ci,
   input en,
   output co
@@ -28,8 +37,8 @@ endmodule
 
 (* blackbox *)
 module m (
-  output [1:0] o,
   input i,
+  output [1:0] o,
   input [0:0] e
 );
 endmodule
@@ -43,7 +52,7 @@ const VHDL: &str = "\
 library ieee;
 use ieee.std_logic_1164.all;
 
-entity cell is
+entity cell_MIX_2 is
   port (
     ci : in std_logic;
     en : in std_logic;
@@ -51,7 +60,7 @@ entity cell is
   );
 end entity;
 
-architecture stub of cell is
+architecture stub of cell_MIX_2 is
   attribute syn_black_box : boolean;
   attribute syn_black_box of stub : architecture is true;
 begin
@@ -62,8 +71,8 @@ use ieee.std_logic_1164.all;
 
 entity m is
   port (
-    o : out std_logic_vector(1 downto 0);
     i : in std_logic;
+    o : out std_logic_vector(1 downto 0);
     e : in std_logic_vector(0 downto 0)
   );
 end entity;
@@ -87,14 +96,19 @@ begin
 end architecture;
 ";
 
-/// A macro whose ports are inputs.
+/// A macro `name` whose ports are the names in `ports`, all inputs.
 fn with_ports(name: &str, ports: &[&str]) -> String {
-    let quoted = |name: &str| format!("\"{}\"", name.replace('\\', "\\\\"));
-    let nets = (ports.iter().enumerate()).map(|(index, port)| {
-        let port = quoted(port);
-        format!("port {port} = a.I0 as \"{index}\" {{\n}}\n")
-    });
-    anchored(&nets.collect::<String>()).replace("macro m<", &format!("macro {}<", quoted(name)))
+    let ports = ports.iter().map(|port| format!("  {port} = at.I0\n"));
+    format!(
+        "macro {name}(at: Bel<MIX>) {{\n{}}}\n",
+        ports.collect::<String>()
+    )
+}
+
+fn stub_of(fabric: &Names, source: &str, macros: &[&str], hdl: Hdl) -> Result<String, DesignError> {
+    let macros = macros.iter().map(|text| parse_expression(text).unwrap());
+    let macros: Vec<_> = macros.collect();
+    stub(&fabric.program(source), &macros, &fabric.device(), hdl)
 }
 
 #[rstest]
@@ -105,18 +119,13 @@ fn stub_has_a_black_box_for_each_macro(
     #[case] hdl: Hdl,
     #[case] expected: &str,
 ) {
-    let bare = with_ports("bare", &[]);
-    let design = fabric.design(&[CELL, &anchored(BUSES), &bare].concat());
-    let text = stub(&design, &fabric.device(), hdl).unwrap_or_else(|error| panic!("{error}"));
-    assert_eq!(text, expected);
+    let macros = ["cell<\"MIX\", 2>", "m", "bare"];
+    assert_eq!(stub_of(&fabric, MACROS, &macros, hdl).unwrap(), expected);
 }
 
 #[rstest]
 #[case::plain("a_1", "a_1", "a_1")]
 #[case::capitals("Sum", "Sum", "Sum")]
-#[case::folder("cpu/alu", "\\cpu/alu ", "\\cpu/alu\\")]
-#[case::digit_first("4bit", "\\4bit ", "\\4bit\\")]
-#[case::dollar("a$b", "a$b", "\\a$b\\")]
 #[case::underscore_first("_a", "_a", "\\_a\\")]
 #[case::underscore_last("a_", "a_", "\\a_\\")]
 #[case::two_underscores("a__b", "a__b", "\\a__b\\")]
@@ -124,18 +133,14 @@ fn stub_has_a_black_box_for_each_macro(
 #[case::word_of_vhdl("signal", "signal", "\\signal\\")]
 #[case::word_of_vhdl_in_capitals("IN", "IN", "\\IN\\")]
 #[case::name_that_the_stub_uses("std_logic", "std_logic", "\\std_logic\\")]
-#[case::backslash("a\\b", "\\a\\b ", "\\a\\\\b\\")]
-#[case::index_that_is_no_number("a[x]", "\\a[x] ", "\\a[x]\\")]
-#[case::index_with_a_zero_before_it("a[01]", "\\a[01] ", "\\a[01]\\")]
-#[case::bit_without_a_bus("[0]", "\\[0] ", "\\[0]\\")]
 fn name_is_escaped_where_the_language_needs_it(
     #[values(COLUMN, ROW)] fabric: Names,
     #[case] name: &str,
     #[case] verilog: &str,
     #[case] vhdl: &str,
 ) {
-    let design = fabric.design(&with_ports(name, &[name]));
-    let text = |hdl| stub(&design, &fabric.device(), hdl).unwrap();
+    let source = with_ports(name, &[name]);
+    let text = |hdl| stub_of(&fabric, &source, &[name], hdl).unwrap();
     let expected = format!("module {verilog} (\n  input {verilog}\n);");
     assert!(text(Verilog).contains(&expected), "{}", text(Verilog));
     let expected = format!("entity {vhdl} is\n  port (\n    {vhdl} : in std_logic\n  );");
@@ -143,9 +148,29 @@ fn name_is_escaped_where_the_language_needs_it(
 }
 
 #[rstest]
+#[case::field_of_a_group("a.b", "\\a.b ", "\\a.b\\")]
+#[case::folder("`a/b`", "\\a/b ", "\\a/b\\")]
+#[case::dollar("`a$b`", "a$b", "\\a$b\\")]
+#[case::digit_first("`4bit`", "\\4bit ", "\\4bit\\")]
+#[case::backslash("`a\\b`", "\\a\\b ", "\\a\\\\b\\")]
+fn port_is_escaped_where_the_language_needs_it(
+    #[values(COLUMN, ROW)] fabric: Names,
+    #[case] port: &str,
+    #[case] verilog: &str,
+    #[case] vhdl: &str,
+) {
+    let source = with_ports("m", &[port]);
+    let text = |hdl| stub_of(&fabric, &source, &["m"], hdl).unwrap();
+    let expected = format!("module m (\n  input {verilog}\n);");
+    assert!(text(Verilog).contains(&expected), "{}", text(Verilog));
+    let expected = format!("entity m is\n  port (\n    {vhdl} : in std_logic\n  );");
+    assert!(text(Vhdl).contains(&expected), "{}", text(Vhdl));
+}
+
+#[rstest]
 fn vhdl_names_that_differ_in_case_are_escaped(#[values(COLUMN, ROW)] fabric: Names) {
-    let macros = with_ports("Unit", &["a", "A", "b"]) + &with_ports("unit", &[]);
-    let text = stub(&fabric.design(&macros), &fabric.device(), Vhdl).unwrap();
+    let source = with_ports("Unit", &["a", "A", "b"]) + &with_ports("unit", &[]);
+    let text = stub_of(&fabric, &source, &["Unit", "unit"], Vhdl).unwrap();
     for expected in [
         "entity \\Unit\\ is",
         "entity \\unit\\ is",
@@ -158,59 +183,57 @@ fn vhdl_names_that_differ_in_case_are_escaped(#[values(COLUMN, ROW)] fabric: Nam
 }
 
 #[rstest]
-#[case::no_macros(
-    String::new(),
-    "the design has no macros, so it has no black boxes. Add a `macro`",
-    "no-macros"
-)]
 #[case::missing_bit(
     with_ports("m", &["a[0]", "a[2]"]),
-    "line 6: bus 'a' of macro 'm' has no port 'a[1]'. Number the ports of a bus from 0 without a gap",
+    &["m"],
+    "bus 'a' of macro `m` has no port 'a[1]'. Number the ports of a bus from 0 without a gap",
     "bus-gap"
 )]
 #[case::missing_first_bit(
     with_ports("m", &["a[2]", "a[1]"]),
-    "line 6: bus 'a' of macro 'm' has no port 'a[0]'. Number the ports of a bus from 0 without a gap",
+    &["m"],
+    "bus 'a' of macro `m` has no port 'a[0]'. Number the ports of a bus from 0 without a gap",
     "bus-gap"
-)]
-#[case::scalar_and_bus(
-    with_ports("m", &["a", "a[0]"]),
-    "line 8: macro 'm' has the port 'a' and a bus with the same name. Rename one of them",
-    "scalar-and-bus"
-)]
-#[case::bus_and_scalar(
-    with_ports("m", &["a[0]", "a"]),
-    "line 8: macro 'm' has the port 'a' and a bus with the same name. Rename one of them",
-    "scalar-and-bus"
 )]
 #[case::bus_of_both_directions(
     with_ports("m", &["a[0]", "a[1]"]).replacen("I0", "O", 1),
-    "line 8: bus 'a' of macro 'm' has inputs and outputs. Give the outputs a bus of their own",
+    &["m"],
+    "bus 'a' of macro `m` has inputs and outputs. Give the outputs a bus of their own",
     "mixed-bus"
 )]
-#[case::space_in_the_name_of_a_macro(
-    with_ports("a b", &[]),
-    "line 3: Verilog and VHDL tools cannot read the name 'a b'. Rename it with visible ASCII characters and no spaces",
+#[case::space_in_the_name_of_a_port(
+    with_ports("m", &["`a b`"]),
+    &["m"],
+    "Verilog and VHDL tools cannot read the name 'a b'. Rename it with visible ASCII characters and no spaces",
     "unwritable-hdl-name"
 )]
 #[case::letter_that_is_not_ascii(
-    with_ports("m", &["é[0]"]),
-    "line 6: Verilog and VHDL tools cannot read the name 'é'. Rename it with visible ASCII characters and no spaces",
+    with_ports("m", &["`é`[0]"]),
+    &["m"],
+    "Verilog and VHDL tools cannot read the name 'é'. Rename it with visible ASCII characters and no spaces",
     "unwritable-hdl-name"
 )]
-#[case::fault_of_the_macro(
-    anchored("inst b = PAD(TYPO) {\n}"),
-    "line 6: the device has no site 'TYPO'",
-    "unknown-site"
+#[case::two_macros_with_one_name(
+    "macro m<N: Int>(at: Bel) {}\nmacro m_1(at: Bel) {}\n".to_owned(),
+    &["m<1>", "m_1"],
+    "macros `m<1>` and `m_1` both give a black box called m_1. Write them to two files",
+    "same-black-box"
+)]
+#[case::unknown_macro(
+    String::new(),
+    &["m"],
+    "no name is called `m`. Define it above this line",
+    "unknown-name"
 )]
 fn macro_that_cannot_be_a_black_box(
     #[values(COLUMN, ROW)] fabric: Names,
     #[values(Verilog, Vhdl)] hdl: Hdl,
-    #[case] items: String,
+    #[case] source: String,
+    #[case] macros: &[&str],
     #[case] fault: &str,
     #[case] code: &'static str,
 ) {
-    let error = stub(&fabric.design(&items), &fabric.device(), hdl).unwrap_err();
+    let error = stub_of(&fabric, &source, macros, hdl).unwrap_err();
     assert_eq!(
         (error.to_string(), codes(&error)),
         (fault.to_owned(), vec![code])

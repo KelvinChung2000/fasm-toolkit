@@ -8,9 +8,9 @@ from rich.text import Text
 from typer.testing import CliRunner
 
 from fasm_toolkit import (
-    Design,
     DesignError,
     Device,
+    FasmValidationError,
     Footprint,
     Hdl,
     PinDirection,
@@ -18,7 +18,6 @@ from fasm_toolkit import (
     PortWire,
     anchors,
     footprint,
-    parse_design,
     stub,
 )
 from fasm_toolkit.cli import app
@@ -26,7 +25,7 @@ from fasm_toolkit.cli import app
 
 @dataclass(frozen=True, slots=True)
 class _Case:
-    """A macro ``m`` with the ports ``in`` and ``out``, and what it uses at ``site``."""
+    """A macro ``m`` with the ports ``i`` and ``o``, and what it uses at ``site``."""
 
     chipdb: str
     text: str
@@ -43,21 +42,18 @@ _CASES = {
 fasmpp 2
 design d for "part-1"
 
-macro m<pad> {
-  inst pad = PAD(PAD_X0Y0) {
-  }
-  port in = INT_X0Y0/MIX_I0 as i {
-  }
-  port out = INT_X0Y0/MEET as o {
-    pad.Z -> INT_X0Y0/TWIN0 -> MEET
-  }
+macro m(at: Bel<PAD>) {
+  pad = at {}
+  i = loc(at)/MIX_I0
+  o = loc(at)/MEET
+  pad.Z -> loc(at)/TWIN0 -> o
 }
 """,
         anchors=("PAD_X0Y0",),
         site="PAD_X0Y0",
         ports=(
-            ("in", "INT_X0Y0", "MIX_I0", PinDirection.INPUT),
-            ("out", "INT_X0Y0", "MEET", PinDirection.OUTPUT),
+            ("i", "INT_X0Y0", "MIX_I0", PinDirection.INPUT),
+            ("o", "INT_X0Y0", "MEET", PinDirection.OUTPUT),
         ),
         pips=(
             PipName("INT_X0Y0", "PAD_OUT", "TWIN0"),
@@ -70,20 +66,17 @@ macro m<pad> {
 fasmpp 2
 design d for "part-b"
 
-macro m<lut> {
-  inst lut = LUT4(X0Y0.A) {
-  }
-  port in = lut.I0 as i {
-  }
-  port out = lut.O as o {
-  }
+macro m(at: Bel<LUT4>) {
+  lut = at {}
+  i = lut.I0
+  o = lut.O
 }
 """,
         anchors=("X0Y0.A", "X1Y0.A"),
         site="X1Y0.A",
         ports=(
-            ("in", "X1Y0", "I0", PinDirection.INPUT),
-            ("out", "X1Y0", "O", PinDirection.OUTPUT),
+            ("i", "X1Y0", "I0", PinDirection.INPUT),
+            ("o", "X1Y0", "O", PinDirection.OUTPUT),
         ),
         pips=(),
     ),
@@ -92,8 +85,8 @@ macro m<lut> {
 _VERILOG = """\
 (* blackbox *)
 module m (
-  input in,
-  output out
+  input i,
+  output o
 );
 endmodule
 """
@@ -104,8 +97,8 @@ use ieee.std_logic_1164.all;
 
 entity m is
   port (
-    \\in\\ : in std_logic;
-    \\out\\ : out std_logic
+    i : in std_logic;
+    o : out std_logic
   );
 end entity;
 
@@ -133,18 +126,20 @@ def case_device(case_chipdb: Path) -> Device:
 
 
 @pytest.fixture
-def design(case: _Case) -> Design:
-    return parse_design(case.text)
+def file(case: _Case, tmp_path: Path) -> Path:
+    path = tmp_path / "m.fasmpp"
+    path.write_text(case.text)
+    return path
 
 
-def test_anchors_are_site_ids(case: _Case, case_device: Device, design: Design) -> None:
-    sites = anchors("m", design, device=case_device)
+def test_anchors_are_site_ids(case: _Case, case_device: Device, file: Path) -> None:
+    sites = anchors("m", file, device=case_device)
     assert sites == tuple(map(case_device.site, case.anchors))
 
 
-def test_footprint_is_typed(case: _Case, case_device: Device, design: Design) -> None:
-    anchor = case_device.site(case.site)
-    found = footprint("m", design, anchor=anchor, device=case_device)
+def test_footprint_is_typed(case: _Case, case_device: Device, file: Path) -> None:
+    bel = case_device.site(case.site)
+    found = footprint("m", file, bel=bel, device=case_device)
     ports = tuple(
         PortWire(
             name=name,
@@ -153,7 +148,7 @@ def test_footprint_is_typed(case: _Case, case_device: Device, design: Design) ->
         )
         for name, tile, wire, direction in case.ports
     )
-    assert found == Footprint(sites=(anchor,), pips=found.pips, ports=ports)
+    assert found == Footprint(sites=(bel,), pips=found.pips, ports=ports)
     assert tuple(map(case_device.pip_name, found.pips)) == case.pips
 
 
@@ -162,61 +157,72 @@ def test_footprint_is_typed(case: _Case, case_device: Device, design: Design) ->
     [(Hdl.VERILOG, "--verilog", _VERILOG), (Hdl.VHDL, "--vhdl", _VHDL)],
 )
 def test_stub_has_the_ports(
-    case: _Case,
-    case_chipdb: Path,
-    design: Design,
-    tmp_path: Path,
-    hdl: Hdl,
-    option: str,
-    text: str,
+    case_chipdb: Path, file: Path, hdl: Hdl, option: str, text: str
 ) -> None:
-    assert stub(design, device=Device.open(case_chipdb), hdl=hdl) == text
-    file = tmp_path / "m.fasmpp"
-    file.write_text(case.text)
-    command = ["stub", str(file), "--chipdb", str(case_chipdb), option]
+    assert stub(file, ["m"], device=Device.open(case_chipdb), hdl=hdl) == text
+    command = ["stub", str(file), "--macro", "m", "--chipdb", str(case_chipdb), option]
     result = CliRunner().invoke(app, command)
     assert (result.exit_code, result.stdout) == (0, text)
 
 
-@pytest.mark.parametrize("options", [[], ["--verilog", "--vhdl"]])
-def test_cli_stub_needs_one_language(
-    chipdb: Path, tmp_path: Path, options: list[str]
+@pytest.mark.parametrize(
+    ("options", "message"),
+    [
+        (["--macro", "m"], "give one of --verilog and --vhdl"),
+        (["--macro", "m", "--verilog", "--vhdl"], "give one of --verilog and --vhdl"),
+        (["--verilog"], "Missing option '--macro'"),
+    ],
+)
+def test_cli_stub_needs_a_macro_and_one_language(
+    chipdb: Path, tmp_path: Path, options: list[str], message: str
 ) -> None:
     file = tmp_path / "m.fasmpp"
     file.write_text(_CASES["two_tile"].text)
     command = ["stub", str(file), "--chipdb", str(chipdb), *options]
     result = CliRunner().invoke(app, command)
     assert (result.exit_code, result.stdout) == (2, "")
-    error = Text.from_ansi(result.stderr).plain
-    assert "give one of --verilog and --vhdl" in error
+    assert message in Text.from_ansi(result.stderr).plain
 
 
-def test_cli_query_anchors(case: _Case, case_chipdb: Path, tmp_path: Path) -> None:
-    file = tmp_path / "m.fasmpp"
-    file.write_text(case.text)
+def test_cli_query_anchors(case: _Case, case_chipdb: Path, file: Path) -> None:
     command = ["query", "anchors", "m", str(file), "--chipdb", str(case_chipdb)]
     result = CliRunner().invoke(app, command)
     assert (result.exit_code, result.stdout.split()) == (0, [*case.anchors])
 
 
+@pytest.mark.parametrize(
+    ("macro", "message"),
+    [
+        ("n", "no name is called `n`. Define it above this line"),
+        ("m<4>", "macro `m` takes 0 arguments in `< >`, but this one has 1"),
+    ],
+)
 def test_faults_are_design_errors(
-    case: _Case, case_chipdb: Path, case_device: Device, design: Design, tmp_path: Path
+    case: _Case,
+    case_chipdb: Path,
+    case_device: Device,
+    file: Path,
+    macro: str,
+    message: str,
 ) -> None:
-    fault = "no macro is called 'n'. The macros are m"
-    with pytest.raises(DesignError) as caught:
-        anchors("n", design, device=case_device)
-    assert str(caught.value) == fault
-    anchor = case_device.site(case.site)
-    with pytest.raises(DesignError) as caught:
-        footprint("n", design, anchor=anchor, device=case_device)
-    assert str(caught.value) == fault
-    with pytest.raises(DesignError, match="the design has no macros"):
-        stub(
-            Design(header=design.header, items=()), device=case_device, hdl=Hdl.VERILOG
-        )
-
-    file = tmp_path / "m.fasmpp"
-    file.write_text(case.text)
-    command = ["query", "anchors", "n", str(file), "--chipdb", str(case_chipdb)]
+    bel = case_device.site(case.site)
+    for call in (
+        lambda: anchors(macro, file, device=case_device),
+        lambda: footprint(macro, file, bel=bel, device=case_device),
+        lambda: stub(file, [macro], device=case_device, hdl=Hdl.VERILOG),
+    ):
+        with pytest.raises(DesignError) as caught:
+            call()
+        assert str(caught.value) == message
+    command = ["query", "anchors", macro, str(file), "--chipdb", str(case_chipdb)]
     result = CliRunner().invoke(app, command)
-    assert (result.exit_code, result.stderr) == (1, f"{file}: {fault}\n")
+    assert (result.exit_code, result.stderr) == (1, f"{file}: {message}\n")
+
+
+def test_macros_are_in_version_2_only(device: Device, tmp_path: Path) -> None:
+    file = tmp_path / "m.fasm"
+    file.write_text("INT_X0Y0.LUT.INIT[0]\n")
+    with pytest.raises(
+        FasmValidationError, match="only FASM\\+\\+ version 2 has macros"
+    ):
+        anchors("m", file, device=device)

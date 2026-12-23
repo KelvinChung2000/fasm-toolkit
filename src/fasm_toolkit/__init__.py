@@ -16,7 +16,6 @@ from fasm_toolkit.compiler import (
     Occupancy,
     Via,
     compile_design,
-    elaborate_design,
     occupy,
     route_design,
     upgrade_design,
@@ -28,9 +27,11 @@ from fasm_toolkit.design import (
     Net,
     Pin,
     Version,
+    WrittenDesign,
     load_design,
     parse_design,
     parse_design_file,
+    write_design,
 )
 from fasm_toolkit.device import (
     Constant,
@@ -131,11 +132,11 @@ __all__ = [
     "Version",
     "Via",
     "WireId",
+    "WrittenDesign",
     "anchors",
     "bits",
     "compile_design",
     "edit",
-    "elaborate_design",
     "find_routes",
     "footprint",
     "lift_design",
@@ -149,6 +150,7 @@ __all__ = [
     "route_design",
     "stub",
     "upgrade_design",
+    "write_design",
 ]
 
 logger.disable("fasm_toolkit")

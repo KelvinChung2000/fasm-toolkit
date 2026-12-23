@@ -45,6 +45,12 @@ pub enum ValidationError {
     )]
     UnsupportedVersion { version: String },
     #[error(
+        "a design of FASM++ version {} needs a device. Read the file with \
+         `load_design(path, device)`",
+        Version::V2
+    )]
+    NeedsDevice,
+    #[error(
         "the text has {bytes} bytes, but a FASM++ file has at most {}. Split it with `import`",
         u32::MAX
     )]

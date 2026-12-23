@@ -42,7 +42,7 @@ pub fn with_line_feeds(text: String) -> String {
     text.replace("\r\n", "\n").replace('\r', "\n")
 }
 
-/// Why [`load_design`] cannot take a file.
+/// Why a file cannot be loaded.
 #[derive(Debug, Error)]
 pub enum LoadFault {
     #[error("the file cannot be read: {0}")]
@@ -59,7 +59,7 @@ pub enum LoadFault {
     ImportedVersion { version: Version },
 }
 
-/// The file that [`load_design`] cannot take, and the `import` that names it unless it is the
+/// The file that cannot be loaded, and the `import` that names it unless it is the
 /// main file.
 #[derive(Debug, Error)]
 pub struct LoadError {
@@ -246,16 +246,12 @@ fn pins_of(net: &mut Net) -> impl Iterator<Item = &mut Pin> {
 }
 
 /// Reads a FASM++ file and each file that it imports, whose items are in the `import`. The
-/// path of an `import` is relative to the file that has it.
+/// path of an `import` is relative to the file that has it. `source` has the files, such as
+/// those open in an editor.
 ///
 /// `import PATH as cpu` puts `cpu/` before the names of instances, nets, macros and copies
 /// of that file. Names inside a macro stay. A file that is imported again with the same prefix
 /// adds nothing.
-pub fn load_design(path: &Path) -> Result<Design, LoadError> {
-    load_design_from(path, Disk)
-}
-
-/// Does the work of [`load_design`] on the files of `source`, such as those open in an editor.
 pub fn load_design_from(path: &Path, source: impl Files) -> Result<Design, LoadError> {
     let mut loader = Loader {
         source,

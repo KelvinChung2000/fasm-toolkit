@@ -380,7 +380,7 @@ impl RouteEnd {
 }
 
 /// `import PATH as PREFIX`. `path` is relative to the file with the statement. `imported` is
-/// `None` until [`load_design`](crate::load_design) reads that file.
+/// `None` until a loader reads that file.
 #[derive(Debug, Clone)]
 pub struct Import {
     pub path: String,

@@ -3,7 +3,7 @@
 from pathlib import Path
 
 import pytest
-from conftest import DATA_DIR
+from conftest import DATA_DIR, load_text
 from typer.testing import CliRunner
 
 from fasm_toolkit import (
@@ -18,6 +18,7 @@ from fasm_toolkit import (
     parse_design,
     parse_string,
     upgrade_design,
+    write_design,
 )
 from fasm_toolkit.cli import app
 
@@ -37,14 +38,14 @@ _FASMPP_2 = """\
 fasmpp 2
 design top for "part-1"
 
-inst SLICE_X2Y0 = SLICEL(SLICE_X2Y0) {
-  AFF.ZINI: ON
+SLICE_X2Y0 {
+  AFF.ZINI = ON
 }
-inst SLICE_X3Y0 = SLICEL(SLICE_X3Y0)
+SLICE_X3Y0 {}
 
 INT_X0Y0.LUT.INIT[0]
 
-net q = SLICE_X2Y0.AQ -> INT_X0Y0/B -> SLICE_X3Y0.AX
+q = SLICE_X2Y0.AQ -> INT_X0Y0/B -> SLICE_X3Y0.AX
 """
 
 _CONFLICT = "INT_X0Y0.CLOCK.RISING\nINT_X0Y0.CLOCK.FALLING\n# routing for net q\n"
@@ -76,7 +77,7 @@ def test_nextpnr_fasm_becomes_instances_and_nets(device: Device) -> None:
     first = lift_design(file, device=device, name="top", version=Version.V1)
     assert first.to_string() == _FASMPP
     second = lift_design(file, device=device, name="top")
-    assert second.to_string() == _FASMPP_2
+    assert write_design(second, device=device).text == _FASMPP_2
     assert second == upgrade_design(first, device=device)
 
 
@@ -115,9 +116,18 @@ def test_design_that_does_not_compile_lifts_to_version_1_only(
 def test_cli_upgrade(chipdb: Path, tmp_path: Path) -> None:
     path = tmp_path / "top.fasmpp"
     command = ["upgrade", str(path), "--chipdb", str(chipdb)]
-    for text in (_FASMPP, _FASMPP_2):
-        path.write_text(text, encoding="utf-8")
-        assert CliRunner().invoke(app, command).stdout == _FASMPP_2
+    path.write_text(_FASMPP, encoding="utf-8")
+    result = CliRunner().invoke(app, command)
+    assert (result.stdout, result.stderr) == (_FASMPP_2, "")
+
+
+def test_cli_upgrade_lists_the_names_that_change(chipdb: Path, tmp_path: Path) -> None:
+    path = tmp_path / "top.fasmpp"
+    text = _FASMPP.replace('net "q"', 'net "SLICE_X2Y0"')
+    path.write_text(text, encoding="utf-8")
+    result = CliRunner().invoke(app, ["upgrade", str(path), "--chipdb", str(chipdb)])
+    assert result.stdout == _FASMPP_2.replace("q = ", "")
+    assert result.stderr == "'SLICE_X2Y0' is now 'SLICE_X2Y0.AQ'\n"
 
 
 @pytest.mark.parametrize(
@@ -141,7 +151,7 @@ def test_cli_upgrade_lists_the_faults(
 
 @pytest.mark.parametrize("version", Version)
 def test_lifted_design_compiles_to_the_same_fasm(
-    source_first: Device, version: Version
+    source_first: Device, tmp_path: Path, version: Version
 ) -> None:
     text = """\
 X0Y0.A.FF.ENABLE
@@ -154,7 +164,8 @@ X1Y0.IN.I0
         file, device=source_first, name="top", part="part-b", version=version
     )
     assert design.header == Header(version=version, name="top", part="part-b")
-    assert parse_design(design.to_string()) == design
+    written = write_design(design, device=source_first).text
+    assert load_text(written, folder=tmp_path, device=source_first) == design
     compiled = compile_design(design, device=source_first)
     assert compiled.canonical() == parse_string(text).canonical()
 
@@ -275,10 +286,9 @@ def test_fasm_without_net_comments_is_rejected(device: Device) -> None:
         _HEADER,
         'A # note\nB = 1 { x = "y" }\n\nnet "a\\\\\\"b" gnd {\n}\n\nC\nD\n',
         _FASMPP,
-        _FASMPP_2,
         (DATA_DIR / "blinky.fasmpp").read_text(encoding="utf-8"),
     ],
-    ids=["feature", "header", "every line", "version 1", "version 2", "blinky"],
+    ids=["feature", "header", "every line", "version 1", "blinky"],
 )
 def test_written_design_parses_to_the_same_design(text: str) -> None:
     design = parse_design(text)

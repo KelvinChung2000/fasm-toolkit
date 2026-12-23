@@ -2,9 +2,9 @@ use fasm::{Constant, Item, Net};
 use fasm_device::{DesignError, Device, compile, occupy};
 use himbaechel_chipdb::chipdb::FormatVersion;
 use rstest::{fixture, rstest};
-use std::collections::HashSet;
 
 mod common;
+use common::names::{Names, SOURCE_FIRST, TWO_TILE};
 use common::{source_first, two_tile};
 
 const DESIGN: &str = r#"fasmpp 1
@@ -86,31 +86,31 @@ fn design_compiles_to_fasm(
 #[case::site(
     "SLICE_X2Y0",
     "SLICE_X9Y9",
-    "line 4: the device has no site 'SLICE_X9Y9'",
+    "line 4: the device has no Bel 'SLICE_X9Y9'",
     "unknown-site"
 )]
 #[case::site_type(
     "SLICEL at SLICE_X2Y0",
     "SLICEM at SLICE_X2Y0",
-    "line 4: site SLICE_X2Y0 is a SLICEL, not a SLICEM",
+    "line 4: Bel SLICE_X2Y0 is a SLICEL, not a SLICEM",
     "wrong-site-type"
 )]
 #[case::site_taken(
     "SLICE_X3Y0",
     "SLICE_X2Y0",
-    "line 7: site SLICE_X2Y0 already holds 'ff'",
+    "line 7: Bel SLICE_X2Y0 already holds 'ff'",
     "site-taken"
 )]
 #[case::placed_twice(
     "inst \"lut\"",
     "inst \"ff\"",
-    "line 7: instance 'ff' is placed twice",
+    "line 7: cell 'ff' is placed twice",
     "placed-twice"
 )]
 #[case::unknown_instance(
     "inpin \"lut\"",
     "inpin \"typo\"",
-    "line 12: no instance is called 'typo'",
+    "line 12: no cell is called 'typo'",
     "unknown-instance"
 )]
 #[case::second_driver(
@@ -134,7 +134,7 @@ fn design_compiles_to_fasm(
 #[case::through_used_site(
     "LUT_OUT -> CLK_IN",
     "LUT_IN -> LUT_OUT",
-    "line 18: PIP INT_X0Y0 LUT_IN -> LUT_OUT passes through the site of 'lut'",
+    "line 18: PIP INT_X0Y0 LUT_IN -> LUT_OUT passes through the Bel of 'lut'",
     "through-used-site"
 )]
 fn faulty_design_does_not_compile(
@@ -249,35 +249,32 @@ fn source_first_device() -> Device {
 }
 
 #[rstest]
-#[case::two_tile(device(FormatVersion::V6), "SLICEL(SLICE_X2Y0)")]
-#[case::source_first(source_first_device(), "FF(X0Y0.A.FF)")]
 fn version_2_statement_in_a_version_1_design_is_a_fault(
-    #[case] device: Device,
-    #[case] site: &str,
+    #[values(TWO_TILE, SOURCE_FIRST)] fabric: Names,
 ) {
-    let mut design = fasm::parse_design(&format!(
-        "fasmpp 2\ndesign d for \"p\"\ninst i = {site} {{\n  A: B\n  \
-         A.O = A1\n}}\nnet n = 1'b0 {{\n  1'b0 -> T/A\n}}\n"
-    ))
-    .unwrap();
+    let statements = "mix = MIX_SITE {\n  CLOCK = RISING\n  TABLE.LOW = I0\n}\n\
+                      n = 1'b0 ~> mix.I0\nprohibit(TILE/TAP)\n";
+    let mut design = fabric.design(statements);
     design.header = None;
-    let error = compile(&design, &device).unwrap_err();
+    let error = compile(&design, &fabric.device()).unwrap_err();
+    let found: Vec<_> = (error.diagnostics.iter())
+        .map(|found| (found.line(), found.fault.to_string()))
+        .collect();
+    let needed = |line, statement| {
+        let way_out = "needs FASM++ 2. Give the design a header with that version";
+        (Some(line), format!("`{statement}` {way_out}"))
+    };
     let expected = [
-        (4, "SETTING: VALUE"),
-        (5, "LUT.OUTPUT = FUNCTION"),
-        (8, "START -> STEP"),
-    ]
-    .map(|(line, statement)| {
-        format!(
-            "line {line}: `{statement}` needs FASM++ 2. Give the design a header with that version"
-        )
-    });
-    assert_eq!(error.to_string(), expected.join("\n"));
-    let codes = (error.diagnostics.iter()).map(|found| found.fault.code());
-    assert_eq!(
-        codes.collect::<HashSet<_>>(),
-        HashSet::from(["needs-version-2"])
-    );
+        needed(4, "SETTING = VALUE"),
+        needed(5, "LUT.OUTPUT = FUNCTION"),
+        needed(7, "START -> STEP"),
+        (
+            Some(7),
+            "net 'n' has 0 drivers. Give it one driver, which is a pin or a constant".to_owned(),
+        ),
+        needed(8, "prohibit(...)"),
+    ];
+    assert_eq!(found, expected);
 }
 
 #[rstest]
@@ -302,7 +299,7 @@ fn net_without_exactly_one_driver_is_a_fault(
     };
     edit(net);
     let expected = format!(
-        "line 3: net 'n' has {drivers} drivers. Give it one outpin, or make it a constant net"
+        "line 3: net 'n' has {drivers} drivers. Give it one driver, which is a pin or a constant"
     );
     assert_eq!(compile(&design, &device).unwrap_err().to_string(), expected);
     assert!(occupy(&design, &device).is_err());

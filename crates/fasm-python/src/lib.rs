@@ -8,11 +8,10 @@ mod tools;
 
 use convert::{LineTypes, read_annotation, read_feature, read_line};
 use design::DesignTypes;
-use fasm::{Line, LoadError, LoadFault, ParseError, Value};
+use fasm::{Line, LoadError, LoadFault, ParseError, Value, Version};
 use num_bigint::BigUint;
 use pyo3::prelude::*;
 use pyo3::types::PyTuple;
-use std::path::PathBuf;
 
 pyo3::import_exception!(fasm_toolkit.errors, FasmLoadError);
 pyo3::import_exception!(fasm_toolkit.errors, FasmSyntaxError);
@@ -120,17 +119,22 @@ fn parse_design<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyAny>>
     DesignTypes::load(py)?.design(&design)
 }
 
-/// Read a FASM++ file and the files that it imports.
+/// Return the text of a FASM or FASM++ file with normal white space.
 #[pyfunction]
-fn load_design(py: Python<'_>, path: PathBuf) -> PyResult<Bound<'_, PyAny>> {
-    let design = py.detach(|| fasm::load_design(&path)).map_err(load_error)?;
-    DesignTypes::load(py)?.design(&design)
+fn format_text(py: Python<'_>, text: &str) -> PyResult<String> {
+    py.detach(|| fasm::format(text)).map_err(parse_error)
 }
 
-/// Write a design as FASM++ text.
+/// Write a design of FASM or FASM++ version 1 as text.
 #[pyfunction]
 fn design_to_str(design: &Bound<'_, PyAny>) -> PyResult<String> {
     let design = DesignTypes::load(design.py())?.read_design(design)?;
+    if design.version() == Version::V2 {
+        return Err(FasmValidationError::new_err(
+            "a design of FASM++ version 2 needs a device. Write it with \
+             `write_design(design, device=device)`",
+        ));
+    }
     Ok(design.to_string())
 }
 
@@ -143,7 +147,7 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(line_to_str, module)?)?;
     module.add_function(wrap_pyfunction!(lines_to_str, module)?)?;
     module.add_function(wrap_pyfunction!(parse_design, module)?)?;
-    module.add_function(wrap_pyfunction!(load_design, module)?)?;
+    module.add_function(wrap_pyfunction!(format_text, module)?)?;
     module.add_function(wrap_pyfunction!(design_to_str, module)?)?;
     module.add_function(wrap_pyfunction!(chipdb::add_fasm_names, module)?)?;
     tools::register(module)?;

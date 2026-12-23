@@ -1,67 +1,53 @@
 use crate::compile::{Checked, RoutedNet, check};
 use crate::device::FeatureId;
-use crate::elaborate::{ByAddress, expand};
-use crate::fault::{Faults, Sources, settled};
-use crate::flat::{Driver, ELABORATED, Placement, same_value, site_of};
-use crate::macros::macro_statement;
-use crate::route_writer::{Written, routes};
-use crate::{DesignError, Device, Fault, NodeId, SettingKind, SiteId, WireId};
+use crate::flat::{Driver, Placement, same_value, site_of};
+use crate::prepare::prepared;
+use crate::route_writer::routes;
+use crate::{DesignError, Device, Fault, SettingKind, SiteId, WireId};
 use fasm::{
-    Address, Design, Header, Import, Instance, InstanceStatement, Item, Line, LineStatement, Lut,
-    Net, NetStatement, NetStatementKind, Number, Pin, RouteStart, SetFeature, Setting,
-    SettingValue, Step, Value, ValueFormat, Version,
+    Address, Design, Header, Instance, InstanceStatement, Item, Line, LineStatement, Lut, Net,
+    NetStatement, NetStatementKind, Number, Pin, RouteStart, SetFeature, Setting, SettingValue,
+    Value, ValueFormat, Version,
 };
 use num_bigint::BigUint;
 use rustc_hash::FxHashMap;
 use std::collections::{HashMap, HashSet};
 use std::iter;
 
-/// The FASM++ 2 form of `design`, which compiles to the same bits. Each path of a net becomes
-/// one statement, and a line of an instance becomes a setting if one says the same.
+/// The version 2 form of a version 1 `design`, which compiles to the same bits. Each path of a
+/// net becomes one statement, and a line of an instance becomes a setting if one says the same.
+/// Comments go, because the text of a flat design has none, and so do nets without a path.
 ///
-/// Comments stay, and an imported file stays as it is. Fails with every fault that `design` has
-/// by the rules of version 2, and for macros and copies outside an imported file.
+/// Fails with every fault that `design` has by the rules of version 2.
 pub fn upgrade(design: &Design, device: &Device) -> Result<Design, DesignError> {
     let Some(header) = &design.header else {
         return Err(Fault::NoHeader.into());
     };
-    let mut faults = Faults::new(Sources::of(design));
-    let own = (design.items.iter()).filter(|item| !matches!(item, Item::Import(_)));
-    let version = design.version();
-    for (statement, span) in own.filter_map(|item| macro_statement(item, version, device)) {
-        faults.report(Fault::NeedsElaboration { statement }, span);
+    if header.version == Version::V2 {
+        return Err(Fault::AlreadyUpgraded.into());
     }
-    settled(faults.found)?;
-    let elaborated = expand(design, device)?;
-    let checked = check(&elaborated, device, Version::V2, drop)?.closed()?;
+    let design = prepared(design, device)?;
+    let checked = check(&design, device, Version::V2, drop)?.closed()?;
     let Checked {
         placement, nets, ..
     } = checked;
     let upgrader = Upgrader {
         device,
         placement,
-        uses: uses(&elaborated.design, device),
+        uses: uses(&design, device),
     };
-    let sources = elaborated.sources.iter().map(|&net| ByAddress(net));
-    let routed: HashMap<_, _> = iter::zip(sources, &nets).collect();
+    let mut routed = nets.iter();
     let items = (design.items.iter())
         .map(|item| match item {
             Item::Line(statement) => Item::Line(unplaced(statement)),
             Item::Instance(instance) => Item::Instance(upgrader.instance(instance)),
             Item::Net(net) => {
-                let routed = routed.get(&ByAddress(net));
-                let routed = routed.expect("a design without faults has every net");
-                Item::Net(upgrader.net(net, routed))
+                let routed = routed.next();
+                Item::Net(upgrader.net(net, routed.expect("the check gives every net")))
             }
-            Item::Reserve(_) | Item::Prohibit(_) => item.clone(),
-            Item::Import(import) => Item::Import(Import {
-                span: None,
-                ..import.clone()
-            }),
-            Item::Macro(_) => {
-                unreachable!("macros are faults")
-            }
+            Item::Import(_) | Item::Macro(_) | Item::Reserve(_) | Item::Prohibit(_) => item.clone(),
         })
+        .filter(|item| !matches!(item, Item::Net(net) if net.statements.is_empty()))
         .collect();
     Ok(Design {
         header: Some(Header {
@@ -80,13 +66,6 @@ struct Upgrader<'a> {
     placement: Placement<'a>,
     /// The number of lines that set bits of each feature.
     uses: FxHashMap<FeatureId, usize>,
-}
-
-/// The comments that go with a statement of the upgraded net.
-#[derive(Default)]
-struct Comments {
-    before: Vec<String>,
-    after: Option<String>,
 }
 
 /// The statement without its place in the old text.
@@ -239,139 +218,31 @@ impl Upgrader<'_> {
         let sinks = (routed.sinks.iter()).map(|sink| (sink.part, self.pin(sink.part)));
         let written = routes(self.device, routed, sinks);
         let starts_at_constant =
-            (written.iter()).any(|written| matches!(written.route.start, RouteStart::Constant(_)));
-        let has_comments = (net.statements.iter()).any(|statement| statement.comment.is_some());
-        let (mut comments, last) = match has_comments {
-            true => self.comments(net, &written),
-            false => Default::default(),
-        };
+            (written.iter()).any(|route| matches!(route.start, RouteStart::Constant(_)));
         let outpin = match routed.driver {
             Driver::Pin { pin, .. } if written.is_empty() => {
                 Some(NetStatementKind::Outpin(pin.clone()))
             }
             _ => None,
         };
-        let kinds = written
-            .into_iter()
-            .map(|written| NetStatementKind::Route(written.route));
-        let mut statements = Vec::new();
-        for (place, kind) in outpin.into_iter().chain(kinds).enumerate() {
-            let Comments { before, after } = comments.remove(&place).unwrap_or_default();
-            statements.extend(before.into_iter().map(own_line));
-            statements.push(NetStatement {
-                kind: Some(kind),
-                comment: after,
-                span: None,
-            });
-        }
-        let Comments { before, after } = comments.remove(&0).unwrap_or_default();
-        let without_statement = before.into_iter().chain(after).chain(last);
-        statements.extend(without_statement.map(own_line));
+        let kinds = written.into_iter().map(NetStatementKind::Route);
+        let kinds = outpin.into_iter().chain(kinds);
+        let statements = kinds.map(|kind| NetStatement {
+            kind: Some(kind),
+            comment: None,
+            span: None,
+        });
         Net {
             name: net.name.clone(),
             constant: match routed.driver {
                 Driver::Constant(constant) if !starts_at_constant => Some(constant),
-                Driver::Constant(_) | Driver::Pin { .. } | Driver::Port { .. } => None,
+                Driver::Constant(_) | Driver::Pin { .. } => None,
             },
             port: None,
-            comment: net.comment.clone(),
-            statements,
-            closing_comment: net.closing_comment.clone(),
+            comment: None,
+            statements: statements.collect(),
+            closing_comment: None,
             span: None,
         }
-    }
-
-    /// The comments of `net` by the place of the route that they go with, and those after the
-    /// last statement. A comment goes with the route that holds the end of its statement.
-    fn comments(
-        &self,
-        net: &Net,
-        written: &[Written<'_>],
-    ) -> (HashMap<usize, Comments>, Vec<String>) {
-        let node = |wire| self.device.node(wire);
-        let mut holders: HashMap<NodeId, usize> = HashMap::new();
-        for (place, route) in written.iter().enumerate() {
-            for &pip in &route.pips {
-                holders.insert(node(self.device.endpoints(pip).1), place);
-            }
-        }
-        let mut comments: HashMap<usize, Comments> = HashMap::new();
-        let mut waiting = Vec::new();
-        for statement in &net.statements {
-            let Some(kind) = &statement.kind else {
-                waiting.extend(statement.comment.clone());
-                continue;
-            };
-            let (place, is_whole) = (self.end(kind)).map_or((0, false), |end| {
-                let of_pin = (end.pin)
-                    .and_then(|pin| written.iter().position(|route| route.sink == Some(pin)));
-                let place = (of_pin.or_else(|| holders.get(&node(end.wire)).copied())).unwrap_or(0);
-                let route = written.get(place);
-                let is_whole = route.is_none_or(|route| node(route.end) == node(end.wire));
-                (place, is_whole)
-            });
-            let of_route = comments.entry(place).or_default();
-            of_route.before.append(&mut waiting);
-            match &statement.comment {
-                Some(comment) if is_whole && of_route.after.is_none() => {
-                    of_route.after = Some(comment.clone());
-                }
-                comment => of_route.before.extend(comment.clone()),
-            }
-        }
-        (comments, waiting)
-    }
-
-    /// Where a statement ends. A route without steps, which no text gives, has no end.
-    fn end<'s>(&self, kind: &'s NetStatementKind) -> Option<End<'s>> {
-        let device = self.device;
-        let at_pin = |pin| End {
-            wire: self.pin(pin),
-            pin: Some(pin),
-        };
-        let at_wire = |tile: &str, wire: &str| End {
-            wire: (device.tile(tile).and_then(|tile| device.wire(tile, wire))).expect(CHECKED),
-            pin: None,
-        };
-        let route = match kind {
-            NetStatementKind::Outpin(pin) | NetStatementKind::Inpin(pin) => {
-                return Some(at_pin(pin));
-            }
-            NetStatementKind::Pip(pip) => return Some(at_wire(&pip.tile, &pip.destination)),
-            NetStatementKind::Route(route) => route,
-        };
-        Some(match &route.hops.last()?.step {
-            Step::Ends(_) => unreachable!("{ELABORATED}"),
-            Step::Pin(pin) => at_pin(pin),
-            Step::Through { site, exit, .. } => End {
-                wire: (device.site(site).and_then(|site| device.pin(site, exit))).expect(CHECKED),
-                pin: None,
-            },
-            Step::Wire { wire, .. } => {
-                let first = match &route.start {
-                    RouteStart::Wire(start) => Some(&start.tile),
-                    RouteStart::Pin(_) | RouteStart::Constant(_) => None,
-                };
-                let named = route.hops.iter().rev().find_map(|hop| match &hop.step {
-                    Step::Wire { tile, .. } => tile.as_ref(),
-                    Step::Pin(_) | Step::Through { .. } | Step::Ends(_) => None,
-                });
-                at_wire(named.or(first).expect(CHECKED), wire)
-            }
-        })
-    }
-}
-
-/// Where a statement of a net ends.
-struct End<'s> {
-    wire: WireId,
-    pin: Option<&'s Pin>,
-}
-
-fn own_line(comment: String) -> NetStatement {
-    NetStatement {
-        kind: None,
-        comment: Some(comment),
-        span: None,
     }
 }

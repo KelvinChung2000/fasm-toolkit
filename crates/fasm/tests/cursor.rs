@@ -1,13 +1,28 @@
 use fasm::{
-    NetStatementKind, Place, Role, Route, Steps, Token, Tokenizer, Version, Wanted,
-    opened_instance, statement_start, wanted,
+    Files, NetStatementKind, Place, Role, Route, Steps, Token, Tokenizer, Version, Wanted,
+    load_design_from, opened_instance, statement_start, wanted,
 };
 use rstest::rstest;
+use std::io;
+use std::path::{Path, PathBuf};
+
+/// The text of the only file.
+struct Memory(String);
+
+impl Files for Memory {
+    fn identity(&mut self, path: &Path) -> io::Result<PathBuf> {
+        Ok(path.to_owned())
+    }
+
+    fn text(&mut self, _: &Path) -> io::Result<impl AsRef<str>> {
+        Ok(self.0.clone())
+    }
+}
 
 /// The path in `text`.
 fn route(text: &str) -> Route {
     let text = format!("fasmpp 2\ndesign d for \"p\"\nnet n {{\n{text}\n}}\n");
-    let design = fasm::parse_design(&text).unwrap();
+    let design = load_design_from(Path::new("d.fasmpp"), Memory(text)).unwrap();
     let Some(fasm::Item::Net(net)) = design.items.into_iter().next() else {
         panic!("the design has a net");
     };

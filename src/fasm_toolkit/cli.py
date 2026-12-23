@@ -13,17 +13,16 @@ from typing import Annotated
 import typer
 from loguru import logger
 
-from fasm_toolkit._native import Device, compile_file, serve_editor
+from fasm_toolkit._native import Device, compile_file, format_text, serve_editor
 from fasm_toolkit.compiler import (
     DesignError,
     Diagnostic,
     Occupancy,
-    elaborate_design,
     occupy,
     route_design,
     upgrade_design,
 )
-from fasm_toolkit.design import Version, load_design, parse_design_file
+from fasm_toolkit.design import Design, Version, load_design, write_design
 from fasm_toolkit.device import NodeId, PinDirection, PipId, PipKind
 from fasm_toolkit.errors import (
     DeviceDatabaseError,
@@ -43,7 +42,7 @@ app = typer.Typer(
     no_args_is_help=True,
 )
 query_app = typer.Typer(
-    help="List the PIPs around a wire, the routes between two pins, or the sites where "
+    help="List the PIPs around a wire, the routes between two pins, or the Bels where "
     "a macro fits.",
     no_args_is_help=True,
 )
@@ -126,9 +125,8 @@ def format_command(
 ) -> None:
     """Reformat a FASM or FASM++ file (normalised whitespace, preserved intent)."""
     with _exit_on_fasm_error():
-        design = parse_design_file(file)
-        logger.info("Formatting {} ({} item(s))", file, len(design.items))
-        text = design.to_string()
+        logger.info("Formatting {}", file)
+        text = format_text(file.read_text(encoding="utf-8"))
     if not check:
         typer.echo(text, nl=False)
     elif text.encode() != file.read_bytes():
@@ -217,18 +215,24 @@ def compile_command(
     typer.echo(text, nl=False)
 
 
+def _write(design: Design, *, device: Device) -> None:
+    """Print ``design``, and each name that is new in its text to stderr."""
+    written = write_design(design, device=device)
+    for name, new_name in written.renamed:
+        typer.echo(f"{name!r} is now {new_name!r}", err=True)
+    typer.echo(written.text, nl=False)
+
+
 @app.command()
 def elaborate(file: DesignArg, chipdb: ChipdbOpt) -> None:
-    """Write out the macros of a FASM++ design, and the files that it imports.
+    """Write the flat design of a FASM++ version 2 file.
 
-    If the design has a copy or an import outside a macro, each reserve is left out,
-    because it would bind more parts than before. If one is left out, the design
-    must compile.
+    It has no macros, functions, loops and imports. The gaps (~>) stay open. FASM and
+    version 1 are flat already.
     """
     with _exit_on_faults(file, as_json=False):
         device = Device.open(chipdb)
-        text = elaborate_design(load_design(file), device=device).to_string()
-    typer.echo(text, nl=False)
+        _write(load_design(file, device=device), device=device)
 
 
 @app.command(name="route")
@@ -243,48 +247,61 @@ def route_command(
         ),
     ] = None,
 ) -> None:
-    """Fill the gaps (~>) of a FASM++ design.
+    """Write the flat design of a FASM++ file with a path in each gap (~>).
 
+    The file stays as it is. The output has no macros, functions, loops and imports.
     Each gap gets a free path with the fewest PIPs, in the order of the text. No net
-    moves to make room, so the order can decide which gaps have a path. A path in a
-    macro is free in every copy. The rest of the text stays as it is. Run route on an
-    imported file first if it has gaps.
+    moves to make room, so the order can decide which gaps have a path.
     """
     with _exit_on_faults(file, as_json=False):
         device = Device.open(chipdb)
-        routed = route_design(load_design(file), device=device, nets=net or ())
-    typer.echo(routed.to_string(), nl=False)
+        design = load_design(file, device=device)
+        _write(route_design(design, device=device, nets=net or ()), device=device)
 
 
 @app.command(name="stub")
 def stub_command(
     file: DesignArg,
     chipdb: ChipdbOpt,
+    macros: Annotated[
+        list[str],
+        typer.Option(
+            "--macro",
+            metavar="MACRO",
+            help="Macro of the file with its arguments, such as 'column<stage, 4>'. "
+            "Repeat it for more.",
+        ),
+    ],
     verilog: Annotated[
         bool, typer.Option("--verilog", help="Write Verilog modules.")
     ] = False,
     vhdl: Annotated[bool, typer.Option("--vhdl", help="Write VHDL entities.")] = False,
 ) -> None:
-    """Write a black box for each macro of a FASM++ design, to instantiate it in HDL."""
+    """Write a black box for a macro of a FASM++ file, to instantiate it in HDL.
+
+    The macro must have one parameter, a Bel. column<stage, 4> gives column_stage_4.
+    The ports are the names in its body for a pin or a wire that a net outside can
+    join. An input that a net of the macro drives is not one of them.
+    """
     if verilog == vhdl:
         raise typer.BadParameter("give one of --verilog and --vhdl")
     with _exit_on_faults(file, as_json=False):
         device = Device.open(chipdb)
         hdl = Hdl.VERILOG if verilog else Hdl.VHDL
-        text = stub(load_design(file), device=device, hdl=hdl)
+        text = stub(file, macros, device=device, hdl=hdl)
     typer.echo(text, nl=False)
 
 
 @app.command()
 def upgrade(file: DesignArg, chipdb: ChipdbOpt) -> None:
-    """Rewrite a FASM++ design as version 2, with routes and settings.
+    """Rewrite a FASM++ version 1 design as version 2, with paths and settings.
 
-    An imported file stays as it is.
+    Comments go. A name that version 2 does not allow changes, and stderr says to what.
     """
     with _exit_on_faults(file, as_json=False):
         device = Device.open(chipdb)
-        text = upgrade_design(load_design(file), device=device).to_string()
-    typer.echo(text, nl=False)
+        design = load_design(file, device=device)
+        _write(upgrade_design(design, device=device), device=device)
 
 
 @app.command()
@@ -318,16 +335,15 @@ def lift(
                 "the lifted design does not compile. Pass --fasmpp 1 to see it in "
                 f"version 1.\n{exc}"
             ) from exc
-        text = design.to_string()
-    typer.echo(text, nl=False)
+        _write(design, device=device)
 
 
 def _print_pips(device: Device, pips: tuple[PipId, ...]) -> None:
-    """Print each PIP as a FASM++ 2 statement. A comment marks one without bits."""
+    """Print each PIP as a path of FASM++ 2. A comment marks one without bits."""
     for pip in pips:
         kind = device.kind(pip)
         note = "" if kind is PipKind.PROGRAMMABLE else f"  # {kind.name.lower()}"
-        typer.echo(f"pip {device.pip_name(pip).path}{note}")
+        typer.echo(f"{device.pip_name(pip).path}{note}")
 
 
 def _open_node(chipdb: Path, *, tile: str, wire: str) -> tuple[Device, NodeId]:
@@ -353,19 +369,23 @@ def uphill(tile: TileArg, wire: WireArg, chipdb: ChipdbOpt) -> None:
 
 @query_app.command(name="anchors")
 def anchors_command(
-    macro: Annotated[str, typer.Argument(help="Name of a macro in the file.")],
+    macro: Annotated[
+        str,
+        typer.Argument(
+            help="Macro of the file with its arguments, such as 'column<stage, 4>'."
+        ),
+    ],
     file: DesignArg,
     chipdb: ChipdbOpt,
 ) -> None:
-    """List the sites where a macro can be placed, one on each line.
+    """List the Bels where a macro of a FASM++ file has no fault, one on each line.
 
-    Everything that the macro states holds there, its routes included. A gap does
-    not leave a site out.
+    The macro must have one parameter, a Bel. A gap (~>) does not leave a Bel out.
     """
     with _exit_on_faults(file, as_json=False):
         device = Device.open(chipdb)
-        sites = anchors(macro, load_design(file), device=device)
-    typer.echo("\n".join(map(device.site_name, sites)))
+        bels = anchors(macro, file, device=device)
+    typer.echo("\n".join(map(device.site_name, bels)))
 
 
 def _pin_node(
@@ -411,7 +431,7 @@ def route(
         if design is None:
             occupancy = Occupancy(device)
         else:
-            occupancy = occupy(load_design(design), device=device)
+            occupancy = occupy(load_design(design, device=device), device=device)
         source = _pin_node(
             device, site=source_site, pin=source_pin, direction=PinDirection.OUTPUT
         )

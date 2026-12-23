@@ -239,7 +239,7 @@ def test_site_feature_is_found_by_its_full_name(
 
 
 def test_unknown_site_names_are_rejected(device: Device) -> None:
-    with pytest.raises(UnknownNameError, match="no site"):
+    with pytest.raises(UnknownNameError, match="no Bel"):
         device.site("SLICE_X9Y9")
     with pytest.raises(UnknownNameError, match="no routable pin 'NC'"):
         device.pin(site=device.site("SLICE_X2Y0"), name="NC")

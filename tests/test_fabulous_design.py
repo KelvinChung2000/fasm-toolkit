@@ -10,7 +10,7 @@ from pathlib import Path
 from string import ascii_uppercase
 
 import pytest
-from conftest import DATA_DIR
+from conftest import DATA_DIR, load_text
 from typer.testing import CliRunner
 
 from fasm_toolkit import (
@@ -28,21 +28,20 @@ from fasm_toolkit import (
     Version,
     anchors,
     compile_design,
-    elaborate_design,
     footprint,
     lift_design,
+    load_design,
     occupy,
-    parse_design,
     parse_string,
     route_design,
     upgrade_design,
+    write_design,
 )
 from fasm_toolkit.cli import app
 from fasm_toolkit.design import (
     Hop,
     Inpin,
     Link,
-    Macro,
     NetStatement,
     Outpin,
     Pin,
@@ -85,9 +84,11 @@ def _settings(lines: Iterable[FasmLine]) -> Counter[tuple[str, Address | None, i
 
 
 def test_design_survives_the_round_trip(
-    device: Device, routed: FasmFile, lifted: Design
+    device: Device, routed: FasmFile, lifted: Design, tmp_path: Path
 ) -> None:
-    design = parse_design(lifted.to_string())
+    written = write_design(lifted, device=device)
+    assert written.renamed == ()
+    design = load_text(written.text, folder=tmp_path, device=device)
     assert design == lifted
     settings = _settings(compile_design(design, device=device))
     assert settings == _settings(routed)
@@ -99,7 +100,7 @@ def test_version_2_has_the_pips_of_version_1(
 ) -> None:
     first = lift_design(routed, device=device, name="counter", version=Version.V1)
     assert upgrade_design(first, device=device) == lifted
-    pip, outpin = r"^PIP (\S+) ", r'^outpin "(.+)" '
+    pip, outpin = r"^PIP (\S+) ", r'^pin "(.+)" '
     expected = {
         node: re.sub(pip, r"PIP \1/", re.sub(outpin, r"pin \1.", driver))
         for node, driver in occupy(first, device=device).drivers.items()
@@ -127,17 +128,11 @@ def test_logic_cells_have_typed_settings(lifted: Design) -> None:
     assert Counter(statement.name for statement in statements) == {"INIT": 39, "FF": 16}
 
 
-def test_lut_equation_gives_the_init_of_a_logic_cell(device: Device) -> None:
-    design = parse_design(
-        """\
-fasmpp 2
-design and for "eFPGA"
-
-inst and = FABULOUS_LC(X1Y1.A) {
-  LUT.O = I0 & I3
-}
-"""
-    )
+def test_lut_equation_gives_the_init_of_a_logic_cell(
+    device: Device, tmp_path: Path
+) -> None:
+    text = 'fasmpp 2\ndesign d for "eFPGA"\nX1Y1.A { LUT.O = I0 & I3 }\n'
+    design = load_text(text, folder=tmp_path, device=device)
     [init] = compile_design(design, device=device).features()
     assert (init.name, init.value) == ("X1Y1.A.INIT", 0xAA00)
 
@@ -154,7 +149,7 @@ def test_query_finds_a_pip_of_the_design(
         app, ["query", command, tile, wire, "--chipdb", str(chipdb)]
     )
     assert result.exit_code == 0, result.output
-    assert "pip X1Y1/LF_O -> JW2BEG7" in result.output.splitlines()
+    assert "X1Y1/LF_O -> JW2BEG7" in result.output.splitlines()
 
 
 def _pins(statement: NetStatement) -> list[Pin]:
@@ -194,10 +189,10 @@ def _ends(design: Design) -> dict[str, set[Pin]]:
 
 def test_route_fills_every_net_of_the_counter(device: Device, lifted: Design) -> None:
     items = [_opened(item) if isinstance(item, Net) else item for item in lifted.items]
-    opened = parse_design(replace(lifted, items=tuple(items)).to_string())
+    opened = replace(lifted, items=tuple(items))
     routed = route_design(opened, device=device)
-    assert opened.to_string().count(" ~> ") == 166
-    assert " ~> " not in routed.to_string()
+    assert write_design(opened, device=device).text.count(" ~> ") == 166
+    assert " ~> " not in write_design(routed, device=device).text
     assert _ends(routed) == _ends(lifted)
     others = [item for item in routed.items if not isinstance(item, Net)]
     assert others == [item for item in opened.items if not isinstance(item, Net)]
@@ -208,10 +203,10 @@ def test_route_leaves_a_routed_design_as_it_is(device: Device, lifted: Design) -
     assert route_design(lifted, device=device) == lifted
 
 
-def _macro_of(design: Design, tile: str) -> Macro:
-    """Make a macro of the logic cells of a tile and the nets that stay between them."""
+def _inside(design: Design, tile: str) -> Design:
+    """Return the logic cells of a tile and the nets that stay between them."""
     cells = {
-        item.name
+        item.name: item
         for item in design.items
         if isinstance(item, Instance) and item.name.startswith(f"{tile}.")
     }
@@ -219,61 +214,62 @@ def _macro_of(design: Design, tile: str) -> Macro:
         item
         for item in design.items
         if isinstance(item, Net)
-        and cells.issuperset(
-            pin.instance for statement in item.statements for pin in _pins(statement)
-        )
+        and cells.keys()
+        >= {pin.instance for statement in item.statements for pin in _pins(statement)}
     ]
-    instances = [
-        item
-        for item in design.items
-        if isinstance(item, Instance) and item.name in cells
-    ]
-    return Macro(name="cells", anchor=f"{tile}.A", items=(*instances, *nets))
+    return replace(design, items=(*cells.values(), *nets))
+
+
+def _macro_file(folder: Path, source: Design, *, device: Device, calls: str) -> Path:
+    """Write the cells and nets of ``X1Y8`` as the macro ``cells``, then ``calls``."""
+    text = write_design(source, device=device).text
+    header, body = text.split("\n\n", maxsplit=1)
+    body = re.sub(r"\bX1Y8\b", "loc(at)", body)
+    path = folder / "cells.fasmpp"
+    path.write_text(
+        f"{header}\nmacro cells(at: Bel<FABULOUS_LC>) {{\n{body}}}\n{calls}",
+        encoding="utf-8",
+    )
+    return path
+
+
+@pytest.fixture(scope="module")
+def cells(lifted: Design) -> Design:
+    source = _inside(lifted, "X1Y8")
+    assert Counter(type(item) for item in source.items) == {Instance: 8, Net: 4}
+    return source
 
 
 @pytest.mark.parametrize("tile", ["X1Y8", "X1Y10", "X2Y8"])
-def test_copy_has_the_features_of_its_macro(
-    device: Device, lifted: Design, tile: str
+def test_call_has_the_features_of_its_macro(
+    device: Device, cells: Design, tmp_path: Path, tile: str
 ) -> None:
-    source = _macro_of(lifted, "X1Y8")
-    assert Counter(type(item) for item in source.items) == {Instance: 8, Net: 4}
-    parts = Design(header=lifted.header, items=source.items)
-    copy = Instance(name="u", kind="cells", place=f"{tile}.A")
-    copied = Design(header=lifted.header, items=(source, copy))
+    path = _macro_file(tmp_path, cells, device=device, calls=f"u = cells({tile}.A)\n")
+    called = load_design(path, device=device)
     expected = {
         (name.replace("X1Y8.", f"{tile}."), address, value): count
         for (name, address, value), count in _settings(
-            compile_design(parts, device=device)
+            compile_design(cells, device=device)
         ).items()
     }
-    assert _settings(compile_design(copied, device=device)) == expected
+    assert _settings(compile_design(called, device=device)) == expected
     assert sum(expected.values()) == 31
 
 
-def test_gap_in_a_macro_is_filled_for_every_copy(
-    device: Device, lifted: Design
+def test_gap_in_a_macro_is_filled_for_every_call(
+    device: Device, cells: Design, tmp_path: Path
 ) -> None:
-    source = _macro_of(lifted, "X1Y8")
-    items = [_opened(item) if isinstance(item, Net) else item for item in source.items]
-    tiles = ["X1Y8", "X1Y9", "X2Y8"]
-    array = tuple(f"{tile}.A" for tile in tiles)
-    copy = Instance(name="u", kind="cells", place=array)
-    opened = Design(
-        header=lifted.header, items=(replace(source, items=tuple(items)), copy)
+    items = [_opened(item) if isinstance(item, Net) else item for item in cells.items]
+    source = replace(cells, items=tuple(items))
+    calls = "for i in 0..3 {\n  u[i] = cells([X1Y8, X1Y9, X2Y8][i].A)\n}\n"
+    path = _macro_file(tmp_path, source, device=device, calls=calls)
+    routed = route_design(load_design(path, device=device), device=device)
+    assert " ~> " not in write_design(routed, device=device).text
+    cells_of = Counter(
+        item.place.split(".")[0] for item in routed.items if isinstance(item, Instance)
     )
-    routed = route_design(parse_design(opened.to_string()), device=device)
-    assert " ~> " not in routed.to_string()
-    lines = _settings(compile_design(routed, device=device))
-    copies = [
-        {
-            (name.removeprefix(tile), address, value)
-            for name, address, value in lines
-            if name.startswith(f"{tile}.")
-        }
-        for tile in tiles
-    ]
-    assert copies[0] == copies[1] == copies[2]
-    assert sum(len(copy) for copy in copies) == lines.total()
+    assert cells_of == {"X1Y8": 8, "X1Y9": 8, "X2Y8": 8}
+    compile_design(routed, device=device)
 
 
 def _sites(device: Device) -> list[SiteId]:
@@ -287,43 +283,38 @@ def _sites(device: Device) -> list[SiteId]:
     return sorted(sites)
 
 
-def _fits(source: Macro, site: str, *, lifted: Design, device: Device) -> bool:
-    copy = Instance(name="u", kind="cells", place=site)
+def _fits(folder: Path, cells: Design, site: str, *, device: Device) -> bool:
+    path = _macro_file(folder, cells, device=device, calls=f"u = cells({site})\n")
     try:
-        elaborate_design(
-            Design(header=lifted.header, items=(source, copy)), device=device
-        )
+        compile_design(load_design(path, device=device), device=device)
     except DesignError:
         return False
     return True
 
 
-def test_anchors_are_the_sites_where_the_macro_elaborates(
-    device: Device, lifted: Design
+def test_anchors_are_the_bels_where_the_macro_compiles(
+    device: Device, cells: Design, tmp_path: Path
 ) -> None:
-    source = _macro_of(lifted, "X1Y8")
-    design = Design(header=lifted.header, items=(source,))
-    sites = _sites(device)
     fits = [
         site
-        for site in sites
-        if _fits(source, device.site_name(site), lifted=lifted, device=device)
+        for site in _sites(device)
+        if _fits(tmp_path, cells, device.site_name(site), device=device)
     ]
-    found = anchors("cells", design, device=device)
+    path = _macro_file(tmp_path, cells, device=device, calls="")
+    found = anchors("cells", path, device=device)
     assert found == tuple(fits)
-    assert len(found) == 84
+    assert len(found) == 84 * 8
 
 
 @pytest.mark.parametrize("tile", ["X1Y8", "X1Y10", "X2Y8"])
-def test_footprint_is_what_a_copy_occupies(
-    device: Device, lifted: Design, tile: str
+def test_footprint_is_what_a_call_occupies(
+    device: Device, cells: Design, tmp_path: Path, tile: str
 ) -> None:
-    source = _macro_of(lifted, "X1Y8")
-    design = Design(header=lifted.header, items=(source,))
-    copy = Instance(name="u", kind="cells", place=f"{tile}.A")
-    copied = Design(header=lifted.header, items=(source, copy))
-    used = occupy(copied, device=device)
-    found = footprint("cells", design, anchor=device.site(f"{tile}.A"), device=device)
+    calls = f"u = cells({tile}.A)\n"
+    path = _macro_file(tmp_path, cells, device=device, calls=calls)
+    used = occupy(load_design(path, device=device), device=device)
+    bel = device.site(f"{tile}.A")
+    found = footprint("cells", path, bel=bel, device=device)
     assert sorted(found.sites) == sorted(used.sites)
     assert {f"PIP {device.pip_name(pip).path}" for pip in found.pips} == {
         driver.split(" of net ")[0]

@@ -1,8 +1,6 @@
-use crate::elaborate::{Alone, Library};
-use crate::fault::{Faults, Sources, settled};
-use crate::macros::ports_of;
+use crate::macros::{places, ports};
 use crate::{DesignError, Device, Fault, PinDirection, hdl_words};
-use fasm::{Design, Span};
+use fasm::language::{Expression, LoadedProgram};
 use indexmap::IndexMap;
 use std::iter;
 
@@ -14,85 +12,93 @@ pub enum Hdl {
     Vhdl,
 }
 
-/// A port, or one bit of a bus.
-struct Member<'a> {
-    /// `None` for a scalar.
-    bit: Option<u32>,
-    direction: PinDirection,
-    span: Option<&'a Span>,
-}
-
-struct HdlPort<'a> {
-    name: &'a str,
+struct HdlPort {
+    name: String,
     direction: PinDirection,
     /// `None` for a scalar.
     width: Option<usize>,
 }
 
-/// The bus and the bit of a name such as `a[3]`. Any other name is that of a scalar.
-fn bus_and_bit(name: &str) -> (&str, Option<u32>) {
-    let split = || {
-        let (bus, bit) = name.strip_suffix(']')?.rsplit_once('[')?;
-        let number = bit.parse::<u32>().ok()?;
-        (!bus.is_empty() && number.to_string() == bit).then_some((bus, Some(number)))
-    };
-    split().unwrap_or((name, None))
+/// A port, or one bit of a bus.
+struct Member {
+    name: String,
+    bit: Option<(String, i64)>,
+    direction: PinDirection,
 }
 
-/// The port of the macro `source` that `members` make, or a fault and its place.
-fn join<'a>(
+/// The port that the `members` of a bus make, in the order of their numbers.
+fn bus(
     source: &str,
-    port: &'a str,
-    members: &[Member<'a>],
-) -> Result<HdlPort<'a>, (Box<Fault>, Option<&'a Span>)> {
-    let first = &members[0];
-    let (name, bus) = (source.to_owned(), port.to_owned());
-    let bits: Vec<_> = members.iter().filter_map(|member| member.bit).collect();
-    let of_another_kind = |member: &&Member| member.bit.is_some() != first.bit.is_some();
-    if let Some(member) = members.iter().find(of_another_kind) {
-        return Err((Fault::ScalarAndBus { name, port: bus }.into(), member.span));
+    name: String,
+    members: &[(i64, PinDirection)],
+) -> Result<HdlPort, DesignError> {
+    let (_, direction) = members[0];
+    let source = source.to_owned();
+    if members.iter().any(|(_, other)| *other != direction) {
+        let (name, bus) = (source, name);
+        return Err(Fault::MixedBus { name, bus }.into());
     }
-    let of_another_direction = |member: &&Member| member.direction != first.direction;
-    if let Some(member) = members.iter().find(of_another_direction) {
-        return Err((Fault::MixedBus { name, bus }.into(), member.span));
-    }
-    let mut expected = (0..).zip(&bits).map(|(bit, _)| bit);
-    if let Some(missing) = expected.find(|bit| !bits.contains(bit)) {
-        return Err((Fault::BusGap { name, bus, missing }.into(), first.span));
+    let expected = (0..).zip(members).find(|(bit, (found, _))| bit != found);
+    if let Some((missing, _)) = expected {
+        let (name, bus) = (source, name);
+        return Err(Fault::BusGap { name, bus, missing }.into());
     }
     Ok(HdlPort {
-        name: port,
-        direction: first.direction,
-        width: first.bit.map(|_| bits.len()),
+        name,
+        direction,
+        width: Some(members.len()),
     })
 }
 
-fn check_name(name: &str, span: Option<&Span>, faults: &mut Faults<'_>) {
-    if name.is_empty() || !name.chars().all(|letter| letter.is_ascii_graphic()) {
-        faults.report(Fault::UnwritableHdlName(name.to_owned()), span);
-    }
-}
-
 /// The ports of a macro in the order of the text, where a bus has the place of its first bit.
-fn hdl_ports<'a>(alone: &'a Alone<'a>, faults: &mut Faults<'_>) -> Vec<HdlPort<'a>> {
-    let mut members: IndexMap<&str, Vec<Member>> = IndexMap::new();
-    for ((net, _), port) in iter::zip(ports_of(alone.source), &alone.ports) {
-        let (name, bit) = bus_and_bit(&port.name);
-        members.entry(name).or_default().push(Member {
-            bit,
-            direction: port.direction,
-            span: net.span.as_ref(),
+fn hdl_ports(source: &str, members: Vec<Member>) -> Result<Vec<HdlPort>, DesignError> {
+    let mut ports = Vec::with_capacity(members.len());
+    let mut members = members.into_iter().peekable();
+    while let Some(Member {
+        name,
+        bit,
+        direction,
+    }) = members.next()
+    {
+        ports.push(match bit {
+            None => HdlPort {
+                name,
+                direction,
+                width: None,
+            },
+            Some((of, first)) => {
+                let is_same = |other: &Member| {
+                    let bit = other.bit.as_ref();
+                    bit.is_some_and(|(other, _)| *other == of)
+                };
+                let mut bits = vec![(first, direction)];
+                while let Some(Member {
+                    bit: Some((_, bit)),
+                    direction,
+                    ..
+                }) = members.next_if(is_same)
+                {
+                    bits.push((bit, direction));
+                }
+                bus(source, of, &bits)?
+            }
         });
     }
-    let mut ports = Vec::with_capacity(members.len());
-    for (name, members) in &members {
-        check_name(name, members[0].span, faults);
-        match join(&alone.source.name, name, members) {
-            Ok(port) => ports.push(port),
-            Err((fault, span)) => faults.report(fault, span),
-        }
+    Ok(ports)
+}
+
+fn check_name(name: &str) -> Result<(), DesignError> {
+    if name.is_empty() || !name.chars().all(|letter| letter.is_ascii_graphic()) {
+        return Err(Fault::UnwritableHdlName(name.to_owned()).into());
     }
-    ports
+    Ok(())
+}
+
+/// The name of the black box for a macro. `column<stage, 4>` gives `column_stage_4`.
+fn black_box_name(expression: &str) -> String {
+    let is_other = |letter: char| !letter.is_ascii_alphanumeric() && letter != '_';
+    let parts = expression.split(is_other).filter(|part| !part.is_empty());
+    parts.collect::<Vec<_>>().join("_")
 }
 
 impl Hdl {
@@ -130,7 +136,7 @@ impl Hdl {
         }
     }
 
-    fn port(self, port: &HdlPort<'_>, identifier: &str) -> String {
+    fn port(self, port: &HdlPort, identifier: &str) -> String {
         let last_bit = port.width.map(|width| width - 1);
         match self {
             Self::Verilog => {
@@ -153,10 +159,10 @@ impl Hdl {
         }
     }
 
-    fn black_box(self, name: &str, ports: &[HdlPort<'_>]) -> String {
-        let names: Vec<_> = ports.iter().map(|port| port.name).collect();
+    fn black_box(self, name: &str, ports: &[HdlPort]) -> String {
+        let names: Vec<_> = ports.iter().map(|port| port.name.as_str()).collect();
         let lines: Vec<_> = (ports.iter())
-            .map(|port| self.port(port, &self.identifier(port.name, &names)))
+            .map(|port| self.port(port, &self.identifier(&port.name, &names)))
             .collect();
         match self {
             Self::Verilog => {
@@ -184,26 +190,50 @@ impl Hdl {
     }
 }
 
-/// One black box for each macro of `design`, with its name and its ports. The ports `a[0]` to
-/// `a[3]` are the bus `a`. A name that the language does not allow is escaped.
+/// One black box for each macro in `macros`, such as `column<stage, 4>`, which gives
+/// `column_stage_4`. Its ports are the names in the body of the macro for a pin or a wire that a
+/// net outside can join. The names `a[0]` to `a[3]` are the bus `a`. A name that the language
+/// does not allow is escaped.
 ///
-/// Fails with the faults of [`elaborate`](crate::elaborate), or if a macro cannot be a black
-/// box, such as one with a bus that lacks a bit.
-pub fn stub(design: &Design, device: &Device, hdl: Hdl) -> Result<String, DesignError> {
-    let macros = Library::read(design, device)?.write_all()?;
-    let mut faults = Faults::new(Sources::of(design));
-    if macros.is_empty() {
-        faults.report(Fault::NoMacros, None);
+/// Fails if a macro fits at no Bel, or has a bus that lacks a bit.
+pub fn stub(
+    program: &LoadedProgram,
+    macros: &[Expression],
+    device: &Device,
+    hdl: Hdl,
+) -> Result<String, DesignError> {
+    let mut sources: IndexMap<String, String> = IndexMap::new();
+    for source in macros {
+        let second = source.to_string();
+        let name = black_box_name(&second);
+        check_name(&name)?;
+        if let Some(first) = sources.insert(name.clone(), second.clone()) {
+            return Err(Fault::SameBlackBox {
+                name,
+                first,
+                second,
+            }
+            .into());
+        }
     }
-    let names: Vec<_> = (macros.iter())
-        .map(|alone| alone.source.name.as_str())
-        .collect();
+    let names: Vec<_> = sources.keys().map(String::as_str).collect();
     let mut boxes = Vec::with_capacity(macros.len());
-    for (alone, name) in iter::zip(&macros, &names) {
-        check_name(name, alone.source.span.as_ref(), &mut faults);
-        let ports = hdl_ports(alone, &mut faults);
+    for (source, (name, text)) in iter::zip(macros, &sources) {
+        let members = places(program, source, device, 1, |_, placed, checked| {
+            let ports = ports(placed, checked, device).into_iter();
+            let members = ports.map(|(end, direction)| Member {
+                name: end.name.clone(),
+                bit: end.bit.clone(),
+                direction,
+            });
+            members.collect::<Vec<_>>()
+        })?;
+        let members = members.into_iter().next().expect("the macro fits at a Bel");
+        let ports = hdl_ports(text, members)?;
+        for port in &ports {
+            check_name(&port.name)?;
+        }
         boxes.push(hdl.black_box(&hdl.identifier(name, &names), &ports));
     }
-    settled(faults.found)?;
     Ok(boxes.join("\n"))
 }

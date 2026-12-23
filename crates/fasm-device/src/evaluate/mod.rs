@@ -4,6 +4,7 @@
 //! driver, and no macros. The other files have the values, the scopes, the expressions, the
 //! library, the cells and the nets.
 
+mod alone;
 mod expressions;
 mod fault;
 mod hardware;
@@ -14,6 +15,7 @@ mod scopes;
 mod text;
 mod values;
 
+pub(crate) use alone::{NamedEnd, PlacedMacro, with_macro};
 pub use fault::{Hardware, Meaning, Owner, Part, ProgramFault, Role};
 pub use library::{LIBRARY, LibraryFunction, LibraryParameter};
 pub use look::{NameMeaning, NameUse, NamedValue, Reachable, Subject, name_at, names_at};
@@ -21,7 +23,7 @@ pub use text::{FlatProgram, Renamed, flat_program};
 pub use values::Kind;
 
 use crate::fault::{Location, Sources, settled};
-use crate::{DesignError, Device, Diagnostic, Fault, SiteId};
+use crate::{DesignError, Device, Diagnostic, Fault};
 use fasm::language::{
     Assign, Assigned, Block, Call, Configure, Expression, ExpressionKind, Feature, For, If, Import,
     Item, LoadedProgram, Parameter, Statement, Step, Target, TargetStep, TextRange,
@@ -75,7 +77,7 @@ struct Body<'a> {
     loops: Vec<&'a str>,
     /// The number of the call, or 0 for a file.
     number: usize,
-    /// What is called and where, or `None` for a file.
+    /// The text of the call and where it is, or `None` for a file.
     call: Option<(Rc<str>, Option<Origin>)>,
     /// The call in the chain that spans have, once a span needs it.
     copy: Option<CopyId>,
@@ -133,38 +135,6 @@ pub fn evaluate(program: &LoadedProgram, device: &Device) -> Result<Design, Desi
         let mut evaluator = Evaluator::new(program, device)?;
         evaluator.module(FileId::MAIN, "".into());
         evaluator.design()
-    })
-}
-
-/// Evaluates the macro that `expression` names in the main file of `program`, such as
-/// `column<stage, 4>`, once at each of `bels`. Each design has only the parts of that macro.
-///
-/// Fails with the faults of `program` or of `expression`.
-pub fn evaluate_macro(
-    program: &LoadedProgram,
-    expression: &Expression,
-    device: &Device,
-    bels: &[SiteId],
-) -> Result<Vec<Result<Design, DesignError>>, DesignError> {
-    on_large_stack(|| {
-        let mut evaluator = Evaluator::new(program, device)?;
-        let module = evaluator.module(FileId::MAIN, "".into());
-        evaluator
-            .bodies
-            .push(Body::of_file(module, None, "".into()));
-        let value = evaluator.macro_value(expression);
-        settled(std::mem::take(&mut evaluator.found))?;
-        let value = value.expect("a macro without a value is a fault");
-        evaluator.outer_nets = evaluator.parts.nets.len();
-        let designs = bels.iter().map(|&bel| {
-            evaluator.parts = Parts::default();
-            evaluator.copies.clear();
-            evaluator.budget = Some(MOST_WORK);
-            let arguments = vec![(Value::Bel(bel), expression.range)];
-            let _ = evaluator.instance(&value, arguments, expression.range, "".into());
-            evaluator.design()
-        });
-        Ok(designs.collect())
     })
 }
 

@@ -1,9 +1,6 @@
 use super::{source_first, two_tile};
-use fasm::Design;
 use fasm_device::{DesignError, Device};
 use himbaechel_chipdb::chipdb::FormatVersion;
-use std::fs;
-use std::path::{Path, PathBuf};
 
 /// The names that differ between the two fabrics. A text calls them `PART`, `TILE`,
 /// `MIX_SITE`, `PAD_SITE`, `MIX_NAME` and `KIND`, and the feature of a PIP `source>destination`.
@@ -146,20 +143,6 @@ impl Names {
                 };
                 text.replace(pip, &name)
             })
-    }
-
-    pub fn design(&self, statements: &str) -> Design {
-        let text = format!("fasmpp 2\ndesign d for \"PART\"\n{statements}");
-        fasm::parse_design(&self.fill(&text)).unwrap()
-    }
-
-    /// Writes a design with these statements for each name of a file. Returns the path of the
-    /// first one.
-    pub fn write_files(&self, folder: &Path, files: &[(&str, &str)]) -> PathBuf {
-        for (name, statements) in files {
-            fs::write(folder.join(name), self.design(statements).to_string()).unwrap();
-        }
-        folder.join(files[0].0)
     }
 }
 

@@ -599,7 +599,7 @@ impl<'a> Evaluator<'a> {
         Ok(())
     }
 
-    fn check_count(
+    pub(super) fn check_count(
         &mut self,
         callee: &'a Name,
         parameters: &'a Block<Parameter>,
@@ -643,7 +643,7 @@ impl<'a> Evaluator<'a> {
             arguments,
             &mut scope,
         )?;
-        let text: Rc<str> = name.value.as_str().into();
+        let text: Rc<str> = format!("{}(...)", name.value).into();
         self.open(BodyKind::Function, module, (text, "".into()), scope, range)?;
         let before = self.found.len();
         let flow = self.block(body);
@@ -787,8 +787,8 @@ impl<'a> Evaluator<'a> {
         let parameters = source.parameters.items.iter().map(|item| &item.value);
         self.given(callee, file, parameters, arguments, &mut scope)?;
         let text = match &*name {
-            "" => callee.as_str().into(),
-            _ => name.clone(),
+            "" => format!("{callee}(...)").into(),
+            _ => format!("{name} = {callee}(...)").into(),
         };
         let names = (text, name.clone());
         self.open(BodyKind::Macro, value.module, names, scope, range)?;

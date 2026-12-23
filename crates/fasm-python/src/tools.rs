@@ -1,18 +1,19 @@
 use crate::convert::read_line;
 use crate::design::{DesignTypes, unexpected};
 use crate::device::{DeviceTypes, PyDevice, UnknownNameError, device_error};
-use crate::{FasmValidationError, load_error};
+use crate::{FasmSyntaxError, FasmValidationError, load_error};
 use fasm::Design;
+use fasm::language::{Expression, LoadedProgram, parse_expression};
 use fasm_device::{
-    DesignError, Device, Hdl, LiftError, LiftWarning, NodeId, Occupancy, PipId, RouteOptions,
-    RouteSearch, SiteId, Unroutable, WireId, anchors, compile, elaborate, footprint, lift, occupy,
-    route, stub, upgrade,
+    DesignError, Device, Hdl, LiftError, LiftWarning, NodeId, Occupancy, PipId, ReadError, Renamed,
+    RouteOptions, RouteSearch, SiteId, Unroutable, WireId, anchors, compile, footprint, lift,
+    load_design, occupy, route, stub, upgrade, write_design,
 };
 use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyTuple};
 use self_cell::self_cell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 pyo3::import_exception!(fasm_toolkit.errors, LanguageServerError);
@@ -72,6 +73,46 @@ fn compiled(py: Python<'_>, design: &Design, device: &Device) -> PyResult<Vec<fa
     compiled.or_else(|error| Err(design_error(py, &error)?))
 }
 
+fn read_design(py: Python<'_>, path: &Path, device: &Device) -> PyResult<Design> {
+    let design = py.detach(|| load_design(path, device));
+    design.or_else(|error| {
+        Err(match error {
+            ReadError::Load(error) => load_error(error),
+            ReadError::Design(error) => design_error(py, &error)?,
+        })
+    })
+}
+
+/// Read a FASM or FASM++ file to a flat design.
+#[pyfunction(name = "load_design")]
+#[pyo3(signature = (path, *, device))]
+pub fn load_flat_design<'py>(
+    path: PathBuf,
+    device: &Bound<'py, PyDevice>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let py = device.py();
+    let design = read_design(py, &path, &device.get().device)?;
+    DesignTypes::load(py)?.design(&design)
+}
+
+/// Write a design in the language of its version. Return the text, and the old and the new
+/// name of each cell and net that has another name in it.
+#[pyfunction(name = "write_design")]
+#[pyo3(signature = (design, *, device))]
+pub fn write_flat_design(
+    design: &Bound<'_, PyAny>,
+    device: &Bound<'_, PyDevice>,
+) -> PyResult<(String, Vec<(String, String)>)> {
+    let py = design.py();
+    let design = DesignTypes::load(py)?.read_design(design)?;
+    let device = &device.get().device;
+    let written = py.detach(|| write_design(&design, device));
+    let written = written.or_else(|error| Err(design_error(py, &error)?))?;
+    let renamed = written.renamed.into_iter();
+    let renamed = renamed.map(|Renamed { name, new_name, .. }| (name, new_name));
+    Ok((written.text, renamed.collect()))
+}
+
 /// Compile a design to a tuple of FASM lines.
 #[pyfunction]
 #[pyo3(signature = (design, *, device))]
@@ -93,28 +134,13 @@ pub fn compile_design<'py>(
 #[pyo3(signature = (path, *, device))]
 pub fn compile_file(path: PathBuf, device: &Bound<'_, PyDevice>) -> PyResult<String> {
     let py = device.py();
-    let design = py.detach(|| fasm::load_design(&path)).map_err(load_error)?;
+    let design = read_design(py, &path, &device.get().device)?;
     if design.header.is_none() {
         return Err(FasmValidationError::new_err(
             "no design statement names a part",
         ));
     }
     Ok(fasm::to_text(compiled(py, &design, &device.get().device)?))
-}
-
-/// Return a design with its macros written out.
-#[pyfunction(name = "elaborate")]
-#[pyo3(signature = (design, *, device))]
-pub fn elaborate_design<'py>(
-    design: &Bound<'py, PyAny>,
-    device: &Bound<'py, PyDevice>,
-) -> PyResult<Bound<'py, PyAny>> {
-    let py = design.py();
-    let types = DesignTypes::load(py)?;
-    let design = types.read_design(design)?;
-    let device = &device.get().device;
-    let elaborated = py.detach(|| elaborate(&design, device));
-    types.design(&*elaborated.or_else(|error| Err(design_error(py, &error)?))?)
 }
 
 /// Return a design with a path in the place of each gap.
@@ -133,48 +159,74 @@ pub fn route_design<'py>(
     types.design(&routed.or_else(|error| Err(design_error(py, &error)?))?)
 }
 
-/// Return the sites where a macro can be placed.
+/// The program at `path` and what the user names in it.
+struct Source {
+    program: LoadedProgram,
+    macros: Vec<Expression>,
+}
+
+impl Source {
+    fn read(py: Python<'_>, path: &Path, macros: &[String]) -> PyResult<Self> {
+        let source = py.detach(|| fasm::load_source(path)).map_err(load_error)?;
+        let fasm::Source::Program(program) = source else {
+            return Err(FasmValidationError::new_err(
+                "only FASM++ version 2 has macros. Name a file that starts with `fasmpp 2`",
+            ));
+        };
+        let macros = macros.iter().map(|text| {
+            parse_expression(text).map_err(|error| {
+                FasmSyntaxError::new_err(format!("Parse error - macro `{text}`: {error}"))
+            })
+        });
+        Ok(Self {
+            program,
+            macros: macros.collect::<PyResult<_>>()?,
+        })
+    }
+}
+
+/// Return the Bels where a macro has no fault.
 #[pyfunction(name = "anchors")]
-#[pyo3(signature = (name, design, *, device))]
+#[pyo3(signature = (macro_, path, *, device))]
 pub fn find_anchors<'py>(
-    name: &str,
-    design: &Bound<'py, PyAny>,
+    macro_: String,
+    path: PathBuf,
     device: &Bound<'py, PyDevice>,
 ) -> PyResult<Bound<'py, PyTuple>> {
-    let py = design.py();
-    let design = DesignTypes::load(py)?.read_design(design)?;
+    let py = device.py();
+    let source = Source::read(py, &path, &[macro_])?;
     let device = &device.get().device;
-    let sites = py.detach(|| anchors(name, &design, device));
+    let sites = py.detach(|| anchors(&source.program, &source.macros[0], device));
     let sites = sites.or_else(|error| Err(design_error(py, &error)?))?;
     PyTuple::new(py, sites.into_iter().map(|site| site.0))
 }
 
-/// Return what a macro uses of a device at one site.
+/// Return what a macro uses of a device at one Bel.
 #[pyfunction(name = "footprint")]
-#[pyo3(signature = (name, design, *, anchor, device))]
+#[pyo3(signature = (macro_, path, *, bel, device))]
 pub fn find_footprint<'py>(
-    name: &str,
-    design: &Bound<'py, PyAny>,
-    anchor: u32,
+    macro_: String,
+    path: PathBuf,
+    bel: u32,
     device: &Bound<'py, PyDevice>,
 ) -> PyResult<Bound<'py, PyAny>> {
-    let py = design.py();
-    let types = DeviceTypes::load(py)?;
-    let design = types.design.read_design(design)?;
+    let py = device.py();
+    let source = Source::read(py, &path, &[macro_])?;
     let device = &device.get().device;
-    let found = py.detach(|| footprint(name, SiteId(anchor), &design, device));
-    types.footprint(&found.or_else(|error| Err(design_error(py, &error)?))?)
+    let found = py.detach(|| footprint(&source.program, &source.macros[0], SiteId(bel), device));
+    DeviceTypes::load(py)?.footprint(&found.or_else(|error| Err(design_error(py, &error)?))?)
 }
 
-/// Return the text of one black box for each macro of a design.
+/// Return the text of one black box for each macro.
 #[pyfunction(name = "stub")]
-#[pyo3(signature = (design, *, device, hdl))]
+#[pyo3(signature = (path, macros, *, device, hdl))]
 pub fn write_stub(
-    design: &Bound<'_, PyAny>,
+    path: PathBuf,
+    macros: Vec<String>,
     device: &Bound<'_, PyDevice>,
     hdl: &Bound<'_, PyAny>,
 ) -> PyResult<String> {
-    let py = design.py();
+    let py = device.py();
     let member = (py.import(intern!(py, "fasm_toolkit.macros"))?).getattr(intern!(py, "Hdl"))?;
     let hdl = if hdl.is(member.getattr(intern!(py, "VERILOG"))?) {
         Hdl::Verilog
@@ -183,9 +235,9 @@ pub fn write_stub(
     } else {
         return Err(unexpected(hdl, "an Hdl"));
     };
-    let design = DesignTypes::load(py)?.read_design(design)?;
+    let source = Source::read(py, &path, &macros)?;
     let device = &device.get().device;
-    let text = py.detach(|| stub(&design, device, hdl));
+    let text = py.detach(|| stub(&source.program, &source.macros, device, hdl));
     text.or_else(|error| Err(design_error(py, &error)?))
 }
 
@@ -238,7 +290,7 @@ impl PyOccupancy {
         Ok(drivers)
     }
 
-    /// The instance at each used site.
+    /// The cell at each used site.
     #[getter]
     fn sites<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         let sites = PyDict::new(py);
@@ -264,15 +316,17 @@ impl PyOccupancy {
         self.cell.borrow_dependent().is_free(PipId::from_raw(pip))
     }
 
-    /// Whether a ``reserve`` statement keeps ``node`` free.
-    fn is_reserved(&self, node: u64) -> bool {
+    /// Whether a ``prohibit`` keeps ``node`` free.
+    fn is_prohibited(&self, node: u64) -> bool {
         let node = NodeId(WireId::from_raw(node));
-        self.cell.borrow_dependent().is_reserved(node)
+        self.cell.borrow_dependent().is_prohibited(node)
     }
 
-    /// Whether a ``reserve`` statement keeps ``site`` free.
-    fn is_site_reserved(&self, site: u32) -> bool {
-        self.cell.borrow_dependent().is_site_reserved(SiteId(site))
+    /// Whether a ``prohibit`` keeps ``site`` free.
+    fn is_site_prohibited(&self, site: u32) -> bool {
+        self.cell
+            .borrow_dependent()
+            .is_site_prohibited(SiteId(site))
     }
 }
 
@@ -387,7 +441,8 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyRoutes>()?;
     module.add_function(wrap_pyfunction!(compile_design, module)?)?;
     module.add_function(wrap_pyfunction!(compile_file, module)?)?;
-    module.add_function(wrap_pyfunction!(elaborate_design, module)?)?;
+    module.add_function(wrap_pyfunction!(load_flat_design, module)?)?;
+    module.add_function(wrap_pyfunction!(write_flat_design, module)?)?;
     module.add_function(wrap_pyfunction!(route_design, module)?)?;
     module.add_function(wrap_pyfunction!(find_anchors, module)?)?;
     module.add_function(wrap_pyfunction!(find_footprint, module)?)?;
