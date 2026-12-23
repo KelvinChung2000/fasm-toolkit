@@ -6,7 +6,8 @@ use himbaechel_chipdb::chipdb::FormatVersion;
 /// `MIX_SITE`, `PAD_SITE`, `MIX_NAME` and `KIND`, and the feature of a PIP `source>destination`.
 /// In a grid, the inner tiles are `TILE1` to `TILE4` with the sites `MIX1` and `PAD1` to `MIX4`
 /// and `PAD4`. The first tile has the site `MIX0`, and the last tile is `LAST` with `LAST_SITE`
-/// in the place of `MIX`. `AHEAD` is the direction from `MIX1` to `MIX2`.
+/// in the place of `MIX`. `AHEAD` is the direction from `MIX1` to `MIX2`, and
+/// `STRIDE` is the offset between them.
 pub struct Names {
     file: fn(FormatVersion) -> Vec<u8>,
     words: &'static [(&'static str, &'static str)],
@@ -57,6 +58,9 @@ pub const COLUMN: Names = Names {
         ("LAST_SITE", "KNOB_X4Y5"),
         ("LAST", "ODD_X0Y5"),
         ("AHEAD", "down"),
+        ("STRIDE", "(0, 1)"),
+        ("CORNER", "column -9 and row -8"),
+        ("EDGES", "columns 0 to 0 and rows 0 to 5"),
     ],
     source_first: false,
 };
@@ -82,6 +86,9 @@ pub const ROW: Names = Names {
         ("LAST_SITE", "X5Y0.K2"),
         ("LAST", "X5Y0"),
         ("AHEAD", "right"),
+        ("STRIDE", "(1, 0)"),
+        ("CORNER", "column -8 and row -9"),
+        ("EDGES", "columns 0 to 5 and rows 0 to 0"),
     ],
     source_first: true,
 };

@@ -271,6 +271,7 @@ impl<'a> Evaluator<'a> {
             Value::Str(text) => format!("{text:?}"),
             Value::Bits(number) => SettingValue::Number((*number).clone()).to_string(),
             Value::Loc(tile) => device.tile_name(*tile).to_owned(),
+            Value::Offset(offset) => offset.to_string(),
             Value::Bel(bel) => device.site_name(*bel).to_owned(),
             Value::Wire(wire) => device.wire_name(*wire).to_string(),
             Value::Pip(pip) => device.pip_name(*pip).text(fasm::Version::V2),
@@ -319,6 +320,7 @@ impl<'a> Evaluator<'a> {
             | Value::Bool(_)
             | Value::Str(_)
             | Value::Bits(_)
+            | Value::Offset(_)
             | Value::List(_)
             | Value::Group(_) => Subject::Data,
         }
@@ -336,6 +338,7 @@ impl<'a> Evaluator<'a> {
             | Value::Str(_)
             | Value::Bits(_)
             | Value::Loc(_)
+            | Value::Offset(_)
             | Value::Wire(_)
             | Value::Pip(_)
             | Value::Pin(_)

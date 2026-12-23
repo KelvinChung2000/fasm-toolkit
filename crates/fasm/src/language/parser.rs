@@ -18,7 +18,7 @@ const CONTINUATION: &str = "`=`, `->`, `~>` or `{`";
 const ONE_OPERATOR: &str = "no second comparison or range. Put the first one in `( )`";
 const SPACES: &str = "`,` or `>`. A comparison has spaces around `<`";
 const AROUND: &str = "`( )` around a comparison in `< >`";
-const TYPE: &str = "a type, which is `Int`, `Bool`, `Str`, `Bits`, `Loc`, `Bel`, `Bel<KIND>`, \
+const TYPE: &str = "a type, which is `Int`, `Bool`, `Str`, `Bits`, `Loc`, `Offset`, `Bel`, `Bel<KIND>`, \
                     `Wire`, `Pip`, `Pin`, `Net`, `Macro`, `Instance` or `List<TYPE>`";
 
 /// Parses a file of FASM++ version 2 whose spans refer to `file`. Returns the first fault.
@@ -283,6 +283,7 @@ fn type_(cursor: &mut Cursor<'_>) -> Parsed<Located<Type>> {
         "Bool" => Type::Bool,
         "Str" => Type::Str,
         "Bits" => Type::Bits,
+        "Offset" => Type::Offset,
         "Loc" => Type::Loc,
         "Bel" if cursor.eat("<") => {
             let kind = cursor.name()?.value;
@@ -781,6 +782,24 @@ fn group(cursor: &mut Cursor<'_>, [open, close]: [&str; 2]) -> Parsed<Expression
     Ok(inner)
 }
 
+/// `(EXPRESSION)` or the offset `(COLUMNS, ROWS)`.
+fn brackets(cursor: &mut Cursor<'_>) -> Parsed<Expression> {
+    let start = cursor.position();
+    cursor.expect("(", "`(`")?;
+    let outer = cursor.enter(Mode::BRACKETS)?;
+    let first = expression(cursor)?;
+    let kind = if cursor.eat(",") {
+        let rows = expression(cursor)?;
+        cursor.expect(")", "an operator or `)`")?;
+        ExpressionKind::Offset(Box::new([first, rows]))
+    } else {
+        cursor.expect(")", "an operator, `,` or `)`")?;
+        first.value
+    };
+    cursor.leave(outer);
+    Ok(cursor.located(start, kind))
+}
+
 fn starts_primary(cursor: &Cursor<'_>) -> bool {
     matches!(
         cursor.ahead(),
@@ -798,7 +817,7 @@ fn primary(cursor: &mut Cursor<'_>) -> Parsed<Expression> {
     }
     let start = cursor.position();
     let kind = match cursor.ahead()[0] {
-        b'(' => group(cursor, ["(", ")"])?.value,
+        b'(' => return brackets(cursor),
         b'[' => ExpressionKind::List(Box::new(list(cursor, ["[", "]"], expression)?)),
         b'"' => ExpressionKind::Str(cursor.read(string)?.into()),
         b'0'..=b'9' | b'\'' => literal(cursor)?,

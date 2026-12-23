@@ -64,6 +64,7 @@ impl Display for Type {
             Self::Bool => "Bool",
             Self::Str => "Str",
             Self::Bits => "Bits",
+            Self::Offset => "Offset",
             Self::Loc => "Loc",
             Self::Bel(None) => "Bel",
             Self::Bel(Some(kind)) => return write!(f, "Bel<{kind}>"),
@@ -519,6 +520,14 @@ impl Writer {
             ExpressionKind::Str(text) => write!(self, "{}", Quoted(text)),
             ExpressionKind::Bool(bool) => write!(self, "{bool}"),
             ExpressionKind::List(items) => self.list(["[", "]"], items, Self::expression),
+            ExpressionKind::Offset(offset) => {
+                let [columns, rows] = &**offset;
+                self.write_str("(")?;
+                self.expression(columns)?;
+                self.write_str(", ")?;
+                self.expression(rows)?;
+                self.write_str(")")
+            }
             ExpressionKind::Postfix(postfix) => self.postfix(postfix),
             ExpressionKind::Unary(operator, operand) => {
                 self.write_str(match operator {

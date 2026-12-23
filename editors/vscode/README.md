@@ -15,7 +15,7 @@ macro stage(at: Bel<FABULOUS_LC>) {
 }
 
 for i in 0..4 {
-  s[i] = stage(up(X1Y13.A, i))
+  s[i] = stage(X1Y13.A + (0, -i))
 }
 pad = X0Y14.A {}
 s[3].q ~> pad.I

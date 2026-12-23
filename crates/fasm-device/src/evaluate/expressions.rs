@@ -1,5 +1,6 @@
 use super::fault::{MOST_DEPTH, MOST_NUMBERS, ProgramFault, Role, closest_name};
 use super::library::{self, LIBRARY, LibraryFunction, Run};
+use super::offset::Offset;
 use super::scopes::{Binding, Group, Key, Origin, Scope};
 use super::values::{AnyOf, Callable, Instance, Kind, List, MacroValue, ModuleId, Value, depth_of};
 use super::{BodyKind, Evaluated, Evaluator, Flow, Place, Reported};
@@ -23,7 +24,11 @@ fn one(kinds: &'static [Kind]) -> String {
 }
 
 fn with_article(kind: &str) -> String {
-    let article = if kind.starts_with('I') { "an" } else { "a" };
+    let article = if kind.starts_with(['I', 'O']) {
+        "an"
+    } else {
+        "a"
+    };
     format!("{article} {kind}")
 }
 
@@ -39,6 +44,10 @@ pub(super) fn before_step(postfix: &Postfix, count: usize) -> String {
     let steps = postfix.steps.iter().take(count).cloned();
     let start = steps.fold(postfix.start.clone(), Expression::with_step);
     start.to_string()
+}
+
+fn can_move(value: &Value<'_>) -> bool {
+    matches!(value, Value::Loc(_) | Value::Bel(_) | Value::Offset(_))
 }
 
 impl<'a> Evaluator<'a> {
@@ -133,6 +142,13 @@ impl<'a> Evaluator<'a> {
                 let values: Vec<_> = items.map(|item| self.expression(&item.value)).collect();
                 let values = values.into_iter().collect::<Evaluated<Vec<_>>>()?;
                 return self.shallow(values.into(), expression.range);
+            }
+            ExpressionKind::Offset(offset) => {
+                let [columns, rows] = &**offset;
+                let columns = self.int(columns, Role::Offset);
+                let rows = self.int(rows, Role::Offset)?;
+                let columns = columns?;
+                Value::Offset(Offset { columns, rows })
             }
             ExpressionKind::Postfix(postfix) => {
                 let count = postfix.steps.rest.len() + 1;
@@ -347,8 +363,14 @@ impl<'a> Evaluator<'a> {
                 .bool(operand, Role::Not)
                 .map(|value| Value::Bool(!value)),
             UnaryOperator::Negate => {
-                let int = self.int(operand, Role::Negate)?;
-                let negative = int.checked_neg().map(Value::Int);
+                let negative = match self.expression(operand)? {
+                    Value::Int(int) => int.checked_neg().map(Value::Int),
+                    Value::Offset(offset) => offset.times(-1).map(Value::Offset),
+                    other => {
+                        let expected = one(&[Kind::Int, Kind::Offset]);
+                        return Err(self.wrong_type(operand.range, Role::Negate, expected, &other));
+                    }
+                };
                 negative.ok_or_else(|| self.overflow(BinaryOperator::Subtract, range))
             }
         }
@@ -417,10 +439,33 @@ impl<'a> Evaluator<'a> {
                     let role = Role::Right(operator);
                     return Err(self.wrong_type(right.1, role, one(&[Kind::Str]), other));
                 }
+                if can_move(&left.0) {
+                    return self.moved(operator, left, right);
+                }
                 i64::checked_add
             }
-            BinaryOperator::Subtract => i64::checked_sub,
-            BinaryOperator::Multiply => i64::checked_mul,
+            BinaryOperator::Subtract => {
+                if can_move(&left.0) {
+                    return self.moved(operator, left, right);
+                }
+                i64::checked_sub
+            }
+            BinaryOperator::Multiply => {
+                let product = match (&left.0, &right.0) {
+                    (Value::Offset(offset), Value::Int(count))
+                    | (Value::Int(count), Value::Offset(offset)) => Some(offset.times(*count)),
+                    (Value::Offset(_), other) => {
+                        let role = Role::Right(operator);
+                        return Err(self.wrong_type(right.1, role, one(&[Kind::Int]), other));
+                    }
+                    _ => None,
+                };
+                if let Some(product) = product {
+                    let product = product.map(Value::Offset);
+                    return product.ok_or_else(|| self.overflow(operator, range));
+                }
+                i64::checked_mul
+            }
             BinaryOperator::Range
             | BinaryOperator::Less
             | BinaryOperator::LessOrEqual
@@ -439,6 +484,39 @@ impl<'a> Evaluator<'a> {
         let [left, right] = self.ints(operator, [left, right])?;
         let result = calculate(left, right).map(Value::Int);
         result.ok_or_else(|| self.overflow(operator, range))
+    }
+
+    /// A place or an offset, plus or minus an offset.
+    fn moved(
+        &mut self,
+        operator: BinaryOperator,
+        (left, left_range): Given<'a>,
+        (right, right_range): Given<'a>,
+    ) -> Evaluated<Value<'a>> {
+        let range = left_range.through(right_range);
+        let Value::Offset(by) = right else {
+            let role = Role::Right(operator);
+            return Err(self.wrong_type(right_range, role, one(&[Kind::Offset]), &right));
+        };
+        let calculate = match operator {
+            BinaryOperator::Subtract => i64::checked_sub,
+            _ => i64::checked_add,
+        };
+        let start = match left {
+            Value::Offset(offset) => offset,
+            _ => Offset::default(),
+        };
+        let offset = start.join(by, calculate);
+        let offset = offset.ok_or_else(|| self.overflow(operator, range))?;
+        let device = self.device;
+        let moved = match left {
+            Value::Loc(tile) => {
+                (offset.tile_from(device, tile, device.tile_name(tile))).map(Value::Loc)
+            }
+            Value::Bel(bel) => offset.bel_from(device, bel).map(Value::Bel),
+            _ => Ok(Value::Offset(offset)),
+        };
+        moved.map_err(|fault| self.report(range, fault))
     }
 
     fn ints(&mut self, operator: BinaryOperator, sides: [Given<'a>; 2]) -> Evaluated<[i64; 2]> {

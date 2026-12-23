@@ -20,7 +20,7 @@ macro       = "macro" name [ "<" parameter { "," parameter } ">" ] parameters bl
 function    = "fn" name parameters "->" type block
 parameters  = "(" [ parameter { "," parameter } [ "," ] ] ")"
 parameter   = name ":" type
-type        = "Int" | "Bool" | "Str" | "Bits" | "Loc" | "Bel" [ "<" name ">" ] | "Wire" | "Pip"
+type        = "Int" | "Bool" | "Str" | "Bits" | "Loc" | "Offset" | "Bel" [ "<" name ">" ] | "Wire" | "Pip"
             | "Pin" | "Net" | "Macro" | "Instance" | "List" "<" type ">"
 
 block       = "{" [ END ] { statement END } "}"
@@ -72,7 +72,8 @@ arguments   = "(" [ argument { "," argument } [ "," ] ] ")"
 argument    = path | expression
 generics    = "<" expression { "," expression } ">"
 primary     = name [ generics ] | INT | VALUE | STRING | "true" | "false" | list
-            | "(" expression ")"
+            | "(" expression ")" | offset
+offset      = "(" expression "," expression ")"
 list        = "[" [ expression { "," expression } [ "," ] ] "]"
 name        = NAME | QUOTED_NAME
 ```

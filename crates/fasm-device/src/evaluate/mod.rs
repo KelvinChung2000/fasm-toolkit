@@ -11,6 +11,7 @@ mod hardware;
 mod library;
 mod look;
 mod nets;
+mod offset;
 mod scopes;
 mod text;
 mod values;
@@ -19,6 +20,7 @@ pub(crate) use alone::{NamedEnd, PlacedMacro, with_macro};
 pub use fault::{Hardware, Meaning, Owner, Part, ProgramFault, Role};
 pub use library::{LIBRARY, LibraryFunction, LibraryParameter};
 pub use look::{NameMeaning, NameUse, NamedValue, Reachable, Subject, name_at, names_at};
+pub use offset::Offset;
 pub use text::{FlatProgram, Renamed, flat_program};
 pub use values::Kind;
 

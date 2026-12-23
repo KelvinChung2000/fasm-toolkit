@@ -1,3 +1,4 @@
+use super::offset::Offset;
 use crate::Direction;
 use crate::fault::{Code, Location, located};
 use fasm::language::BinaryOperator;
@@ -27,6 +28,7 @@ pub enum Role {
     Condition,
     Loop,
     Index,
+    Offset,
     Left(BinaryOperator),
     Right(BinaryOperator),
     Not,
@@ -55,6 +57,7 @@ impl Display for Role {
             Self::Condition => f.write_str("the condition of an `if` needs"),
             Self::Loop => f.write_str("a `for` needs"),
             Self::Index => f.write_str("an index needs"),
+            Self::Offset => f.write_str("a number of an offset needs"),
             Self::Left(operator) => write!(f, "the left side of `{operator}` needs"),
             Self::Right(operator) => write!(f, "the right side of `{operator}` needs"),
             Self::Not => f.write_str("`~` needs"),
@@ -397,6 +400,29 @@ pub enum ProgramFault {
         found: u64,
         needed: u64,
     },
+    #[error(
+        "{from} moved by {offset} is at column {column} and row {row}, but the grid of the device \
+         has columns 0 to {} and rows 0 to {}. Use another offset",
+        .last[0],
+        .last[1]
+    )]
+    OutsideDevice {
+        from: String,
+        offset: Offset,
+        column: i128,
+        row: i128,
+        last: [i32; 2],
+    },
+    #[error(
+        "{bel} moved by {offset} is in tile {tile}, which has no {site_type} at the same place. \
+         Use another offset"
+    )]
+    NoBelAtOffset {
+        bel: String,
+        site_type: String,
+        offset: Offset,
+        tile: String,
+    },
     #[error("{0}")]
     Invalid(#[from] ValidationError),
     #[error(
@@ -463,6 +489,8 @@ impl ProgramFault {
             Self::NotAFeature { .. } => "not-a-feature",
             Self::NotAFeatureValue { .. } => "not-a-feature-value",
             Self::OutsideGrid { .. } => "outside-grid",
+            Self::OutsideDevice { .. } => "outside-device",
+            Self::NoBelAtOffset { .. } => "no-bel-at-offset",
             Self::Invalid(_) => "invalid-feature",
             Self::NoName { .. } => "no-name",
             Self::NoText { .. } => "no-text",

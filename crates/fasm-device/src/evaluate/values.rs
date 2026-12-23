@@ -1,4 +1,5 @@
 use super::library::LibraryFunction;
+use super::offset::Offset;
 use super::scopes::{Group, Scope};
 use crate::device::PinId;
 use crate::fault::Spelled;
@@ -26,6 +27,7 @@ pub(super) enum Value<'a> {
     /// A FASM value, such as `16'hFF`.
     Bits(&'a Number),
     Loc(TileId),
+    Offset(Offset),
     Bel(SiteId),
     Wire(WireId),
     Pip(PipId),
@@ -87,6 +89,7 @@ pub enum Kind {
     Str,
     Bits,
     Loc,
+    Offset,
     Bel,
     Wire,
     Pip,
@@ -124,6 +127,7 @@ impl Display for Kind {
             Self::Str => "Str",
             Self::Bits => "Bits",
             Self::Loc => "Loc",
+            Self::Offset => "Offset",
             Self::Bel => "Bel",
             Self::Wire => "Wire",
             Self::Pip => "Pip",
@@ -172,6 +176,7 @@ impl<'a> Value<'a> {
             Self::Str(_) => Kind::Str,
             Self::Bits(_) => Kind::Bits,
             Self::Loc(_) => Kind::Loc,
+            Self::Offset(_) => Kind::Offset,
             Self::Bel(_) => Kind::Bel,
             Self::Wire(_) => Kind::Wire,
             Self::Pip(_) => Kind::Pip,
@@ -191,6 +196,7 @@ impl<'a> Value<'a> {
             | (Type::Str, Self::Str(_))
             | (Type::Bits, Self::Bits(_))
             | (Type::Loc, Self::Loc(_))
+            | (Type::Offset, Self::Offset(_))
             | (Type::Bel(None), Self::Bel(_))
             | (Type::Wire, Self::Wire(_))
             | (Type::Pip, Self::Pip(_))
@@ -229,6 +235,7 @@ impl<'a> Value<'a> {
                 format!("the Bits {number}")
             }
             Self::Loc(tile) => format!("the Loc {}", device.tile_name(*tile)),
+            Self::Offset(offset) => format!("the Offset {offset}"),
             Self::Bel(site) => {
                 let (name, kind) = (device.site_name(*site), device.site_type(*site));
                 format!("the Bel<{kind}> {name}")
@@ -260,6 +267,7 @@ impl<'a> Value<'a> {
             (Self::Str(left), Self::Str(right)) => left == right,
             (Self::Bits(left), Self::Bits(right)) => left.value().bits == right.value().bits,
             (Self::Loc(left), Self::Loc(right)) => left == right,
+            (Self::Offset(left), Self::Offset(right)) => left == right,
             (Self::Bel(left), Self::Bel(right)) => left == right,
             (Self::Wire(left), Self::Wire(right)) => left == right,
             (Self::Pip(left), Self::Pip(right)) => left == right,

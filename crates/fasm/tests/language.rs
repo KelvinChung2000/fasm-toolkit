@@ -23,7 +23,7 @@ macro stage(at: Bel<FABULOUS_LC>) {
 
 macro column<M: Macro, N: Int>(base: Bel) {
   for i in 0..N {
-    s[i] = M(up(base, i))
+    s[i] = M(base + (0, -i))
     if i > 0 {
       s[i - 1].q ~> s[i].d
     }
@@ -78,7 +78,7 @@ fn value(text: &str) -> Expression {
 #[case::import("import \"lib/a.fasmpp\"\nimport \"b\\\"c\" as b # why\n\na = b.c\n")]
 #[case::types(
     "macro m(a: Int, b: Bool, c: Str, d: Loc, e: Bel, f: Wire, g: Pip, h: Pin, i: Bits) {}\n\
-     macro n(a: Net, b: Macro, c: Instance, d: List<List<Bel<SLICEL>>>) {}\n"
+     macro n(a: Net, b: Macro, c: Instance, e: Offset, d: List<List<Bel<SLICEL>>>) {}\n"
 )]
 #[case::function("fn half(n: Int) -> Int {\n  return div(n, 2)\n}\n")]
 #[case::function_without_parameters("fn one() -> Int {\n  return 1\n}\n")]
@@ -101,6 +101,7 @@ fn value(text: &str) -> Expression {
 #[case::entry_blocks(
     "a {\n  for i in 0..2 {\n    A = i\n  }\n  if b {\n    C\n  } else {\n    D\n  }\n}\n"
 )]
+#[case::offsets("a = (0, -1)\nb = c + (i * 2, 1 + d) {\n  E\n}\nf = m<(0, 1), 2>(b - (1, 0))\n")]
 #[case::call("prohibit(X1Y1/A -> B)\n")]
 #[case::backticks("`u_core/q[3]` = `for`.`a b`/`é`\n")]
 #[case::features("INT_X0Y0.PIP.A\nX.INIT[3:0] = 4'b1010 { a = \"b\" }\nX.B[2]\nX.B = 1\n")]
@@ -120,6 +121,7 @@ fn formatted_text_is_unchanged(#[case] text: &str) {
 #[case::one_line_block("if a { b = 1 }", "if a {\n  b = 1\n}\n")]
 #[case::free_newlines("a = f(\n  b\n    + 1,\n)\n", "a = f(b + 1)\n")]
 #[case::redundant_brackets("a = ((b * c) + (d))\n", "a = b * c + d\n")]
+#[case::brackets_of_an_offset("a = ((0,(-1)))*(2)", "a = (0, -1) * 2\n")]
 #[case::underscores("a = 1_000\nb = 16'hF_F\n", "a = 1000\nb = 16'hFF\n")]
 #[case::unneeded_backticks("`a`.`b` = 1", "a.b = 1\n")]
 #[case::equality_in_generics("a = M<(i == 0)>(b)", "a = M<i == 0>(b)\n")]
@@ -161,6 +163,7 @@ fn a_header_keeps_its_comments() {
 #[case("a < b..c", "a < (b..c)")]
 #[case("0..a + b", "0..(a + b)")]
 #[case("a - b * c", "a - (b * c)")]
+#[case("a + (0, 1) * b", "a + ((0, 1) * b)")]
 #[case("-a * b", "(-a) * b")]
 #[case("~a.b", "~(a.b)")]
 #[case("a - b + c", "(a - b) + c")]
@@ -497,7 +500,7 @@ fn a_faulty_header_names_its_place(#[case] text: &str, #[case] message: &str) {
 #[case::two_values("a = b c", "'c' at line 4, column 7, expected the end of the line")]
 #[case::open_group(
     "a = (b",
-    "end of line at line 4, column 7, expected an operator or `)`"
+    "end of line at line 4, column 7, expected an operator, `,` or `)`"
 )]
 #[case::list_without_a_comma("a = [b c]", "'c' at line 4, column 8, expected `,` or `]`")]
 #[case::comment_before_a_comma(
@@ -555,6 +558,10 @@ fn a_faulty_header_names_its_place(#[case] text: &str, #[case] message: &str) {
     "'=' at line 4, column 5, expected `->`, `~>` or `{`. Only a name with `.NAME` and `[INDEX]` \
      can get a value"
 )]
+#[case::offset_of_three_numbers(
+    "a = (1, 2, 3)",
+    "',' at line 4, column 10, expected an operator or `)`"
+)]
 #[case::bit_range_of_a_value("a = b[3:0]", "':' at line 4, column 8, expected an operator or `]`")]
 #[case::bit_range_after_an_index(
     "s[i][3:0] = 1",
@@ -597,7 +604,7 @@ fn a_faulty_header_names_its_place(#[case] text: &str, #[case] message: &str) {
 #[case::unknown_type(
     "macro m(a: Tile) {}",
     "'T' at line 4, column 12, expected a type, which is `Int`, `Bool`, `Str`, `Bits`, `Loc`, \
-     `Bel`, `Bel<KIND>`, `Wire`, `Pip`, `Pin`, `Net`, `Macro`, `Instance` or `List<TYPE>`"
+     `Offset`, `Bel`, `Bel<KIND>`, `Wire`, `Pip`, `Pin`, `Net`, `Macro`, `Instance` or `List<TYPE>`"
 )]
 #[case::list_without_an_item_type(
     "macro m(a: List) {}",

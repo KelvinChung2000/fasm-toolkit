@@ -17,9 +17,9 @@ use std::ops::Range;
 /// The most completions in one answer. The editor asks again when the text gets longer.
 const MOST_ITEMS: usize = 500;
 
-const TYPES: [&str; 13] = [
-    "Int", "Bool", "Str", "Bits", "Loc", "Bel", "Wire", "Pip", "Pin", "Net", "Macro", "Instance",
-    "List",
+const TYPES: [&str; 14] = [
+    "Int", "Bool", "Str", "Bits", "Loc", "Offset", "Bel", "Wire", "Pip", "Pin", "Net", "Macro",
+    "Instance", "List",
 ];
 const STATEMENTS: [&str; 5] = ["macro", "fn", "for", "if", "import"];
 

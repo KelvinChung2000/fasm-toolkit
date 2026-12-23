@@ -617,7 +617,7 @@ const LIBRARY_NAMES: &str = "up down left right loc tile region bels wires pips 
 #[case::kind_of_bel("macro c(at: Bel<MI§", "MIX")]
 #[case::type_of_a_parameter(
     "macro c(at: §",
-    "Int Bool Str Bits Loc Bel Wire Pip Pin Net Macro Instance List"
+    "Int Bool Str Bits Loc Offset Bel Wire Pip Pin Net Macro Instance List"
 )]
 #[case::type_of_a_result("fn f() -> L§", "Loc List")]
 #[case::new_name("for §", "")]

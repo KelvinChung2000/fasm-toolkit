@@ -237,6 +237,7 @@ pub enum Type {
     /// A FASM value, such as `16'hFF`.
     Bits,
     Loc,
+    Offset,
     /// `Bel` or `Bel<KIND>`
     Bel(Option<Name>),
     Wire,
@@ -375,6 +376,8 @@ pub enum ExpressionKind {
     Str(Box<str>),
     Bool(bool),
     List(Box<Block<Expression>>),
+    /// `(COLUMNS, ROWS)`
+    Offset(Box<[Expression; 2]>),
     Postfix(Box<Postfix>),
     Unary(UnaryOperator, Box<Expression>),
     Binary(Box<Binary>),

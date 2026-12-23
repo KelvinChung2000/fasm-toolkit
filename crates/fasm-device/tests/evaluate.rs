@@ -91,6 +91,14 @@ fn flat(design: &Design, fabric: &Names) -> String {
     "MIX1 {\n  INIT[2] = 1\n}\nMIX2 {\n  INIT[4] = 1\n}\nPAD3 {}\nPAD4 {}\n\n\
      MIX1.O ~> TILE1/RAIL\nMIX2.O ~> TILE2/RAIL\n"
 )]
+#[case::offsets(
+    "macro row<N: Int, by: Offset>(base: Bel<MIX>) {\n  for i in 0..N {\n    \
+       c[i] = base + by * i {}\n  }\n}\n\
+     r = row<2, STRIDE>(MIX3)\nback = MIX3 - STRIDE\nback {}\n\
+     step = -STRIDE + 2 * STRIDE\nif step == STRIDE & step != (0, 0) {\n  \
+       PAD1.Z ~> (TILE1 + step)/TWIN0 ~> (MIX1 + (0, 0)).I0\n}\n",
+    "r.c[0] = MIX3 {}\nr.c[1] = MIX4 {}\nMIX2 {}\nPAD1 {}\nMIX1 {}\n\nPAD1.Z ~> TILE2/TWIN0 ~> MIX1.I0\n"
+)]
 #[case::constants(
     "1'b0 ~> MIX1.I0\n1'b0 ~> [MIX2.I0, MIX2.I1]\none = 1'b1 ~> MIX1.I1\none ~> MIX3.I0\n",
     "MIX1 {}\nMIX2 {}\nMIX3 {}\n\n\
@@ -336,6 +344,38 @@ fn program_gives_a_flat_design(
     "line 4: tile TILE4 has no tile 2 steps AHEAD, because the last one is at step 1. Choose \
      another start or fewer steps",
     &["outside-grid"]
+)]
+#[case::offset_out_of_the_grid(
+    "x = TILE1 + (-9, -9)",
+    "line 4: TILE1 moved by (-9, -9) is at CORNER, but the grid of the device has EDGES. Use \
+     another offset",
+    &["outside-device"]
+)]
+#[case::offset_to_a_tile_without_the_bel(
+    "x = MIX4 + STRIDE",
+    "line 4: MIX4 moved by STRIDE is in tile LAST, which has no MIX at the same place. Use another \
+     offset",
+    &["no-bel-at-offset"]
+)]
+#[case::number_for_an_offset(
+    "x = MIX1 + 1",
+    "line 4: the right side of `+` needs an Offset, but this is the Int 1",
+    &["wrong-type"]
+)]
+#[case::text_in_an_offset(
+    "x = (1, \"a\")",
+    "line 4: a number of an offset needs an Int, but this is the Str \"a\"",
+    &["wrong-type"]
+)]
+#[case::offset_times_an_offset(
+    "x = STRIDE * STRIDE",
+    "line 4: the right side of `*` needs an Int, but this is the Offset STRIDE",
+    &["wrong-type"]
+)]
+#[case::overflow_of_an_offset(
+    "x = (9223372036854775807, 0) * 2",
+    "line 4: the result of `*` does not fit in 64 bits. Use smaller numbers",
+    &["overflow"]
 )]
 #[case::unknown_pin(
     "x = MIX1.NO",
@@ -797,6 +837,7 @@ fn typed(values: &[NamedValue]) -> Vec<String> {
 #[case::variable("a = 1\nb = §a + 1\n", &["a: Int = 1"], Some("a = 1"), 0)]
 #[case::own_name("§a = \"x\"\n", &["a: Str = \"x\""], Some("a = "), 0)]
 #[case::bits("a = 8'h0F\nb = §a\n", &["a: Bits = 8'hF"], Some("a = "), 0)]
+#[case::offset("a = (0, 1) * 2\nb = §a\n", &["a: Offset = (0, 2)"], Some("a = "), 0)]
 #[case::parameter_of_one_call(
     "macro m(n: Int) {\n  x = §n\n}\nu = m(3)\n",
     &["n: Int = 3"], Some("n: Int"), 1

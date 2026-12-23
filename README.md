@@ -114,7 +114,7 @@ macro stage(at: Bel<FABULOUS_LC>) {
 
 macro column<M: Macro, N: Int>(base: Bel) {
   for i in 0..N {
-    s[i] = M(up(base, i))
+    s[i] = M(base + (0, -i))
     if i > 0 {
       s[i - 1].q ~> s[i].d
     }
@@ -179,6 +179,7 @@ X1Y13.A.FF { cell = "u_shift/q_reg" }
 | `Str` | Text on one line | `"I0"` |
 | `Bits` | FASM value, with a width or without one | `16'hF0F0`, `1'b1` |
 | `Loc` | Tile, as a place on the grid | `X1Y13`, `INT_L_X8Y20` |
+| `Offset` | Number of columns and of rows between two tiles | `(0, -1)` |
 | `Bel`, `Bel<KIND>` | Bel of any type, or of the type `KIND` | `X1Y13.A`, `SLICE_X0Y99` |
 | `Wire` | Wire of a tile | `X1Y13/LA_O` |
 | `Pip` | PIP of a tile | `X1Y13/LA_O -> JN2BEG6` as an argument |
@@ -197,9 +198,9 @@ These operators are in order, and the first one binds tightest:
 
 | Operators | Operands |
 |---|---|
-| `~`, `-` before a value | `Bool` or a LUT input for `~`, `Int` for `-` |
-| `*` | `Int` |
-| `+`, `-` | `Int`. `+` also joins two `Str` |
+| `~`, `-` before a value | `Bool` or a LUT input for `~`, `Int` or `Offset` for `-` |
+| `*` | `Int`. An `Int` also multiplies an `Offset` |
+| `+`, `-` | `Int`, or a `Loc`, a `Bel` or an `Offset` with an `Offset` after it. `+` also joins two `Str` |
 | `..` | `Int`. `0..4` has the numbers 0 to 3 |
 | `==`, `!=`, `<`, `<=`, `>`, `>=` | `Int`. `==` and `!=` also take two values of another type, but no `List`, `Net`, `Macro` or `Instance` |
 | `&`, then `^`, then `\|` | `Bool` or LUT inputs |
@@ -208,12 +209,30 @@ Put a space before the `<` of a comparison, because `stage<4>` without one start
 In `< >`, put a comparison with `<`, `<=`, `>` or `>=` in `( )`, as in `cell<(i < 4)>`. `==` and `!=`
 need no `( )`, as in `cell<i == 0>`. Division has no operator. Use the functions `div` and `mod`.
 
+### Relative places
+
+```
+base = X1Y13.A
+above = base + (0, -1)
+STEP = (3, -2)
+far = base + STEP * 2
+next = X1Y13 + (0, -1)
+```
+
+- `(COLUMNS, ROWS)` is an `Offset`. It counts every tile of the grid. A negative number of rows goes
+  up and a negative number of columns goes left.
+- A `Bel` plus an `Offset` is the Bel of the same type at the same place of the other tile, so
+  `above` is `X1Y12.A`. A `Loc` plus an `Offset` is the other tile.
+- A place outside the grid is a fault, and so is a tile without such a Bel. This also holds for each
+  `+` of a sum. Join the offsets first where that matters, as in `base + (a + b)`.
+- A step after a sum needs `( )`, as in `(base + (0, -1)).O`.
+
 ### Names and scopes
 
 ```
 base = X1Y13.A
 for i in 0..2 {
-  here = up(base, i)
+  here = base + (0, -i)
   lc[i] = here {
     FF = ON
   }
@@ -350,8 +369,9 @@ macro itself, so `column<stage, 4>` is a macro that you can give to another macr
 
 - The names in the body are the parts of the instance. In the example, `sr.s[0].ff` is a cell, and
   `sr.d` is one of its pins. The flat design has the same names.
-- The body computes each place from the arguments. `up(base, i)` is one step above `up(base, i - 1)`.
-- In a loop, give each instance an index, as in `s[i] = M(up(base, i))`.
+- The body computes each place from the arguments. `base + (0, -i)` is
+  `i` tiles above `base`.
+- In a loop, give each instance an index, as in `s[i] = M(base + (0, -i))`.
 - A macro can call other macros and itself. An `if` must end the recursion.
 
 ### Functions, loops and conditions
@@ -451,7 +471,7 @@ design top for "eFPGA"
 
 import "lib.fasmpp" as lib
 
-b = lib.buffer(down(X1Y5.A, lib.width))
+b = lib.buffer(X1Y5.A + (0, lib.width))
 b.q ~> lib.pad.I
 ```
 
