@@ -335,39 +335,14 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
             self.drive(root, driver, span);
         }
         for placed in net.pips {
-            let Placed { part: pip, span } = placed;
             let arc = Arc::new(placed, self.device);
-            let (source_wire, _) = self.device.endpoints(pip);
-            if driver.ties(source_wire, self.device) {
-                roots.insert(arc.source, source_wire);
+            let (source, _) = self.device.endpoints(placed.part);
+            if driver.ties(source, self.device) {
+                roots.insert(arc.source, source);
             }
-            let driver = WireDriver::Pip {
-                pip: self.device.pip_name(pip),
-                net: net.name.to_owned(),
-                version: self.version,
-            };
-            let is_only_driver = self.drive(arc.destination, driver, span);
+            let features = self.arc(&arc, net.name);
+            lines.extend(features.into_iter().map(Line::from));
             arcs.push(arc);
-            if let Some(through) = self.device.site_through(pip)
-                && let Some(holder) = self.occupancy.sites.get(&through)
-            {
-                let fault = Fault::ThroughUsedSite {
-                    pip: self.device.pip_name(pip),
-                    holder: holder.clone(),
-                    version: self.version,
-                };
-                self.faults.report(fault, span);
-            }
-            let configuration = (self.device.configuration(pip))
-                .map_err(|unsupported| DeviceError::from(unsupported.written_in(self.version)));
-            if let Some(features) = self.faults.reporting(span, configuration) {
-                lines.extend(features.into_iter().map(Line::from));
-                if is_only_driver && let Some(bits) = &mut self.bits {
-                    for fault in bits.set_pip(placed, self.device) {
-                        self.faults.report(fault, span);
-                    }
-                }
-            }
         }
         self.nets.push(RoutedNet {
             net: net.name,
@@ -379,6 +354,39 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
             incomplete: net.incomplete,
         });
         lines
+    }
+
+    /// Drives the end of `arc` and sets the bits of its PIP. Returns the features for that.
+    fn arc(&mut self, arc: &Arc<'a>, net: &str) -> Vec<SetFeature> {
+        let device = self.device;
+        let Placed { part: pip, span } = arc.pip;
+        let driver = WireDriver::Pip {
+            pip: device.pip_name(pip),
+            net: net.to_owned(),
+            version: self.version,
+        };
+        let is_only_driver = self.drive(arc.destination, driver, span);
+        if let Some(through) = device.site_through(pip)
+            && let Some(holder) = self.occupancy.sites.get(&through)
+        {
+            let fault = Fault::ThroughUsedSite {
+                pip: device.pip_name(pip),
+                holder: holder.clone(),
+                version: self.version,
+            };
+            self.faults.report(fault, span);
+        }
+        let configuration = (device.configuration(pip))
+            .map_err(|unsupported| DeviceError::from(unsupported.written_in(self.version)));
+        let Some(features) = self.faults.reporting(span, configuration) else {
+            return Vec::new();
+        };
+        if is_only_driver && let Some(bits) = &mut self.bits {
+            for fault in bits.set_pip(arc.pip, device) {
+                self.faults.report(fault, span);
+            }
+        }
+        features
     }
 
     fn lines(&mut self, item: FlatItem<'a>) -> Vec<Line> {
