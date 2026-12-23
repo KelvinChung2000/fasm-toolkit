@@ -36,7 +36,7 @@ pub struct Renamed {
 /// Writes a flat design as assignments, paths, `prohibit` calls and lines of FASM. Comments are
 /// left out.
 ///
-/// Fails for a part that has no text in FASM++ 2.
+/// Fails for a part that has no text in FASM++.
 pub fn flat_program(design: &Design, device: &Device) -> Result<FlatProgram, DesignError> {
     let mut writer = Writer {
         device,

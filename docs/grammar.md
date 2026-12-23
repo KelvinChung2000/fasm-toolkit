@@ -1,6 +1,6 @@
-# Grammar of FASM++ version 2
+# Grammar of FASM++
 
-This page gives the syntax of a file that starts with `fasmpp 2`. The
+This page gives the syntax of a FASM++ file. The
 [README](https://github.com/KelvinChung2000/fasm-toolkit#fasm) says what the statements mean.
 
 In the rules, `[ ]` is optional, `{ }` is any number of times, also none, and `|` is a choice. Text in
@@ -9,7 +9,7 @@ quotes stands for itself. A word in capitals is a [token](#tokens).
 ## File and statements
 
 ```text
-file        = "fasmpp" "2" END "design" name "for" STRING END { import END } { statement END }
+file        = [ END ] "design" name "for" STRING END { import END } { statement END }
 
 import      = "import" STRING [ "as" name ]
 
@@ -99,7 +99,7 @@ it can be after the first bracket, after a comma and after the last item.
 
 ## Rules outside the grammar
 
-- `fasmpp 2` is the first line of the file. A comment cannot be above it.
+- A file is FASM++ if its first line is a `design` line. Only blank lines and comments can be above it.
 - A line can end between any two tokens in `( )` and `[ ]`. Other statements are on one line, up to
   the `{` of a block. A `{` and an `else` are on the line of the text before them.
 - `bits` and `annotations` are on one line.

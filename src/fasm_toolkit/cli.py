@@ -318,7 +318,7 @@ def lift(
 
 
 def _print_pips(device: Device, pips: tuple[PipId, ...]) -> None:
-    """Print each PIP as a path of FASM++ 2. A comment marks one without bits."""
+    """Print each PIP as a path of FASM++. A comment marks one without bits."""
     for pip in pips:
         kind = device.kind(pip)
         note = "" if kind is PipKind.PROGRAMMABLE else f"  # {kind.name.lower()}"

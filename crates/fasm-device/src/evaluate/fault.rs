@@ -428,11 +428,11 @@ pub enum ProgramFault {
     #[error("{0}")]
     Invalid(#[from] ValidationError),
     #[error(
-        "{name:?} cannot be a name in FASM++ 2, because it is empty or has a backtick or a line \
+        "{name:?} cannot be a name in FASM++, because it is empty or has a backtick or a line \
          end. Change it"
     )]
     NoName { name: String },
-    #[error("{part} has no text in FASM++ 2. {way_out}")]
+    #[error("{part} has no text in FASM++. {way_out}")]
     NoText {
         part: &'static str,
         way_out: &'static str,

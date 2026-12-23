@@ -214,7 +214,7 @@ fn named(value: &NamedValue, rank: Rank) -> Option<Candidate> {
     Some(Candidate::new(name, kind_of_subject(&value.subject), rank).with(detail))
 }
 
-/// The place of a completion in a text of version 2.
+/// The place of a completion in a program.
 struct Context<'a> {
     device: &'a Device,
     words: Words<'a>,

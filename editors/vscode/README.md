@@ -4,7 +4,6 @@ Colours, faults as you type, definitions, hover, completion and formatting for `
 The extension starts `fasm-toolkit lsp`, so install [fasm-toolkit](https://github.com/KelvinChung2000/fasm-toolkit) first.
 
 ```fasmpp
-fasmpp 2
 design blink for "eFPGA"
 
 macro stage(at: Bel<FABULOUS_LC>) {

@@ -406,7 +406,7 @@ impl<'a> Flattener<'a, '_> {
     }
 
     /// The one driver of `net`. The start of a route names it too, but its place is that
-    /// of an `outpin` if there is one.
+    /// of an outpin if there is one.
     fn driver(&mut self, net: &'a Net) -> Option<Placed<'a, Driver<'a>>> {
         let span = net.span.as_ref();
         let constant = net

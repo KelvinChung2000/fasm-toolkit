@@ -79,8 +79,8 @@ To write or edit FASM from Python, see the [cookbook](docs/cookbook.md).
 ## FASM++
 
 FASM++ describes a placed and routed design: its Bels, their configuration and the paths between
-their pins. It compiles to plain FASM for one device. Version 2 is a small typed language with
-macros, functions and loops. [Version 1](#version-1) has only flat statements.
+their pins. It compiles to plain FASM for one device. It is a small typed language with macros,
+functions and loops.
 
 These words have one meaning in this text:
 
@@ -100,7 +100,6 @@ The [grammar](docs/grammar.md) has every rule of the syntax.
 This file, `shift.fasmpp`, is a shift register with four stages on the demo fabric of FABulous:
 
 ```
-fasmpp 2
 design shift for "eFPGA"
 
 macro stage(at: Bel<FABULOUS_LC>) {
@@ -134,8 +133,7 @@ sr.q ~> dout.I
 prohibit(region(X2Y1, X3Y14))
 ```
 
-- The first line gives the version of the language. The second line gives the name of the design and
-  the part.
+- The first line gives the name of the design and the part.
 - A statement ends with its line. A `#` starts a comment.
 - `stage` configures one Bel. `column` makes `N` stages, each one step above the last, and joins
   them.
@@ -307,7 +305,6 @@ rejects a net at `A6`, unless its constant is `1'b1`.
 This design is for 7-series, whose chip database is not in the repository:
 
 ```
-fasmpp 2
 design demo for "xc7a35tcsg324-1"
 
 l0 = SLICE_X64Y56 {
@@ -444,7 +441,6 @@ finds no path in a prohibited part. A cell or a written path there is a fault.
 This file is `lib.fasmpp`:
 
 ```
-fasmpp 2
 design lib for "eFPGA"
 
 width = 4
@@ -462,7 +458,6 @@ macro buffer(at: Bel<FABULOUS_LC>) {
 A file in the same folder can use its names:
 
 ```
-fasmpp 2
 design top for "eFPGA"
 
 import "lib.fasmpp" as lib
@@ -476,7 +471,7 @@ b.q ~> lib.pad.I
   are, and a name that both files define is a fault.
 - An import also brings the hardware that the file makes, such as the cell `lib.pad`. A second
   import of a file under the same name adds nothing.
-- An imported file has a header of version 2, for the same device.
+- An imported file is a design for the same device.
 
 ### Lines of FASM
 
@@ -510,9 +505,9 @@ shift.fasmpp:17 (via sr = column(...) on line 26): the path from sr.s[0].ff.O to
 ```
 
 It rejects unknown names, two drivers on one wire, a step that no PIP makes, open gaps, and two
-features that give one bit different values. `--json` writes the faults to stderr as JSON. The
-`code` of a fault, such as `open-gap`, is one word for its kind. `via` has the calls. `file` is there
-if the line is in an imported file.
+features that give one bit different values. Where a net breaks, it suggests each PIP that would
+join it. `--json` writes the faults to stderr as JSON. The `code` of a fault, such as `open-gap`, is
+one word for its kind. `via` has the calls. `file` is there if the line is in an imported file.
 
 ### Route the gaps
 
@@ -644,45 +639,6 @@ Each limit is a fault that says what to change:
   statement in them is a step.
 - An `Int` has 64 bits. Write a larger number as `Bits`.
 
-### Version 1
-
-A file that starts with `fasmpp 1` has another form. It has only instances with FASM lines, and nets
-that list each PIP:
-
-```
-fasmpp 1
-design "blinky" part "xc7a35tcsg324-1"
-
-inst "counter" SLICEM at SLICE_X64Y50 {
-  AFF.ZINI
-}
-
-net "r_count[0]" {
-  outpin "counter" AQ
-  inpin "counter" A3
-  pip CLBLM_R_X41Y50 CLBLM_M_AQ -> CLBLM_LOGIC_OUTS4
-  pip INT_R_X41Y50 LOGIC_OUTS4 -> IMUX1
-  pip CLBLM_R_X41Y50 CLBLM_IMUX1 -> CLBLM_M_A3
-}
-```
-
-`compile`, `query route --design` and `format` read it too. Where a net breaks, `compile` suggests
-each PIP that would join it. [tests/data/blinky.fasmpp](tests/data/blinky.fasmpp) is a complete
-design. `upgrade` rewrites such a file as a flat design of version 2, with the same bits and PIPs:
-
-```
-fasm-toolkit upgrade blinky.fasmpp --chipdb chipdb.bin > blinky2.fasmpp
-```
-
-- It writes one path for each sink. Annotations stay, and comments go.
-- A line of an instance becomes a setting if exactly one setting says the same. LUT numbers do not
-  become equations.
-- A name that version 2 does not allow changes, and stderr says to what.
-- `upgrade` fails if the design has a fault, also one that version 1 does not look for, such as two
-  features that disagree on a bit.
-
-`lift --fasmpp 1` writes version 1.
-
 ## Chip databases
 
 A device comes from one file: a chip database of
@@ -710,8 +666,8 @@ for pip in device.uphill(node):
 error if they are not known.
 `device.luts(site)` and `device.settings(site)` return the LUTs and the settings of a site,
 and `device.lut` and `device.setting` find one by its name.
-`load_design`, `route_design`, `compile_design`, `write_design`, `lift_design`, `upgrade_design`,
-`occupy`, `anchors`, `footprint` and `stub` take the same `Device`.
+`load_design`, `route_design`, `compile_design`, `write_design`, `lift_design`, `occupy`,
+`anchors`, `footprint` and `stub` take the same `Device`.
 
 ### Adding FASM names
 
@@ -926,5 +882,5 @@ General*. The release workflow can also be run manually via
 
 ## Status and roadmap
 
-FASM++ version 2 has cells, nets, macros, functions and gaps that `route` fills. Low-level
+FASM++ has cells, nets, macros, functions and gaps that `route` fills. Low-level
 bitstream hooks are planned.

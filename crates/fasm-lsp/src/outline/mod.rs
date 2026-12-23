@@ -1,4 +1,4 @@
-//! The names and the blocks of a program of version 2, as its text alone tells them.
+//! The names and the blocks of a program, as its text alone tells them.
 //!
 //! The text can have faults, so this does not use the parser. The evaluator knows the values.
 

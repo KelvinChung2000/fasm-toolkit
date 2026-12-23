@@ -87,7 +87,7 @@ impl LastProgram<'_> {
     }
 }
 
-/// The words of a text of version 2 and the place in it.
+/// The words of a program and the place in it.
 pub(crate) struct Words<'a> {
     pub(crate) text: &'a str,
     pub(crate) byte: usize,
