@@ -236,7 +236,7 @@ fn statement(cursor: &mut Cursor<'_>) -> Parsed<Statement> {
 fn macro_(cursor: &mut Cursor<'_>) -> Parsed<Macro> {
     cursor.expect_word("macro")?;
     let name = cursor.name()?;
-    let generics = match cursor.ahead().starts_with(b"<") {
+    let generics = match cursor.is_next("<") {
         true => angles(cursor, "`,` or `>`", parameter)?.into(),
         false => Vec::new(),
     };
@@ -360,7 +360,7 @@ fn named_statement(cursor: &mut Cursor<'_>) -> Parsed<Statement> {
         let feature = Feature::spelled(&target.into(), None, None, Vec::new());
         return feature_statement(feature, &end, CONTINUATION);
     }
-    if !cursor.ahead().starts_with(b"==") && cursor.eat("=") {
+    if !cursor.is_next("==") && cursor.eat("=") {
         return assignment(cursor, target);
     }
     let start = steps(cursor, target.into())?;
@@ -434,7 +434,7 @@ fn fasm_number(cursor: &mut Cursor<'_>) -> Parsed<Number> {
 }
 
 fn optional_annotations(cursor: &mut Cursor<'_>) -> Parsed<Vec<Annotation>> {
-    if !cursor.ahead().starts_with(b"{") {
+    if !cursor.is_next("{") {
         return Ok(Vec::new());
     }
     cursor.skip();
@@ -449,7 +449,7 @@ fn assignment(cursor: &mut Cursor<'_>, target: Target) -> Parsed<Statement> {
     let start = expression(cursor)?;
     let value = if link(cursor).is_some() {
         Assigned::Path(hops(cursor, start)?)
-    } else if !cursor.ahead().starts_with(b"{") {
+    } else if !cursor.is_next("{") {
         Assigned::Expression(start)
     } else if let Some(number) = start.value.literal() {
         let end = cursor.clone();
@@ -478,7 +478,7 @@ fn effect(cursor: &mut Cursor<'_>, start: Expression) -> Parsed<Statement> {
     if link(cursor).is_some() {
         return hops(cursor, start).map(Statement::Path);
     }
-    if cursor.ahead().starts_with(b"{") {
+    if cursor.is_next("{") {
         let end = cursor.clone();
         let line = annotations_of_line(cursor).map(|(annotations, after)| {
             let is_entry = matches!(&annotations[..], [annotation] if is_entry_name(annotation));
@@ -501,7 +501,7 @@ fn effect(cursor: &mut Cursor<'_>, start: Expression) -> Parsed<Statement> {
     }
     match call(start) {
         Some(call) => Ok(Statement::Call(call)),
-        None if cursor.ahead().starts_with(b"=") => Err(cursor.fault_ahead(
+        None if cursor.is_next("=") => Err(cursor.fault_ahead(
             "`->`, `~>` or `{`. Only a name with `.NAME` and `[INDEX]` can get a value",
         )),
         None => Err(cursor.fault_ahead(CONTINUATION)),
@@ -572,7 +572,7 @@ fn entry(cursor: &mut Cursor<'_>) -> Parsed<Entry> {
     }
     Ok(Entry {
         name,
-        bits: match cursor.ahead().starts_with(b"[") {
+        bits: match cursor.is_next("[") {
             true if is_at_bit_range(cursor) => Some(EntryBits::Range(bits(cursor)?)),
             true => Some(EntryBits::Index(group(cursor, ["[", "]"])?)),
             false => None,

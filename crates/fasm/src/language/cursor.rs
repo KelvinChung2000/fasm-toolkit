@@ -132,9 +132,13 @@ impl<'s> Cursor<'s> {
         self.rest().starts_with(token)
     }
 
+    pub fn is_next(&self, token: &str) -> bool {
+        self.ahead().starts_with(token.as_bytes())
+    }
+
     /// Moves to the next token and past it if it is `token`.
     pub fn eat(&mut self, token: &str) -> bool {
-        let is_next = self.ahead().starts_with(token.as_bytes());
+        let is_next = self.is_next(token);
         if is_next {
             self.skip();
             self.position.offset += token.len();
