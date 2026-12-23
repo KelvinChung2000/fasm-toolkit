@@ -104,6 +104,19 @@ impl SetFeature {
         })
     }
 
+    /// Fails if the value declares more bits than the address has.
+    pub(crate) fn check_declared(&self, declared: u64) -> Result<(), ValidationError> {
+        let width = self.width();
+        if declared > width {
+            return Err(ValidationError::DeclaredTooWide {
+                declared,
+                width,
+                feature: self.feature.clone(),
+            });
+        }
+        Ok(())
+    }
+
     pub fn feature(&self) -> &str {
         &self.feature
     }

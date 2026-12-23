@@ -673,15 +673,10 @@ fn checked_feature(
         return Ok(SetFeature::enabled(name, address));
     };
     let set_feature = SetFeature::assigned(name, address, number.value().clone())?;
-    let width = set_feature.width();
-    match number.width() {
-        Some(declared) if declared > width => Err(ValidationError::DeclaredTooWide {
-            declared,
-            width,
-            feature: set_feature.feature().to_owned(),
-        }),
-        _ => Ok(set_feature),
+    if let Some(declared) = number.width() {
+        set_feature.check_declared(declared)?;
     }
+    Ok(set_feature)
 }
 
 impl ExpressionKind {

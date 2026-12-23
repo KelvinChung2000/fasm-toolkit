@@ -233,13 +233,7 @@ impl FeatureText<'_> {
             return Ok(set_feature);
         };
         let declared = number(declared, u64::BITS)?;
-        if declared > set_feature.width() {
-            return Err(ValidationError::DeclaredTooWide {
-                declared,
-                width: set_feature.width(),
-                feature: self.name.to_owned(),
-            });
-        }
+        set_feature.check_declared(declared)?;
         if declared != 0 && used > declared {
             return Err(ValidationError::ValueExceedsDeclared {
                 value: text.value().bits,
