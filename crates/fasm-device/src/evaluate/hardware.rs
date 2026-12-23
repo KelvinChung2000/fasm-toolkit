@@ -2,6 +2,7 @@ use super::fault::{Hardware, Meaning, ProgramFault, Role, closest_name};
 use super::nets::NetText;
 use super::values::{List, Region, Value};
 use super::{Evaluated, Evaluator, Flow, Place, Reported};
+use crate::unknown::{unknown_lut_input, unknown_lut_output, unknown_option};
 use crate::{Fault, Lut, LutOutput, SettingKind, SiteId};
 use fasm::language::{
     BinaryOperator, Block, ConfigStatement, Configure, Entry, EntryBits, Expression,
@@ -200,7 +201,7 @@ impl<'a> Evaluator<'a> {
     ) -> Result<(), Box<Fault>> {
         let device = self.device;
         if let (Some((lut, output)), None) = (lut, value.value.literal()) {
-            return Err(device.unknown_lut_output(bel, lut, output).into());
+            return Err(unknown_lut_output(device, bel, lut, output).into());
         }
         if let ExpressionKind::Name(option) = &value.value
             && self.lookup(option.as_str()).is_none()
@@ -346,7 +347,7 @@ impl<'a> Evaluator<'a> {
             (Some(_), false) => Ok(None),
             (None, false) => {
                 let option = SettingValue::Option(text.to_owned());
-                let fault = (self.device).unknown_option(bel, &setting.name, options, option);
+                let fault = unknown_option(self.device, bel, &setting.name, options, option);
                 Err(self.report(range, fault))
             }
         }
@@ -426,7 +427,7 @@ impl<'a> Evaluator<'a> {
             (_, true) => Ok(Some(Logic::Input(text.to_owned()))),
             (Some(_), false) => Ok(None),
             (None, false) => {
-                let fault = self.device.unknown_lut_input(bel, lut, output, text);
+                let fault = unknown_lut_input(self.device, bel, lut, output, text);
                 Err(self.report(range, fault))
             }
         }

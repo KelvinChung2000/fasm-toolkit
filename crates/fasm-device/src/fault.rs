@@ -1,6 +1,6 @@
-use crate::DeviceError;
 use crate::evaluate::ProgramFault;
 use crate::repr::Repr;
+use crate::{Device, DeviceError, Through};
 use derive_more::with_trait::Display;
 use fasm::{Call, Design, FileId, Pin, PipName, SettingValue, Span, WireName};
 use itertools::Itertools;
@@ -217,15 +217,6 @@ fn table_entry(entry: &Option<TableEntry>) -> String {
     entry
         .as_ref()
         .map_or_else(String::new, |entry| format!(", which is {entry}"))
-}
-
-/// A path through the inside of a site. It prints as the two steps of a path.
-#[derive(Debug, Clone, PartialEq, Eq, Display)]
-#[display("{site}.{entry} -> {site}.{exit}")]
-pub struct Through {
-    pub site: String,
-    pub entry: String,
-    pub exit: String,
 }
 
 /// An entry of the table of a LUT output. Input `i` has the value of bit `i` of `index`.
@@ -518,6 +509,15 @@ pub enum Fault {
 }
 
 impl Fault {
+    /// The fault of a design for `part`, unless `device` serves it.
+    pub(crate) fn wrong_part(part: &str, device: &Device) -> Option<Self> {
+        let parts = device.parts();
+        (!parts.iter().any(|known| known == part)).then(|| Self::WrongPart {
+            design: part.to_owned(),
+            parts: parts.to_vec(),
+        })
+    }
+
     /// One word for the kind of fault. It stays the same when the text changes.
     pub fn code(&self) -> &'static str {
         self.into()

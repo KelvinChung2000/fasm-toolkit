@@ -27,7 +27,6 @@ pub use text::{FlatProgram, Renamed, flat_program};
 pub use values::Kind;
 
 use crate::fault::{Location, Sources, settled};
-use crate::prepare::wrong_part;
 use crate::{DesignError, Device, Diagnostic, Fault};
 use fasm::language::{
     Assign, Assigned, Block, Call, Configure, Expression, ExpressionKind, Feature, For, If, Import,
@@ -236,7 +235,7 @@ impl<'a> Evaluator<'a> {
         };
         for (id, file) in (0..).zip(program.files()) {
             let part = &file.program.header.part;
-            if let Some(fault) = wrong_part(&part.value, device) {
+            if let Some(fault) = Fault::wrong_part(&part.value, device) {
                 evaluator.report_at(Some(&part.range.in_file(FileId(id))), fault);
             }
         }

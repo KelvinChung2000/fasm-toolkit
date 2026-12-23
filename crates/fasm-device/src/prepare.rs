@@ -41,19 +41,10 @@ pub(crate) fn prepared<'a>(
 
 fn check_part(design: &Design, device: &Device, faults: &mut Faults<'_>) {
     if let Some(header) = &design.header
-        && let Some(fault) = wrong_part(&header.part, device)
+        && let Some(fault) = Fault::wrong_part(&header.part, device)
     {
         faults.report(fault, header.span.as_ref());
     }
-}
-
-/// The fault of a design for `part`, unless `device` serves it.
-pub(crate) fn wrong_part(part: &str, device: &Device) -> Option<Fault> {
-    let parts = device.parts();
-    (!parts.iter().any(|known| known == part)).then(|| Fault::WrongPart {
-        design: part.to_owned(),
-        parts: parts.to_vec(),
-    })
 }
 
 /// The driver of a net that has pins to reach, but no path. `None` if the

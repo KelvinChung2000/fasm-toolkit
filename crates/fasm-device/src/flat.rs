@@ -3,8 +3,9 @@ use crate::fault::{Faults, Sources};
 use crate::placement::{Placed, Placement};
 use crate::route_reader::{
     Blocked, Position, exit_name, find_step, find_wire, hidden_through, read_step, start_name,
-    step_name, way_in,
+    step_name,
 };
+use crate::unknown::{unknown_lut_input, unknown_lut_output, unknown_option};
 use crate::words::{Claim, Words, table};
 use crate::{Constant, Device, DeviceError, Fault, PipId, SettingKind, SiteId, WireId};
 use fasm::{
@@ -255,7 +256,7 @@ impl<'a> Flattener<'a, '_> {
         };
         let Some((_, features)) = named else {
             let option = setting.value.clone();
-            return Err((device.unknown_option(site, &setting.name, options, option)).into());
+            return Err((unknown_option(device, site, &setting.name, options, option)).into());
         };
         let mut parts = Vec::with_capacity(features.len());
         for &index in features {
@@ -350,13 +351,13 @@ impl<'a> Flattener<'a, '_> {
         let span = lut.span.as_ref();
         let found = self.faults.reporting(span, device.lut(site, &lut.name))?;
         let output = (found.outputs.iter()).find(|output| output.name == lut.output);
-        let output = output.ok_or_else(|| device.unknown_lut_output(site, found, &lut.output));
+        let output = output.ok_or_else(|| unknown_lut_output(device, site, found, &lut.output));
         let output = self.faults.reporting(span, output)?;
         let table = match table(&lut.function, &output.inputs) {
             Ok(table) => table,
             Err(unknown) => {
                 for input in unknown {
-                    let fault = device.unknown_lut_input(site, found, output, input);
+                    let fault = unknown_lut_input(device, site, found, output, input);
                     self.faults.report(fault, span);
                 }
                 return None;
@@ -566,7 +567,7 @@ impl<'a> Flattener<'a, '_> {
         for Placed { part, span } in std::mem::take(&mut net.starts) {
             let is_reached =
                 |wire| driver.ties(wire, device) || driven.contains(&device.node(wire));
-            for pip in way_in(device, part.0, is_reached).into_iter().flatten() {
+            for pip in device.way_in(part.0, is_reached).into_iter().flatten() {
                 driven.insert(device.destination_node(pip));
                 self.reject_hidden_through(&[pip], span);
                 net.add(pip, span);

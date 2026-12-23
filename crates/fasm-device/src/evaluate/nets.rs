@@ -3,7 +3,7 @@ use super::hardware::{Cell, Part, Parts};
 use super::values::{NetId, Value};
 use super::{Evaluated, Evaluator, NamePlace, Place, Reported, all};
 use crate::device::PinId;
-use crate::route_reader::way_in;
+use crate::unknown::pip_through;
 use crate::{Constant, Device, NodeId, PinDirection, PipId, SiteId, Through, TileId, WireId};
 use fasm::language::{Expression, ExpressionKind, Hop, Name, Path, TextRange};
 use fasm::{
@@ -302,7 +302,7 @@ impl<'a> Evaluator<'a> {
                 let is_input = device.pin_direction(*pin) == PinDirection::Input;
                 match input.filter(|input| !is_input && input.site == pin.site) {
                     Some(input) if link == Link::Path => {
-                        let pip = device.pip_through(input, *pin);
+                        let pip = pip_through(device, input, *pin);
                         let pip = self.reporting(range, pip)?;
                         let is_last = |step: &&mut (Link, Step)| matches!(step.1, Step::Pin(_));
                         match path.steps.last_mut().filter(is_last) {
@@ -604,7 +604,7 @@ impl<'a> Evaluator<'a> {
                     continue;
                 };
                 let is_reached = |wire| net_at.contains_key(&device.node(wire));
-                if let Some(way) = way_in(device, start, is_reached) {
+                if let Some(way) = device.way_in(start, is_reached) {
                     let reached = way.first().map_or(start, |&pip| device.endpoints(pip).0);
                     groups.join(net_at[&device.node(reached)], index);
                 }

@@ -1,4 +1,5 @@
 use crate::placement::Placement;
+use crate::unknown::pip_through;
 use crate::{Constant, Device, DeviceError, Fault, PipId, WireId};
 use fasm::{Route, RouteStart, Step};
 
@@ -76,7 +77,7 @@ pub(crate) fn find_step<'a>(
             let site = device.site(site)?;
             let entry = device.site_pin(site, entry)?;
             let exit = device.site_pin(site, exit)?;
-            FoundStep::Through(device.pip_through(entry, exit)?)
+            FoundStep::Through(pip_through(device, entry, exit)?)
         }
     })
 }
@@ -177,27 +178,6 @@ pub(crate) fn hidden_through(device: &Device, pips: &[PipId]) -> Option<PipId> {
     (pips.iter().copied()).find(|&pip| device.site_through(pip).is_some())
 }
 
-/// The PIPs without bits, in order, that must lead to `end` from the first wire that
-/// `is_reached` accepts.
-pub(crate) fn way_in(
-    device: &Device,
-    end: WireId,
-    is_reached: impl Fn(WireId) -> bool,
-) -> Option<Vec<PipId>> {
-    let mut way = Vec::new();
-    let mut wire = end;
-    while !is_reached(wire) {
-        let pip = device.only_way_in(device.node(wire))?;
-        if way.contains(&pip) {
-            return None;
-        }
-        way.push(pip);
-        (wire, _) = device.endpoints(pip);
-    }
-    way.reverse();
-    Some(way)
-}
-
 fn arrive_at_wire(device: &Device, from: Position, wire: WireId) -> Result<Vec<PipId>, Blocked> {
     match arrive(device, from, wire, device.pips_into(wire)) {
         Err(Blocked::NoPip { .. }) => arrive_at_node(device, from, wire),
@@ -231,7 +211,7 @@ fn arrive(
     let end_node = device.node(end);
     let ways: Vec<_> = (drivers.iter())
         .filter_map(|&pip| {
-            let mut way = way_in(device, source(pip), |wire| from.is_at(wire, device))?;
+            let mut way = device.way_in(source(pip), |wire| from.is_at(wire, device))?;
             let loops = |&pip: &PipId| device.destination_node(pip) == end_node;
             if way.iter().any(loops) {
                 return None;
