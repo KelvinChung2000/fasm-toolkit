@@ -1,5 +1,5 @@
-use crate::convert::read_line;
-use crate::design::{DesignTypes, unexpected};
+use crate::convert::{Members, read_line};
+use crate::design::DesignTypes;
 use crate::device::{DeviceTypes, PyDevice, UnknownNameError, device_error};
 use crate::{FasmSyntaxError, FasmValidationError, load_error};
 use fasm::Design;
@@ -58,7 +58,7 @@ fn design_error(py: Python<'_>, error: &DesignError) -> PyResult<PyErr> {
                 .collect::<PyResult<_>>()?;
             let via = PyTuple::new(py, via)?;
             let code = found.fault.code();
-            let version = designs.version(found.fault.version());
+            let version = designs.versions.member(py, found.fault.version());
             diagnostic.call1((message, found.line(), code, suggestions, file, via, version))
         })
         .collect::<PyResult<_>>()?;
@@ -124,7 +124,7 @@ pub fn compile_design<'py>(
     let types = DesignTypes::load(py)?;
     let lines = compiled(py, &types.read_design(design)?, &device.get().device)?;
     let lines: Vec<_> = (lines.iter())
-        .map(|line| types.lines.line(line))
+        .map(|line| types.lines.line(py, line))
         .collect::<PyResult<_>>()?;
     PyTuple::new(py, lines)
 }
@@ -227,14 +227,14 @@ pub fn write_stub(
     hdl: &Bound<'_, PyAny>,
 ) -> PyResult<String> {
     let py = device.py();
-    let member = (py.import(intern!(py, "fasm_toolkit.macros"))?).getattr(intern!(py, "Hdl"))?;
-    let hdl = if hdl.is(member.getattr(intern!(py, "VERILOG"))?) {
-        Hdl::Verilog
-    } else if hdl.is(member.getattr(intern!(py, "VHDL"))?) {
-        Hdl::Vhdl
-    } else {
-        return Err(unexpected(hdl, "an Hdl"));
-    };
+    let members = Members::load(
+        &(py.import(intern!(py, "fasm_toolkit.macros"))?).getattr(intern!(py, "Hdl"))?,
+        [
+            (Hdl::Verilog, intern!(py, "VERILOG")),
+            (Hdl::Vhdl, intern!(py, "VHDL")),
+        ],
+    )?;
+    let hdl = members.read(hdl, "an Hdl")?;
     let source = Source::read(py, &path, &macros)?;
     let device = &device.get().device;
     let text = py.detach(|| stub(&source.program, &source.macros, device, hdl));
@@ -404,7 +404,7 @@ pub fn lift_lines<'py>(
     let py = lines.py();
     let types = DesignTypes::load(py)?;
     let read: Vec<_> = (lines.try_iter()?)
-        .map(|line| read_line(&types.lines, &line?))
+        .map(|line| read_line(types.lines, &line?))
         .collect::<PyResult<_>>()?;
     let version = types.read_version(version)?;
     let device = &device.get().device;

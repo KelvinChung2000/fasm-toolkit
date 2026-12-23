@@ -1,4 +1,4 @@
-use crate::convert::{LineTypes, read_feature};
+use crate::convert::{Members, read_feature};
 use crate::design::DesignTypes;
 use fasm_device::{
     ChipDbError, Device, DeviceError, Footprint, LoadError, Lut, NodeId, PinDirection, PipId,
@@ -44,6 +44,31 @@ fn load_error(error: LoadError) -> PyErr {
     }
 }
 
+pub fn pip_kinds(device: &Bound<'_, PyModule>) -> PyResult<Members<PipKind>> {
+    let py = device.py();
+    Members::load(
+        &device.getattr(intern!(py, "PipKind"))?,
+        [
+            (PipKind::Programmable, intern!(py, "PROGRAMMABLE")),
+            (PipKind::Always, intern!(py, "ALWAYS")),
+            (PipKind::Default, intern!(py, "DEFAULT")),
+            (PipKind::Hint, intern!(py, "HINT")),
+            (PipKind::Undocumented, intern!(py, "UNDOCUMENTED")),
+        ],
+    )
+}
+
+pub fn pin_directions(device: &Bound<'_, PyModule>) -> PyResult<Members<PinDirection>> {
+    let py = device.py();
+    Members::load(
+        &device.getattr(intern!(py, "PinDirection"))?,
+        [
+            (PinDirection::Input, intern!(py, "INPUT")),
+            (PinDirection::Output, intern!(py, "OUTPUT")),
+        ],
+    )
+}
+
 /// The Python device classes and enum members.
 pub struct DeviceTypes<'py> {
     pub design: DesignTypes<'py>,
@@ -51,8 +76,8 @@ pub struct DeviceTypes<'py> {
     site_feature: Bound<'py, PyAny>,
     site_pin: Bound<'py, PyAny>,
     pip_name: Bound<'py, PyAny>,
-    kinds: [Bound<'py, PyAny>; 5],
-    directions: [Bound<'py, PyAny>; 2],
+    kinds: Members<PipKind>,
+    directions: Members<PinDirection>,
     port_wire: Bound<'py, PyAny>,
     footprint: Bound<'py, PyAny>,
 }
@@ -60,60 +85,28 @@ pub struct DeviceTypes<'py> {
 impl<'py> DeviceTypes<'py> {
     pub fn load(py: Python<'py>) -> PyResult<Self> {
         let device = py.import(intern!(py, "fasm_toolkit.device"))?;
-        let kind = device.getattr(intern!(py, "PipKind"))?;
-        let direction = device.getattr(intern!(py, "PinDirection"))?;
         Ok(Self {
             design: DesignTypes::load(py)?,
             tile_feature: device.getattr(intern!(py, "TileFeature"))?,
             site_feature: device.getattr(intern!(py, "SiteFeature"))?,
             site_pin: device.getattr(intern!(py, "SitePin"))?,
             pip_name: device.getattr(intern!(py, "PipName"))?,
-            kinds: [
-                kind.getattr(intern!(py, "PROGRAMMABLE"))?,
-                kind.getattr(intern!(py, "ALWAYS"))?,
-                kind.getattr(intern!(py, "DEFAULT"))?,
-                kind.getattr(intern!(py, "HINT"))?,
-                kind.getattr(intern!(py, "UNDOCUMENTED"))?,
-            ],
-            directions: [
-                direction.getattr(intern!(py, "INPUT"))?,
-                direction.getattr(intern!(py, "OUTPUT"))?,
-            ],
+            kinds: pip_kinds(&device)?,
+            directions: pin_directions(&device)?,
             port_wire: device.getattr(intern!(py, "PortWire"))?,
             footprint: device.getattr(intern!(py, "Footprint"))?,
         })
-    }
-
-    fn lines(&self) -> &LineTypes<'py> {
-        &self.design.lines
     }
 
     pub fn pip_name(&self, name: &PipName) -> PyResult<Bound<'py, PyAny>> {
         (self.pip_name).call1((&name.tile, &name.source, &name.destination))
     }
 
-    fn kind(&self, kind: PipKind) -> &Bound<'py, PyAny> {
-        &self.kinds[match kind {
-            PipKind::Programmable => 0,
-            PipKind::Always => 1,
-            PipKind::Default => 2,
-            PipKind::Hint => 3,
-            PipKind::Undocumented => 4,
-        }]
-    }
-
-    fn direction(&self, direction: PinDirection) -> &Bound<'py, PyAny> {
-        &self.directions[match direction {
-            PinDirection::Input => 0,
-            PinDirection::Output => 1,
-        }]
-    }
-
     pub fn footprint(&self, footprint: &Footprint) -> PyResult<Bound<'py, PyAny>> {
         let py = self.footprint.py();
         let ports: Vec<_> = (footprint.ports.iter())
             .map(|port| {
-                let direction = self.direction(port.direction);
+                let direction = self.directions.member(py, port.direction);
                 (self.port_wire).call1((&port.name, port.wire.raw(), direction))
             })
             .collect::<PyResult<_>>()?;
@@ -123,10 +116,11 @@ impl<'py> DeviceTypes<'py> {
     }
 
     fn features(&self, features: &[SetFeature]) -> PyResult<Bound<'py, PyTuple>> {
+        let py = self.pip_name.py();
         let features: Vec<_> = (features.iter())
-            .map(|feature| self.lines().set_feature(feature))
+            .map(|feature| self.design.lines.set_feature(py, feature))
             .collect::<PyResult<_>>()?;
-        PyTuple::new(self.pip_name.py(), features)
+        PyTuple::new(py, features)
     }
 }
 
@@ -257,14 +251,14 @@ impl PyDevice {
     /// Return how ``pip`` is configured.
     fn kind<'py>(&self, py: Python<'py>, pip: u64) -> PyResult<Bound<'py, PyAny>> {
         let kind = self.device.kind(PipId::from_raw(pip));
-        Ok(DeviceTypes::load(py)?.kind(kind).clone())
+        Ok(DeviceTypes::load(py)?.kinds.member(py, kind).clone())
     }
 
     /// Return what ``feature`` configures. Every addressed bit must exist.
     fn resolve<'py>(&self, feature: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
         let py = feature.py();
         let types = DeviceTypes::load(py)?;
-        let feature = read_feature(types.lines(), feature)?.any_format();
+        let feature = read_feature(types.design.lines, feature)?.any_format();
         match self.device.resolve(&feature).map_err(device_error)? {
             Target::Pip(pip) => Ok(pip.raw().into_pyobject(py)?.into_any()),
             Target::TileFeature { tile, name } => (types.tile_feature).call1((tile.0, name)),
@@ -302,7 +296,7 @@ impl PyDevice {
         let types = DeviceTypes::load(py)?;
         let pins: Vec<_> = (self.device.pins(node_id(node)).into_iter())
             .map(|pin| {
-                let direction = types.direction(pin.direction);
+                let direction = types.directions.member(py, pin.direction);
                 (types.site_pin).call1((pin.site.0, pin.name, direction))
             })
             .collect::<PyResult<_>>()?;
@@ -313,7 +307,7 @@ impl PyDevice {
     fn tie_off<'py>(&self, py: Python<'py>, wire: u64) -> PyResult<Option<Bound<'py, PyAny>>> {
         let constant = self.device.tie_off(WireId::from_raw(wire));
         let types = DesignTypes::load(py)?;
-        Ok(constant.map(|constant| types.constant(constant).clone()))
+        Ok(constant.map(|constant| types.constants.member(py, constant).clone()))
     }
 
     /// Return the site called ``name``, such as ``SLICE_X64Y50``.

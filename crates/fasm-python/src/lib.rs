@@ -48,7 +48,7 @@ fn parse<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyTuple>> {
     let types = LineTypes::load(py)?;
     let lines: Vec<_> = lines
         .iter()
-        .map(|line| types.line(line))
+        .map(|line| types.line(py, line))
         .collect::<PyResult<_>>()?;
     PyTuple::new(py, lines)
 }
@@ -68,7 +68,7 @@ fn value_to_str(value: BigUint, width: u64, value_format: &Bound<'_, PyAny>) -> 
 #[pyfunction]
 fn feature_to_str(feature: &Bound<'_, PyAny>) -> PyResult<String> {
     let types = LineTypes::load(feature.py())?;
-    Ok(read_feature(&types, feature)?.written(feature)?.to_string())
+    Ok(read_feature(types, feature)?.written(feature)?.to_string())
 }
 
 /// Write one annotation, such as ``name = "value"``.
@@ -80,7 +80,7 @@ fn annotation_to_str(annotation: (String, String)) -> PyResult<String> {
 /// Write one line as it would be in a file.
 #[pyfunction]
 fn line_to_str(line: &Bound<'_, PyAny>) -> PyResult<String> {
-    Ok(read_line(&LineTypes::load(line.py())?, line)?.to_string())
+    Ok(read_line(LineTypes::load(line.py())?, line)?.to_string())
 }
 
 /// Write the lines as FASM text, sorted and unique when ``canonical``.
@@ -91,12 +91,12 @@ fn lines_to_str(lines: &Bound<'_, PyAny>, canonical: bool) -> PyResult<String> {
     for line in lines.try_iter()? {
         let line = line?;
         if !canonical {
-            read.push(read_line(&types, &line)?);
+            read.push(read_line(types, &line)?);
             continue;
         }
         let set_feature = line.get_item(0)?;
         if !set_feature.is_none() {
-            let set_feature = read_feature(&types, &set_feature)?.any_format();
+            let set_feature = read_feature(types, &set_feature)?.any_format();
             read.push(Line::from(set_feature));
         }
     }

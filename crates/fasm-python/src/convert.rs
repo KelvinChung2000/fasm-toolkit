@@ -5,79 +5,86 @@ use pyo3::exceptions::PyTypeError;
 use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
-use pyo3::types::PyTuple;
+use pyo3::types::{PyString, PyTuple};
 
-/// The Python line classes, which are tuples, and the members of `ValueFormat`.
-pub struct LineTypes<'py> {
-    new_tuple: Bound<'py, PyAny>,
-    line: Bound<'py, PyAny>,
-    feature: Bound<'py, PyAny>,
-    annotation: Bound<'py, PyAny>,
-    formats: [(ValueFormat, Bound<'py, PyAny>); 5],
+pub fn unexpected(source: &Bound<'_, PyAny>, wanted: &str) -> PyErr {
+    PyTypeError::new_err(format!("{source:?} is not {wanted}"))
 }
 
-struct LoadedTypes {
+/// The members of a Python enum, each with the Rust value for it.
+pub struct Members<T>(Vec<(T, Py<PyAny>)>);
+
+impl<T: Copy + PartialEq> Members<T> {
+    pub fn load<'py, const N: usize>(
+        class: &Bound<'py, PyAny>,
+        names: [(T, &Bound<'py, PyString>); N],
+    ) -> PyResult<Self> {
+        let members = (names.into_iter())
+            .map(|(value, name)| Ok((value, class.getattr(name)?.unbind())))
+            .collect::<PyResult<_>>()?;
+        Ok(Self(members))
+    }
+
+    pub fn member<'py>(&self, py: Python<'py>, value: T) -> &Bound<'py, PyAny> {
+        let (_, member) = (self.0.iter())
+            .find(|(known, _)| *known == value)
+            .expect("every value has a member");
+        member.bind(py)
+    }
+
+    pub fn find(&self, source: &Bound<'_, PyAny>) -> Option<T> {
+        (self.0.iter()).find_map(|(value, member)| member.is(source).then_some(*value))
+    }
+
+    pub fn read(&self, source: &Bound<'_, PyAny>, wanted: &str) -> PyResult<T> {
+        self.find(source).ok_or_else(|| unexpected(source, wanted))
+    }
+}
+
+/// The Python line classes, which are tuples, and the members of `ValueFormat`.
+pub struct LineTypes {
     new_tuple: Py<PyAny>,
     line: Py<PyAny>,
     feature: Py<PyAny>,
     annotation: Py<PyAny>,
-    formats: [(ValueFormat, Py<PyAny>); 5],
+    pub formats: Members<ValueFormat>,
 }
 
-impl LoadedTypes {
-    fn load(py: Python<'_>) -> PyResult<Self> {
-        let model = py.import("fasm_toolkit.model")?;
-        let format = model.getattr("ValueFormat")?;
-        let member = |name| PyResult::Ok(format.getattr(name)?.unbind());
-        Ok(Self {
-            new_tuple: py.get_type::<PyTuple>().getattr("__new__")?.unbind(),
-            line: model.getattr("FasmLine")?.unbind(),
-            feature: model.getattr("FasmFeature")?.unbind(),
-            annotation: model.getattr("Annotation")?.unbind(),
-            formats: [
-                (ValueFormat::Plain, member("PLAIN")?),
-                (ValueFormat::Decimal, member("VERILOG_DECIMAL")?),
-                (ValueFormat::Hex, member("VERILOG_HEX")?),
-                (ValueFormat::Binary, member("VERILOG_BINARY")?),
-                (ValueFormat::Octal, member("VERILOG_OCTAL")?),
-            ],
-        })
-    }
-}
-
-impl<'py> LineTypes<'py> {
+impl LineTypes {
     /// Looks the classes up once per process, because callers convert one line per call.
-    pub fn load(py: Python<'py>) -> PyResult<Self> {
-        static LOADED: PyOnceLock<LoadedTypes> = PyOnceLock::new();
-        let loaded = LOADED.get_or_try_init(py, || LoadedTypes::load(py))?;
-        Ok(Self {
-            new_tuple: loaded.new_tuple.bind(py).clone(),
-            line: loaded.line.bind(py).clone(),
-            feature: loaded.feature.bind(py).clone(),
-            annotation: loaded.annotation.bind(py).clone(),
-            formats: loaded
-                .formats
-                .each_ref()
-                .map(|(format, member)| (*format, member.bind(py).clone())),
+    pub fn load(py: Python<'_>) -> PyResult<&'static Self> {
+        static LOADED: PyOnceLock<LineTypes> = PyOnceLock::new();
+        LOADED.get_or_try_init(py, || {
+            let model = py.import("fasm_toolkit.model")?;
+            Ok(Self {
+                new_tuple: py.get_type::<PyTuple>().getattr("__new__")?.unbind(),
+                line: model.getattr("FasmLine")?.unbind(),
+                feature: model.getattr("FasmFeature")?.unbind(),
+                annotation: model.getattr("Annotation")?.unbind(),
+                formats: Members::load(
+                    &model.getattr("ValueFormat")?,
+                    [
+                        (ValueFormat::Plain, intern!(py, "PLAIN")),
+                        (ValueFormat::Decimal, intern!(py, "VERILOG_DECIMAL")),
+                        (ValueFormat::Hex, intern!(py, "VERILOG_HEX")),
+                        (ValueFormat::Binary, intern!(py, "VERILOG_BINARY")),
+                        (ValueFormat::Octal, intern!(py, "VERILOG_OCTAL")),
+                    ],
+                )?,
+            })
         })
     }
 
-    pub fn read_format(&self, member: &Bound<'py, PyAny>) -> PyResult<ValueFormat> {
-        self.formats
-            .iter()
-            .find(|(_, known)| known.is(member))
-            .map(|(format, _)| *format)
+    pub fn read_format(&self, member: &Bound<'_, PyAny>) -> PyResult<ValueFormat> {
+        (self.formats.find(member))
             .ok_or_else(|| PyTypeError::new_err(format!("{member} is not a ValueFormat")))
     }
 
-    pub fn format_member(&self, format: ValueFormat) -> &Bound<'py, PyAny> {
-        self.formats
-            .iter()
-            .find_map(|(known, member)| (*known == format).then_some(member))
-            .expect("every format has a member")
-    }
-
-    pub fn set_feature(&self, set_feature: &SetFeature) -> PyResult<Bound<'py, PyAny>> {
+    pub fn set_feature<'py>(
+        &self,
+        py: Python<'py>,
+        set_feature: &SetFeature,
+    ) -> PyResult<Bound<'py, PyAny>> {
         let address = set_feature.address();
         let value = set_feature.value();
         let fields = (
@@ -85,35 +92,34 @@ impl<'py> LineTypes<'py> {
             address.map(Address::low),
             address.and_then(Address::high),
             value.map_or_else(|| BigUint::from(1u8), |value| value.bits.clone()),
-            value.map(|value| self.format_member(value.format)),
+            value.map(|value| self.formats.member(py, value.format)),
         );
-        self.new_tuple.call1((&self.feature, fields))
+        self.new_tuple.bind(py).call1((&self.feature, fields))
     }
 
-    fn annotation(&self, annotation: &Annotation) -> PyResult<Bound<'py, PyAny>> {
-        let fields = (annotation.name(), annotation.escaped());
-        self.new_tuple.call1((&self.annotation, fields))
-    }
-
-    pub fn annotations(&self, annotations: &[Annotation]) -> PyResult<Bound<'py, PyTuple>> {
-        let annotations: Vec<_> = annotations
-            .iter()
-            .map(|annotation| self.annotation(annotation))
+    pub fn annotations<'py>(
+        &self,
+        py: Python<'py>,
+        annotations: &[Annotation],
+    ) -> PyResult<Bound<'py, PyTuple>> {
+        let annotations: Vec<_> = (annotations.iter())
+            .map(|annotation| {
+                let fields = (annotation.name(), annotation.escaped());
+                self.new_tuple.bind(py).call1((&self.annotation, fields))
+            })
             .collect::<PyResult<_>>()?;
-        PyTuple::new(self.line.py(), annotations)
+        PyTuple::new(py, annotations)
     }
 
-    pub fn line(&self, line: &Line) -> PyResult<Bound<'py, PyAny>> {
-        let set_feature = line
-            .set_feature
-            .as_ref()
-            .map(|set_feature| self.set_feature(set_feature))
+    pub fn line<'py>(&self, py: Python<'py>, line: &Line) -> PyResult<Bound<'py, PyAny>> {
+        let set_feature = (line.set_feature.as_ref())
+            .map(|set_feature| self.set_feature(py, set_feature))
             .transpose()?;
         let annotations = (!line.annotations.is_empty())
-            .then(|| self.annotations(&line.annotations))
+            .then(|| self.annotations(py, &line.annotations))
             .transpose()?;
         let fields = (set_feature, annotations, line.comment.as_deref());
-        self.new_tuple.call1((&self.line, fields))
+        self.new_tuple.bind(py).call1((&self.line, fields))
     }
 }
 
@@ -149,7 +155,7 @@ impl FeatureParts {
 }
 
 fn read_parts<'py>(
-    types: &LineTypes<'py>,
+    types: &LineTypes,
     source: &Bound<'py, PyAny>,
 ) -> PyResult<Option<FeatureParts>> {
     type Parts<'py> = (
@@ -185,10 +191,7 @@ fn read_parts<'py>(
 }
 
 /// Reads a `FasmFeature`. Its own `checked_width` reports a malformed one.
-pub fn read_feature<'py>(
-    types: &LineTypes<'py>,
-    source: &Bound<'py, PyAny>,
-) -> PyResult<FeatureParts> {
+pub fn read_feature(types: &LineTypes, source: &Bound<'_, PyAny>) -> PyResult<FeatureParts> {
     let read = read_parts(types, source);
     if let Ok(Some(parts)) = read {
         return Ok(parts);
@@ -210,7 +213,7 @@ pub fn read_annotations(annotations: Vec<(String, String)>) -> PyResult<Vec<Anno
 }
 
 /// Reads a `FasmLine` to write it.
-pub fn read_line<'py>(types: &LineTypes<'py>, source: &Bound<'py, PyAny>) -> PyResult<Line> {
+pub fn read_line<'py>(types: &LineTypes, source: &Bound<'py, PyAny>) -> PyResult<Line> {
     type Parts<'py> = (
         Option<Bound<'py, PyAny>>,
         Option<Vec<(String, String)>>,

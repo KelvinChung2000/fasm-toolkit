@@ -1,20 +1,21 @@
 use crate::FasmValidationError;
-use crate::convert::{LineTypes, read_annotations, read_line};
+use crate::convert::{LineTypes, Members, read_annotations, read_line, unexpected};
 use fasm::{
     Call, CallId, Constant, Design, Expression, FileId, Header, Hop, Instance, InstanceStatement,
     Item, LineStatement, Link, Lut, Net, NetStatement, NetStatementKind, Number, Pin, PipName,
     Prohibit, ProhibitKind, Route, RouteStart, Setting, SettingValue, Span, Step, Value, Version,
     WireName,
 };
-use pyo3::exceptions::{PyTypeError, PyValueError};
+use pyo3::exceptions::PyValueError;
 use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyString, PyTuple};
 use std::cell::Cell;
 
-/// The Python FASM++ classes and the members of `Version` and `Constant`.
+/// The Python FASM++ classes and the members of `Version`, `Constant` and `Link`.
 pub struct DesignTypes<'py> {
-    pub lines: LineTypes<'py>,
+    py: Python<'py>,
+    pub lines: &'static LineTypes,
     header: Bound<'py, PyAny>,
     instance: Bound<'py, PyAny>,
     setting: Bound<'py, PyAny>,
@@ -40,11 +41,9 @@ pub struct DesignTypes<'py> {
     hop: Bound<'py, PyAny>,
     call: Bound<'py, PyAny>,
     design: Bound<'py, PyAny>,
-    versions: [(Version, Bound<'py, PyAny>); 2],
-    gnd: Bound<'py, PyAny>,
-    vcc: Bound<'py, PyAny>,
-    path_link: Bound<'py, PyAny>,
-    gap_link: Bound<'py, PyAny>,
+    pub versions: Members<Version>,
+    pub constants: Members<Constant>,
+    links: Members<Link>,
     /// The number of calls that the design has so far, while it is read.
     calls: Cell<usize>,
 }
@@ -63,18 +62,12 @@ fn place_of(span: &Option<Span>) -> (Option<u32>, u32, Option<usize>) {
     }
 }
 
-pub fn unexpected(source: &Bound<'_, PyAny>, wanted: &str) -> PyErr {
-    PyTypeError::new_err(format!("{source:?} is not {wanted}"))
-}
-
 impl<'py> DesignTypes<'py> {
     pub fn load(py: Python<'py>) -> PyResult<Self> {
         let design = py.import(intern!(py, "fasm_toolkit.design"))?;
         let device = py.import(intern!(py, "fasm_toolkit.device"))?;
-        let constant = device.getattr(intern!(py, "Constant"))?;
-        let version = design.getattr(intern!(py, "Version"))?;
-        let link = design.getattr(intern!(py, "Link"))?;
         Ok(Self {
+            py,
             lines: LineTypes::load(py)?,
             header: design.getattr(intern!(py, "Header"))?,
             instance: design.getattr(intern!(py, "Instance"))?,
@@ -101,29 +94,29 @@ impl<'py> DesignTypes<'py> {
             hop: design.getattr(intern!(py, "Hop"))?,
             call: design.getattr(intern!(py, "Call"))?,
             design: design.getattr(intern!(py, "Design"))?,
-            versions: [
-                (Version::V1, version.getattr(intern!(py, "V1"))?),
-                (Version::V2, version.getattr(intern!(py, "V2"))?),
-            ],
-            gnd: constant.getattr(intern!(py, "GND"))?,
-            vcc: constant.getattr(intern!(py, "VCC"))?,
-            path_link: link.getattr(intern!(py, "PATH"))?,
-            gap_link: link.getattr(intern!(py, "GAP"))?,
+            versions: Members::load(
+                &design.getattr(intern!(py, "Version"))?,
+                [
+                    (Version::V1, intern!(py, "V1")),
+                    (Version::V2, intern!(py, "V2")),
+                ],
+            )?,
+            constants: Members::load(
+                &device.getattr(intern!(py, "Constant"))?,
+                [
+                    (Constant::Gnd, intern!(py, "GND")),
+                    (Constant::Vcc, intern!(py, "VCC")),
+                ],
+            )?,
+            links: Members::load(
+                &design.getattr(intern!(py, "Link"))?,
+                [
+                    (Link::Path, intern!(py, "PATH")),
+                    (Link::Gap, intern!(py, "GAP")),
+                ],
+            )?,
             calls: Cell::new(0),
         })
-    }
-
-    pub fn constant(&self, constant: Constant) -> &Bound<'py, PyAny> {
-        match constant {
-            Constant::Gnd => &self.gnd,
-            Constant::Vcc => &self.vcc,
-        }
-    }
-
-    pub fn version(&self, version: Version) -> &Bound<'py, PyAny> {
-        (self.versions.iter())
-            .find_map(|(known, member)| (*known == version).then_some(member))
-            .expect("every version has a member")
     }
 
     fn tuple<T>(
@@ -132,14 +125,14 @@ impl<'py> DesignTypes<'py> {
         convert: impl Fn(&T) -> PyResult<Bound<'py, PyAny>>,
     ) -> PyResult<Bound<'py, PyTuple>> {
         let parts: Vec<_> = parts.iter().map(convert).collect::<PyResult<_>>()?;
-        PyTuple::new(self.design.py(), parts)
+        PyTuple::new(self.py, parts)
     }
 
     pub fn design(&self, design: &Design) -> PyResult<Bound<'py, PyAny>> {
         let header = design.header.as_ref();
         let header = header.map(|header| self.header(header)).transpose()?;
         let items = self.tuple(&design.items, |item| self.item(item))?;
-        let files = PyTuple::new(self.design.py(), &design.files)?;
+        let files = PyTuple::new(self.py, &design.files)?;
         let calls = self.tuple(&design.calls, |Call { text, span }| {
             let (line, file, call) = place_of(span);
             self.call.call1((text, line, file, call))
@@ -149,7 +142,7 @@ impl<'py> DesignTypes<'py> {
 
     fn header(&self, header: &Header) -> PyResult<Bound<'py, PyAny>> {
         self.header.call1((
-            self.version(header.version),
+            self.versions.member(self.py, header.version),
             &header.name,
             &header.part,
             &header.version_comment,
@@ -159,12 +152,12 @@ impl<'py> DesignTypes<'py> {
 
     fn item(&self, item: &Item) -> PyResult<Bound<'py, PyAny>> {
         match item {
-            Item::Line(statement) => self.lines.line(&statement.line),
+            Item::Line(statement) => self.lines.line(self.py, &statement.line),
             Item::Instance(instance) => self.instance(instance),
             Item::Net(net) => self.net(net),
             Item::Prohibit(prohibit) => {
                 let kind = match &prohibit.kind {
-                    ProhibitKind::Bel(bel) => PyString::new(self.prohibit.py(), bel).into_any(),
+                    ProhibitKind::Bel(bel) => PyString::new(self.py, bel).into_any(),
                     ProhibitKind::Wire(wire) => self.wire_name(wire)?,
                     ProhibitKind::Pip(pip) => self.pip_name(pip)?,
                     ProhibitKind::Region { from, to } => self.region.call1((from, to))?,
@@ -185,7 +178,7 @@ impl<'py> DesignTypes<'py> {
 
     fn instance(&self, instance: &Instance) -> PyResult<Bound<'py, PyAny>> {
         let statements = self.tuple(&instance.statements, |statement| match statement {
-            InstanceStatement::Line(statement) => self.lines.line(&statement.line),
+            InstanceStatement::Line(statement) => self.lines.line(self.py, &statement.line),
             InstanceStatement::Setting(setting) => self.setting(setting),
             InstanceStatement::Lut(lut) => {
                 let function = self.expression(&lut.function)?;
@@ -194,7 +187,7 @@ impl<'py> DesignTypes<'py> {
                     &lut.name,
                     &lut.output,
                     function,
-                    self.lines.annotations(&lut.annotations)?,
+                    self.lines.annotations(self.py, &lut.annotations)?,
                     &lut.comment,
                     line,
                     file,
@@ -218,10 +211,10 @@ impl<'py> DesignTypes<'py> {
 
     fn setting(&self, setting: &Setting) -> PyResult<Bound<'py, PyAny>> {
         let value = match &setting.value {
-            SettingValue::Option(option) => PyString::new(self.setting.py(), option).into_any(),
+            SettingValue::Option(option) => PyString::new(self.py, option).into_any(),
             SettingValue::Number(number) => {
                 let value = number.value();
-                let format = self.lines.format_member(value.format);
+                let format = self.lines.formats.member(self.py, value.format);
                 self.number.call1((&value.bits, format, number.width()))?
             }
         };
@@ -229,7 +222,7 @@ impl<'py> DesignTypes<'py> {
         self.setting.call1((
             &setting.name,
             value,
-            self.lines.annotations(&setting.annotations)?,
+            self.lines.annotations(self.py, &setting.annotations)?,
             &setting.comment,
             line,
             file,
@@ -238,12 +231,11 @@ impl<'py> DesignTypes<'py> {
     }
 
     fn expression(&self, function: &Expression) -> PyResult<Bound<'py, PyAny>> {
-        let py = self.input.py();
         let mut built = Vec::new();
         for part in function.postorder() {
             let mut operand = || built.pop().expect("the operands come first");
             let part = match part {
-                Expression::Constant(value) => PyBool::new(py, *value).to_owned().into_any(),
+                Expression::Constant(value) => PyBool::new(self.py, *value).to_owned().into_any(),
                 Expression::Input(name) => self.input.call1((name,))?,
                 Expression::Not(_) => self.not.call1((operand(),))?,
                 Expression::And(..) | Expression::Xor(..) | Expression::Or(..) => {
@@ -272,7 +264,7 @@ impl<'py> DesignTypes<'py> {
         let (line, file, call) = place_of(&net.span);
         self.net.call1((
             &net.name,
-            net.constant.map(|constant| self.constant(constant)),
+            (net.constant).map(|constant| self.constants.member(self.py, constant)),
             statements,
             &net.comment,
             &net.closing_comment,
@@ -291,7 +283,9 @@ impl<'py> DesignTypes<'py> {
                 let start = match &route.start {
                     RouteStart::Pin(pin) => self.pin(pin)?,
                     RouteStart::Wire(wire) => self.wire_name(wire)?,
-                    RouteStart::Constant(constant) => self.constant(*constant).clone(),
+                    RouteStart::Constant(constant) => {
+                        self.constants.member(self.py, *constant).clone()
+                    }
                 };
                 let hops = self.tuple(&route.hops, |Hop { link, step }| {
                     let step = match step {
@@ -301,7 +295,7 @@ impl<'py> DesignTypes<'py> {
                             self.through.call1((site, entry, exit))?
                         }
                     };
-                    self.hop.call1((step, self.link(*link)))
+                    self.hop.call1((step, self.links.member(self.py, *link)))
                 })?;
                 self.route.call1((start, hops))
             }
@@ -310,13 +304,6 @@ impl<'py> DesignTypes<'py> {
 
     fn pin(&self, pin: &Pin) -> PyResult<Bound<'py, PyAny>> {
         self.pin.call1((&pin.instance, &pin.name))
-    }
-
-    fn link(&self, link: Link) -> &Bound<'py, PyAny> {
-        match link {
-            Link::Path => &self.path_link,
-            Link::Gap => &self.gap_link,
-        }
     }
 
     pub fn read_design(&self, source: &Bound<'py, PyAny>) -> PyResult<Design> {
@@ -339,10 +326,8 @@ impl<'py> DesignTypes<'py> {
         })
     }
 
-    pub fn read_version(&self, member: &Bound<'py, PyAny>) -> PyResult<Version> {
-        (self.versions.iter())
-            .find_map(|(version, known)| known.is(member).then_some(*version))
-            .ok_or_else(|| unexpected(member, "a Version"))
+    pub fn read_version(&self, source: &Bound<'py, PyAny>) -> PyResult<Version> {
+        self.versions.read(source, "a Version")
     }
 
     fn read_header(&self, source: &Bound<'py, PyAny>) -> PyResult<Header> {
@@ -414,7 +399,7 @@ impl<'py> DesignTypes<'py> {
     }
 
     fn read_line_statement(&self, source: &Bound<'py, PyAny>) -> PyResult<LineStatement> {
-        read_line(&self.lines, source).map(LineStatement::from)
+        read_line(self.lines, source).map(LineStatement::from)
     }
 
     fn read_instance(&self, source: &Bound<'py, PyAny>) -> PyResult<Instance> {
@@ -535,21 +520,12 @@ impl<'py> DesignTypes<'py> {
         Err(unexpected(source, "an expression"))
     }
 
-    fn read_constant(&self, source: &Bound<'py, PyAny>) -> Option<Constant> {
-        [Constant::Gnd, Constant::Vcc]
-            .into_iter()
-            .find(|&constant| self.constant(constant).is(source))
-    }
-
     fn read_net(&self, source: &Bound<'py, PyAny>) -> PyResult<Net> {
         let py = source.py();
         let constant: Option<Bound<'py, PyAny>> =
             source.getattr(intern!(py, "constant"))?.extract()?;
         let constant = constant
-            .map(|member| {
-                self.read_constant(&member)
-                    .ok_or_else(|| unexpected(&member, "a Constant"))
-            })
+            .map(|member| self.constants.read(&member, "a Constant"))
             .transpose()?;
         Ok(Net {
             name: source.getattr(intern!(py, "name"))?.extract()?,
@@ -597,7 +573,7 @@ impl<'py> DesignTypes<'py> {
     }
 
     fn read_route_start(&self, source: &Bound<'py, PyAny>) -> PyResult<RouteStart> {
-        if let Some(constant) = self.read_constant(source) {
+        if let Some(constant) = self.constants.find(source) {
             return Ok(RouteStart::Constant(constant));
         }
         if source.is_instance(&self.pin)? {
@@ -611,10 +587,8 @@ impl<'py> DesignTypes<'py> {
 
     fn read_hop(&self, source: &Bound<'py, PyAny>) -> PyResult<Hop> {
         let py = source.py();
-        let member = source.getattr(intern!(py, "link"))?;
-        let link = ([Link::Path, Link::Gap].into_iter())
-            .find(|&link| self.link(link).is(&member))
-            .ok_or_else(|| unexpected(&member, "a Link"))?;
+        let link = source.getattr(intern!(py, "link"))?;
+        let link = self.links.read(&link, "a Link")?;
         let step = self.read_step(&source.getattr(intern!(py, "step"))?)?;
         Ok(Hop { link, step })
     }
