@@ -1,0 +1,339 @@
+use super::library::LibraryFunction;
+use super::scopes::{Group, Scope};
+use crate::device::PinId;
+use crate::{Device, PipId, SiteId, TileId, WireId};
+use fasm::language::{Function, Macro, Type};
+use fasm::{Number, SettingValue};
+use std::fmt::{self, Display, Formatter};
+use std::ops::{Range, RangeInclusive};
+use std::rc::Rc;
+
+/// The place of an imported file, under one name, in the files that a program evaluates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) struct ModuleId(pub(super) usize);
+
+/// The number of a statement with paths, counted in the order of the evaluation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) struct NetId(pub(super) usize);
+
+/// A value of a program. The last three only occur inside an expression.
+#[derive(Debug, Clone)]
+pub(super) enum Value<'a> {
+    Int(i64),
+    Bool(bool),
+    Str(Rc<str>),
+    /// A FASM value, such as `16'hFF`.
+    Number(&'a Number),
+    Loc(TileId),
+    Bel(SiteId),
+    Wire(WireId),
+    Pip(PipId),
+    Pin(PinId),
+    Net(NetId),
+    Macro(Rc<MacroValue<'a>>),
+    Instance(Rc<Instance<'a>>),
+    List(Rc<List<'a>>),
+    Group(Rc<Group<'a>>),
+    Function(Callable<'a>),
+    Import(ModuleId),
+}
+
+/// A macro and its `< >` arguments, if it has them already.
+#[derive(Debug)]
+pub(super) struct MacroValue<'a> {
+    pub(super) source: &'a Macro,
+    pub(super) module: ModuleId,
+    pub(super) generics: Option<Vec<Value<'a>>>,
+    pub(super) depth: u32,
+}
+
+/// What a call of a macro gives.
+#[derive(Debug)]
+pub(super) struct Instance<'a> {
+    pub(super) name: Rc<str>,
+    pub(super) names: Scope<'a>,
+    pub(super) depth: u32,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Callable<'a> {
+    Library(&'static LibraryFunction),
+    Program {
+        source: &'a Function,
+        module: ModuleId,
+    },
+}
+
+#[derive(Debug)]
+pub(super) enum List<'a> {
+    Range(Range<i64>),
+    Items { values: Vec<Value<'a>>, depth: u32 },
+    Region(Region),
+}
+
+/// The parts of one kind, or of every kind, in the tiles between two corners.
+#[derive(Debug, Clone)]
+pub(super) struct Region {
+    pub(super) corners: [TileId; 2],
+    pub(super) part: Option<Kind>,
+}
+
+/// The type of a value or of a parameter of the library.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Int,
+    Bool,
+    Str,
+    Number,
+    Loc,
+    Bel,
+    Wire,
+    Pip,
+    Pin,
+    Net,
+    Macro,
+    Instance,
+    /// A list of items of these types.
+    List(&'static [Kind]),
+}
+
+/// The types of the parts of a tile.
+pub(super) const PARTS: &[Kind] = &[Kind::Bel, Kind::Wire, Kind::Pip];
+
+/// `Loc | Bel`, for types that a parameter of the library accepts.
+pub(super) struct AnyOf(pub(super) &'static [Kind]);
+
+impl Display for AnyOf {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        for (index, kind) in self.0.iter().enumerate() {
+            if index > 0 {
+                f.write_str(" | ")?;
+            }
+            kind.fmt(f)?;
+        }
+        Ok(())
+    }
+}
+
+impl Display for Kind {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Int => "Int",
+            Self::Bool => "Bool",
+            Self::Str => "Str",
+            Self::Number => "FASM value",
+            Self::Loc => "Loc",
+            Self::Bel => "Bel",
+            Self::Wire => "Wire",
+            Self::Pip => "Pip",
+            Self::Pin => "Pin",
+            Self::Net => "Net",
+            Self::Macro => "Macro",
+            Self::Instance => "Instance",
+            Self::List([]) => "List",
+            Self::List(items) => return write!(f, "List<{}>", AnyOf(items)),
+        })
+    }
+}
+
+/// The depth of a value that has `parts`.
+pub(super) fn depth_of(parts: &[Value<'_>]) -> u32 {
+    1 + parts.iter().map(Value::depth).max().unwrap_or(0)
+}
+
+impl<'a> From<Vec<Value<'a>>> for Value<'a> {
+    fn from(values: Vec<Value<'a>>) -> Self {
+        let depth = depth_of(&values);
+        Self::List(Rc::new(List::Items { values, depth }))
+    }
+}
+
+impl<'a> Value<'a> {
+    /// How many lists, instances and macro arguments are inside each other.
+    pub(super) fn depth(&self) -> u32 {
+        match self {
+            Self::List(list) => match &**list {
+                List::Items { depth, .. } => *depth,
+                List::Range(_) | List::Region(_) => 1,
+            },
+            Self::Macro(value) => value.depth,
+            Self::Instance(instance) => instance.depth,
+            Self::Group(group) => group.depth(),
+            _ => 0,
+        }
+    }
+
+    /// `None` for a value that only occurs inside an expression.
+    pub(super) fn kind(&self) -> Option<Kind> {
+        Some(match self {
+            Self::Int(_) => Kind::Int,
+            Self::Bool(_) => Kind::Bool,
+            Self::Str(_) => Kind::Str,
+            Self::Number(_) => Kind::Number,
+            Self::Loc(_) => Kind::Loc,
+            Self::Bel(_) => Kind::Bel,
+            Self::Wire(_) => Kind::Wire,
+            Self::Pip(_) => Kind::Pip,
+            Self::Pin(_) => Kind::Pin,
+            Self::Net(_) => Kind::Net,
+            Self::Macro(_) => Kind::Macro,
+            Self::Instance(_) => Kind::Instance,
+            Self::List(_) => Kind::List(&[]),
+            Self::Group(_) | Self::Function(_) | Self::Import(_) => return None,
+        })
+    }
+
+    pub(super) fn has_type(&self, expected: &Type, device: &'a Device) -> bool {
+        match (expected, self) {
+            (Type::Int, Self::Int(_))
+            | (Type::Bool, Self::Bool(_))
+            | (Type::Str, Self::Str(_))
+            | (Type::Loc, Self::Loc(_))
+            | (Type::Bel(None), Self::Bel(_))
+            | (Type::Wire, Self::Wire(_))
+            | (Type::Pip, Self::Pip(_))
+            | (Type::Pin, Self::Pin(_))
+            | (Type::Net, Self::Net(_))
+            | (Type::Macro, Self::Macro(_))
+            | (Type::Instance, Self::Instance(_)) => true,
+            (Type::Bel(Some(kind)), Self::Bel(site)) => device.site_type(*site) == kind.as_str(),
+            (Type::List(item), Self::List(list)) => list.holds(item, device),
+            _ => false,
+        }
+    }
+
+    /// Whether a parameter of the library with these types takes the value.
+    pub(super) fn fits(&self, kinds: &[Kind], device: &'a Device) -> bool {
+        kinds.iter().any(|kind| match (kind, self) {
+            (Kind::List([]), Self::List(_)) => true,
+            (Kind::List(items), Self::List(list)) => match &**list {
+                List::Region(Region { part: None, .. }) => {
+                    PARTS.iter().all(|part| items.contains(part))
+                }
+                _ => list.values(device).all(|value| value.fits(items, device)),
+            },
+            _ => self.kind() == Some(*kind),
+        })
+    }
+
+    /// The value and its type, for a fault.
+    pub(super) fn described(&self, device: &Device) -> String {
+        match self {
+            Self::Int(int) => format!("the Int {int}"),
+            Self::Bool(value) => format!("the Bool {value}"),
+            Self::Str(text) => format!("the Str {text:?}"),
+            Self::Number(number) => {
+                let number = SettingValue::Number((*number).clone());
+                format!("the FASM value {number}")
+            }
+            Self::Loc(tile) => format!("the Loc {}", device.tile_name(*tile)),
+            Self::Bel(site) => {
+                let (name, kind) = (device.site_name(*site), device.site_type(*site));
+                format!("the Bel<{kind}> {name}")
+            }
+            Self::Wire(wire) => format!("the Wire {}", device.wire_name(*wire)),
+            Self::Pip(pip) => {
+                format!("the Pip {}", device.pip_name(*pip).text(fasm::Version::V2))
+            }
+            Self::Pin(pin) => format!("the Pin {}", device.pin_text(*pin)),
+            Self::Net(_) => "a Net".to_owned(),
+            Self::Macro(value) => format!("the Macro {}", value.source.name.value),
+            Self::Instance(instance) => format!("the Instance {}", instance.name),
+            Self::List(_) | Self::Group(_) => "a List".to_owned(),
+            Self::Function(_) => "a function".to_owned(),
+            Self::Import(_) => "an imported file".to_owned(),
+        }
+    }
+
+    /// `None` for values that nothing compares.
+    pub(super) fn same(&self, other: &Self) -> Option<bool> {
+        Some(match (self, other) {
+            (Self::Int(left), Self::Int(right)) => left == right,
+            (Self::Bool(left), Self::Bool(right)) => left == right,
+            (Self::Str(left), Self::Str(right)) => left == right,
+            (Self::Number(left), Self::Number(right)) => left.value().bits == right.value().bits,
+            (Self::Loc(left), Self::Loc(right)) => left == right,
+            (Self::Bel(left), Self::Bel(right)) => left == right,
+            (Self::Wire(left), Self::Wire(right)) => left == right,
+            (Self::Pip(left), Self::Pip(right)) => left == right,
+            (Self::Pin(left), Self::Pin(right)) => left == right,
+            _ => return None,
+        })
+    }
+}
+
+impl<'a> List<'a> {
+    fn holds(&self, item: &Type, device: &'a Device) -> bool {
+        match self {
+            Self::Range(range) => *item == Type::Int || range.is_empty(),
+            Self::Items { values, .. } => values.iter().all(|value| value.has_type(item, device)),
+            Self::Region(region) => match (region.part, item) {
+                (Some(Kind::Bel), Type::Bel(None))
+                | (Some(Kind::Wire), Type::Wire)
+                | (Some(Kind::Pip), Type::Pip) => true,
+                _ => (region.values(device)).all(|value| value.has_type(item, device)),
+            },
+        }
+    }
+
+    pub(super) fn len(&self, device: &'a Device) -> u64 {
+        match self {
+            Self::Range(range) => range.end.saturating_sub(range.start).max(0).unsigned_abs(),
+            Self::Items { values, .. } => values.len() as u64,
+            Self::Region(region) => region.values(device).count() as u64,
+        }
+    }
+
+    pub(super) fn item(&self, index: u64, device: &'a Device) -> Option<Value<'a>> {
+        let place = usize::try_from(index).ok()?;
+        match self {
+            Self::Range(range) => {
+                (index < self.len(device)).then(|| Value::Int(range.start + index as i64))
+            }
+            Self::Items { values, .. } => values.get(place).cloned(),
+            Self::Region(region) => region.values(device).nth(place),
+        }
+    }
+
+    pub(super) fn values<'l>(
+        &'l self,
+        device: &'a Device,
+    ) -> Box<dyn Iterator<Item = Value<'a>> + 'l>
+    where
+        'a: 'l,
+    {
+        match self {
+            Self::Range(range) => Box::new(range.clone().map(Value::Int)),
+            Self::Items { values, .. } => Box::new(values.iter().cloned()),
+            Self::Region(region) => Box::new(region.values(device)),
+        }
+    }
+}
+
+impl Region {
+    fn sides(&self, device: &Device) -> [RangeInclusive<i32>; 2] {
+        let [(column, row), (last_column, last_row)] =
+            self.corners.map(|tile| device.grid_place(tile));
+        let between = |one: i32, other: i32| one.min(other)..=one.max(other);
+        [between(column, last_column), between(row, last_row)]
+    }
+
+    pub(super) fn values<'a>(
+        &self,
+        device: &'a Device,
+    ) -> impl Iterator<Item = Value<'a>> + use<'a> {
+        let part = self.part;
+        let has = move |kind| part.is_none_or(|part| part == kind);
+        let [columns, rows] = self.sides(device);
+        rows.flat_map(move |row| columns.clone().map(move |column| (column, row)))
+            .filter_map(|(column, row)| device.tile_at(column, row))
+            .flat_map(move |tile| {
+                let bels = has(Kind::Bel).then(|| device.sites_in(tile).map(Value::Bel));
+                let wires = has(Kind::Wire).then(|| device.wires_in(tile).map(Value::Wire));
+                let pips = has(Kind::Pip).then(|| device.pips_in(tile).map(Value::Pip));
+                (bels.into_iter().flatten())
+                    .chain(wires.into_iter().flatten())
+                    .chain(pips.into_iter().flatten())
+            })
+    }
+}

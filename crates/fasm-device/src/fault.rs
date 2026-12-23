@@ -1,3 +1,5 @@
+use crate::evaluate::ProgramFault;
+use crate::reserve::Keeper;
 use crate::{DeviceError, Repr};
 use fasm::{
     Design, Direction, FileId, Pin, PipName, PlacedCopy, SettingValue, Span, Step, Version,
@@ -64,6 +66,11 @@ pub enum Obstacle {
     },
     Reserved {
         wire: WireName,
+        keeper: Keeper,
+        place: Option<Location>,
+    },
+    ProhibitedPip {
+        pip: PipName,
         place: Option<Location>,
     },
     UsedSite {
@@ -72,6 +79,7 @@ pub enum Obstacle {
     },
     ReservedSite {
         site: String,
+        keeper: Keeper,
         place: Option<Location>,
     },
     /// Another feature gives a bit of the PIP another value.
@@ -101,15 +109,23 @@ impl Display for Obstacle {
         match self {
             Self::Driven { wire, driver } => write!(f, "{driver} already drives wire {wire}"),
             Self::Needed { wire, net } => write!(f, "net {} needs wire {wire}", Repr(net)),
-            Self::Reserved { wire, place } => {
-                write!(f, "wire {wire} is reserved{}", located(place))
+            Self::Reserved {
+                wire,
+                keeper,
+                place,
+            } => write!(f, "wire {wire} is {}{}", keeper.state(), located(place)),
+            Self::ProhibitedPip { pip, place } => {
+                let pip = pip.text(Version::V2);
+                write!(f, "PIP {pip} is prohibited{}", located(place))
             }
             Self::UsedSite { site, holder } => {
                 write!(f, "site {site} already holds {}", Repr(holder))
             }
-            Self::ReservedSite { site, place } => {
-                write!(f, "site {site} is reserved{}", located(place))
-            }
+            Self::ReservedSite {
+                site,
+                keeper,
+                place,
+            } => write!(f, "site {site} is {}{}", keeper.state(), located(place)),
             Self::OtherBits { pip } => {
                 let pip = pip.text(Version::V2);
                 write!(f, "PIP {pip} disagrees with a bit that is already set")
@@ -280,7 +296,7 @@ fn written_line(span: &Span) -> Option<u32> {
     (span.line > 0).then_some(span.line)
 }
 
-fn located(place: &Option<Location>) -> String {
+pub(crate) fn located(place: &Option<Location>) -> String {
     (place.as_ref()).map_or_else(String::new, |place| format!(" on {place}"))
 }
 
@@ -583,6 +599,8 @@ pub enum Fault {
     WrongPart { design: String, parts: Vec<String> },
     #[error(transparent)]
     Device(#[from] DeviceError),
+    #[error(transparent)]
+    Program(#[from] ProgramFault),
     #[error("site {site} is a {actual}, not a {expected}")]
     WrongSiteType {
         site: String,
@@ -601,25 +619,40 @@ pub enum Fault {
     #[error("net {} is both `1'b0` and `1'b1`. Make two nets of it", Repr(.0))]
     TwoConstants(String),
     #[error(
-        "{user} uses site {site}, which is reserved{}. Choose another site, or change the \
-         `reserve`",
-        located(.place)
+        "{user} uses site {site}, which is {}{}. Choose another site, or change the `{}`",
+        .keeper.state(),
+        located(.place),
+        .keeper.keyword()
     )]
     ReservedSite {
         site: String,
         /// The instance, or the PIP that passes through the site.
         user: String,
+        keeper: Keeper,
         place: Option<Location>,
     },
     #[error(
-        "net {} uses wire {wire}, which is reserved{}. Choose another path, or change the \
-         `reserve`",
+        "net {} uses wire {wire}, which is {}{}. Choose another path, or change the `{}`",
         Repr(.net),
-        located(.place)
+        .keeper.state(),
+        located(.place),
+        .keeper.keyword()
     )]
     ReservedWire {
         net: String,
         wire: WireName,
+        keeper: Keeper,
+        place: Option<Location>,
+    },
+    #[error(
+        "net {} uses PIP {}, which is prohibited{}. Choose another path, or change the `prohibit`",
+        Repr(.net),
+        .pip.text(Version::V2),
+        located(.place)
+    )]
+    ProhibitedPip {
+        net: String,
+        pip: PipName,
         place: Option<Location>,
     },
     #[error(
@@ -849,6 +882,7 @@ impl Fault {
             Self::NoHeader => "no-header",
             Self::WrongPart { .. } => "wrong-part",
             Self::Device(error) => error.code(),
+            Self::Program(fault) => fault.code(),
             Self::WrongSiteType { .. } => "wrong-site-type",
             Self::PlacedTwice { .. } => "placed-twice",
             Self::SiteTaken { .. } => "site-taken",
@@ -856,6 +890,7 @@ impl Fault {
             Self::TwoConstants(_) => "two-constants",
             Self::ReservedSite { .. } => "reserved-site",
             Self::ReservedWire { .. } => "reserved-wire",
+            Self::ProhibitedPip { .. } => "prohibited-pip",
             Self::UnknownExceptWire { .. } => "unknown-except-wire",
             Self::UnknownNet(_) => "unknown-net",
             Self::NoPath { .. } => "no-path",
@@ -969,6 +1004,12 @@ impl From<Box<Fault>> for Fault {
 impl From<DeviceError> for Box<Fault> {
     fn from(error: DeviceError) -> Self {
         Box::new(error.into())
+    }
+}
+
+impl From<ProgramFault> for Box<Fault> {
+    fn from(fault: ProgramFault) -> Self {
+        Box::new(fault.into())
     }
 }
 

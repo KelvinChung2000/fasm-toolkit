@@ -53,7 +53,7 @@ pub fn upgrade(design: &Design, device: &Device) -> Result<Design, DesignError> 
                 let routed = routed.expect("a design without faults has every net");
                 Item::Net(upgrader.net(net, routed))
             }
-            Item::Reserve(reserve) => Item::Reserve(reserve.clone()),
+            Item::Reserve(_) | Item::Prohibit(_) => item.clone(),
             Item::Import(import) => Item::Import(Import {
                 span: None,
                 ..import.clone()
@@ -111,7 +111,11 @@ fn uses(design: &Design, device: &Device) -> FxHashMap<FeatureId, usize> {
                     count(&full(feature, site, device));
                 }
             }
-            Item::Net(_) | Item::Import(_) | Item::Macro(_) | Item::Reserve(_) => {}
+            Item::Net(_)
+            | Item::Import(_)
+            | Item::Macro(_)
+            | Item::Reserve(_)
+            | Item::Prohibit(_) => {}
         }
     }
     uses

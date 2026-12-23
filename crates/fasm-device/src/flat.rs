@@ -295,6 +295,10 @@ impl<'a> Flattener<'a, '_> {
                 self.has("reserve", reserve.span.as_ref());
                 None
             }
+            Item::Prohibit(prohibit) => {
+                self.has("prohibit(...)", prohibit.span.as_ref());
+                None
+            }
             Item::Import(_) | Item::Macro(_) => {
                 unreachable!("{ELABORATED}")
             }

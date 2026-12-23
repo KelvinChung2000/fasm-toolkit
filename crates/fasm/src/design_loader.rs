@@ -215,7 +215,7 @@ impl<F: Files> Loader<F> {
 fn add_prefix(item: &mut Item, prefix: &str) {
     let add = |name: &mut String| name.insert_str(0, prefix);
     match item {
-        Item::Line(_) | Item::Reserve(_) | Item::Import(_) => {}
+        Item::Line(_) | Item::Reserve(_) | Item::Prohibit(_) | Item::Import(_) => {}
         Item::Instance(instance) => add(&mut instance.name),
         Item::Net(net) => {
             add(&mut net.name);

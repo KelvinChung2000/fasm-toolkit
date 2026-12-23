@@ -340,9 +340,16 @@ pub enum ConfigStatement {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
     pub name: NonEmpty<Located<Name>>,
-    pub address: Option<Address>,
+    pub bits: Option<EntryBits>,
     pub value: Option<Expression>,
     pub annotations: Vec<Annotation>,
+}
+
+/// `[INDEX]` or `[HIGH:LOW]`
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EntryBits {
+    Index(Expression),
+    Range(Address),
 }
 
 /// A FASM feature with its full name.
@@ -540,6 +547,19 @@ impl From<Target> for Expression {
 }
 
 impl Feature {
+    /// Fails if `number` needs or declares more bits than `address` has.
+    pub fn new(
+        name: String,
+        address: Option<Address>,
+        number: Option<&Number>,
+        annotations: Vec<Annotation>,
+    ) -> Result<Self, ValidationError> {
+        Ok(Self {
+            set_feature: checked_feature(name, address, number)?,
+            annotations,
+        })
+    }
+
     /// The feature that `place` spells, such as `TILE.PIP.A` or `TILE.INIT[3]`, or `None` if it
     /// is not the name of a FASM feature. `range` is the `[HIGH:LOW]` after `place`.
     pub(super) fn spelled(
@@ -552,12 +572,7 @@ impl Feature {
         if bit.is_some() && range.is_some() {
             return None;
         }
-        Some(
-            checked_feature(name, bit.or(range), number).map(|set_feature| Self {
-                set_feature,
-                annotations,
-            }),
-        )
+        Some(Self::new(name, bit.or(range), number, annotations))
     }
 }
 
@@ -609,7 +624,7 @@ fn checked_feature(
 
 impl ExpressionKind {
     /// The number that a literal stands for in FASM.
-    pub(super) fn literal(&self) -> Option<Cow<'_, Number>> {
+    pub fn literal(&self) -> Option<Cow<'_, Number>> {
         match self {
             Self::Int(int) => {
                 let value = Value {
@@ -654,7 +669,7 @@ impl ConfigStatement {
     fn as_annotation(&self) -> Option<Annotation> {
         let Self::Entry(Entry {
             name,
-            address: None,
+            bits: None,
             value: Some(value),
             annotations,
         }) = self

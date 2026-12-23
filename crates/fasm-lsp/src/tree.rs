@@ -63,6 +63,7 @@ fn item_span(item: &Item) -> &Option<Span> {
         Item::Import(import) => &import.span,
         Item::Macro(source) => &source.span,
         Item::Reserve(reserve) => &reserve.span,
+        Item::Prohibit(prohibit) => &prohibit.span,
     }
 }
 
@@ -260,6 +261,7 @@ impl Tree {
             Item::Net(net) => self.in_net(net, byte),
             Item::Import(import) => (Statement::Import(import), &import.span),
             Item::Reserve(reserve) => (Statement::Words, &reserve.span),
+            Item::Prohibit(prohibit) => (Statement::Words, &prohibit.span),
             Item::Macro(source) => match find(&source.items, macro_item_span, byte) {
                 Some(MacroItem::Instance(instance)) => self.in_instance(instance, byte),
                 Some(MacroItem::Net(net)) => self.in_net(net, byte),

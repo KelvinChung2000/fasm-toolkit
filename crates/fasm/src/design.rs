@@ -436,6 +436,26 @@ pub enum ReserveKind {
     },
 }
 
+/// `prohibit(PLACE)`, a part of the device that no net and no instance of the design may use.
+#[derive(Debug, Clone)]
+pub struct Prohibit {
+    pub kind: ProhibitKind,
+    pub span: Option<Span>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum ProhibitKind {
+    Bel(String),
+    Wire(WireName),
+    /// The wires of the PIP stay free.
+    Pip(PipName),
+    /// The tiles between two corners.
+    Region {
+        from: String,
+        to: String,
+    },
+}
+
 /// Version 1 has only lines, instances and nets.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Item {
@@ -445,6 +465,7 @@ pub enum Item {
     Import(Import),
     Macro(Macro),
     Reserve(Reserve),
+    Prohibit(Prohibit),
 }
 
 /// A FASM++ file. A plain FASM file has no header and holds only lines.
@@ -565,6 +586,7 @@ equality_without_place! {
     Macro { name, anchor, comment, items, closing_comment } span;
     Comment { text } span;
     Reserve { kind, comment } span;
+    Prohibit { kind } span;
     Design { header, items } files copies;
     Imported { header, items, prefix } file;
 }

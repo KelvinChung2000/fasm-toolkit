@@ -1,126 +1,115 @@
 use crate::fault::Faults;
-use crate::{Device, DeviceError, Fault, NodeId, SiteId, TileId, WireId};
-use fasm::{Design, FileId, Item, Reserve, ReserveKind, Span, Version};
-use rustc_hash::FxHashSet;
+use crate::{Device, DeviceError, Fault, NodeId, PipId, SiteId, TileId, WireId};
+use fasm::{
+    Design, FileId, Item, Prohibit, ProhibitKind, Reserve, ReserveKind, Span, Version, WireName,
+};
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::ops::RangeInclusive;
 
-/// What a `reserve` statement keeps free.
-struct Area {
-    extent: Extent,
-    span: Option<Span>,
+/// The kind of statement that keeps a part of the device free.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Keeper {
+    Reserve,
+    Prohibit,
 }
 
-enum Extent {
-    Site(SiteId),
-    Node(NodeId),
-    Region {
-        columns: RangeInclusive<i32>,
-        rows: RangeInclusive<i32>,
-        /// Each wire that stays free, by the type of its tile and its place in it.
-        except: FxHashSet<(u32, i32)>,
-    },
+impl Keeper {
+    pub(crate) fn keyword(self) -> &'static str {
+        match self {
+            Self::Reserve => "reserve",
+            Self::Prohibit => "prohibit",
+        }
+    }
+
+    pub(crate) fn state(self) -> &'static str {
+        match self {
+            Self::Reserve => "reserved",
+            Self::Prohibit => "prohibited",
+        }
+    }
 }
 
-/// The nets and instances that a question about [`Reservations`] is for.
+/// A statement that keeps a part of the device free.
+#[derive(Debug, Clone)]
+pub(crate) struct Keep {
+    pub(crate) keeper: Keeper,
+    pub(crate) span: Option<Span>,
+}
+
+struct Region {
+    columns: RangeInclusive<i32>,
+    rows: RangeInclusive<i32>,
+    /// Each wire that stays free, by the type of its tile and its place in it.
+    except: FxHashSet<(u32, i32)>,
+}
+
+/// The nets and instances that a question about [`Reservations`] is for. A `prohibit` binds all
+/// of them.
 #[derive(Clone, Copy)]
 pub(crate) enum Bound {
-    /// Those of one file, which only the statements of that file bind.
+    /// Those of one file, which only the `reserve` statements of that file bind.
     File(FileId),
+    /// Those of a copy, which no `reserve` binds.
+    Copy,
     /// New ones, which every statement binds.
     New,
 }
 
-/// The parts of the device that the `reserve` statements of a design keep free. The nets
-/// outside a copy may use its `ports`.
+/// The parts of the device that the statements of a design keep free. The nets outside a copy
+/// may use its `ports`, even if they are reserved.
 #[derive(Default)]
 pub(crate) struct Reservations {
-    areas: Vec<Area>,
+    keeps: Vec<Keep>,
+    sites: FxHashMap<SiteId, Vec<usize>>,
+    nodes: FxHashMap<NodeId, Vec<usize>>,
+    pips: FxHashMap<PipId, Vec<usize>>,
+    regions: Vec<(usize, Region)>,
     ports: FxHashSet<NodeId>,
-}
-
-fn is_in_region(extent: &Extent, tile: TileId, device: &Device) -> bool {
-    let Extent::Region { columns, rows, .. } = extent else {
-        return false;
-    };
-    let (column, row) = device.grid_place(tile);
-    columns.contains(&column) && rows.contains(&row)
 }
 
 fn between(one: i32, other: i32) -> RangeInclusive<i32> {
     one.min(other)..=one.max(other)
 }
 
-impl Extent {
-    fn of(reserve: &Reserve, device: &Device, faults: &mut Faults<'_>) -> Option<Self> {
-        let span = reserve.span.as_ref();
-        match &reserve.kind {
-            ReserveKind::Site(name) => {
-                let site = device.site(name).map(Self::Site);
-                faults.reporting(span, site)
-            }
-            ReserveKind::Wire(name) => {
-                let wire = (device.tile(&name.tile)).and_then(|tile| device.wire(tile, &name.wire));
-                faults.reporting(span, wire.map(|wire| Self::Node(device.node(wire))))
-            }
-            ReserveKind::Region { from, to, except } => {
-                let corners = device
-                    .tile(from)
-                    .and_then(|from| Ok::<_, DeviceError>([from, device.tile(to)?]));
-                let corners = faults.reporting(span, corners)?;
-                let [(column, row), (last_column, last_row)] =
-                    corners.map(|tile| device.grid_place(tile));
-                let (columns, rows) = (between(column, last_column), between(row, last_row));
-                let mut types = FxHashSet::default();
-                let tiles: Vec<_> = (rows.clone())
-                    .flat_map(|row| columns.clone().map(move |column| (column, row)))
-                    .filter_map(|(column, row)| device.tile_at(column, row))
-                    .filter(|&tile| types.insert(device.tile_type_id(tile)))
-                    .collect();
-                let mut free = FxHashSet::default();
-                for name in except {
-                    let wires = tiles.iter().filter_map(|&tile| {
-                        let wire = device.wire(tile, name).ok()?;
-                        Some((device.tile_type_id(tile), wire.index()))
-                    });
-                    let wires: Vec<_> = wires.collect();
-                    if wires.is_empty() {
-                        let fault = Fault::UnknownExceptWire {
-                            wire: name.clone(),
-                            from: from.clone(),
-                            to: to.clone(),
-                        };
-                        faults.report(fault, span);
-                    }
-                    free.extend(wires);
-                }
-                Some(Self::Region {
-                    columns,
-                    rows,
-                    except: free,
-                })
-            }
-        }
+impl Region {
+    fn between(from: &str, to: &str, device: &Device) -> Result<Self, DeviceError> {
+        let [(column, row), (last_column, last_row)] =
+            [device.tile(from)?, device.tile(to)?].map(|tile| device.grid_place(tile));
+        Ok(Self {
+            columns: between(column, last_column),
+            rows: between(row, last_row),
+            except: FxHashSet::default(),
+        })
     }
 
-    /// The wire of `node` that is reserved, if there is one.
-    fn wire(&self, node: NodeId, device: &Device) -> Option<WireId> {
-        match self {
-            Self::Site(_) => None,
-            Self::Node(reserved) => (*reserved == node).then_some(node.0),
-            Self::Region { except, .. } => device.wires(node).into_iter().find(|&wire| {
-                let tile = device.tile_of(wire);
-                is_in_region(self, tile, device)
-                    && !except.contains(&(device.tile_type_id(tile), wire.index()))
-            }),
-        }
+    /// Lets the wires called `name` stay free. Returns whether a tile has one.
+    fn except(&mut self, name: &str, device: &Device) -> bool {
+        let mut types = FxHashSet::default();
+        let columns = &self.columns;
+        let tiles = (self.rows.clone())
+            .flat_map(|row| columns.clone().map(move |column| (column, row)))
+            .filter_map(|(column, row)| device.tile_at(column, row))
+            .filter(|&tile| types.insert(device.tile_type_id(tile)));
+        let wires: Vec<_> = tiles
+            .filter_map(|tile| Some((device.tile_type_id(tile), device.wire(tile, name).ok()?)))
+            .map(|(tile_type, wire)| (tile_type, wire.index()))
+            .collect();
+        self.except.extend(&wires);
+        !wires.is_empty()
     }
 
-    fn has_site(&self, site: SiteId, device: &Device) -> bool {
-        match self {
-            Self::Site(reserved) => *reserved == site,
-            Self::Node(_) => false,
-            Self::Region { .. } => is_in_region(self, device.site_place(site).0, device),
-        }
+    fn has(&self, tile: TileId, device: &Device) -> bool {
+        let (column, row) = device.grid_place(tile);
+        self.columns.contains(&column) && self.rows.contains(&row)
+    }
+
+    /// The first of `wires` that does not stay free.
+    fn wire(&self, wires: &[WireId], device: &Device) -> Option<WireId> {
+        (wires.iter().copied()).find(|&wire| {
+            let tile = device.tile_of(wire);
+            self.has(tile, device)
+                && !(self.except).contains(&(device.tile_type_id(tile), wire.index()))
+        })
     }
 }
 
@@ -131,38 +120,134 @@ impl Reservations {
         device: &Device,
         faults: &mut Faults<'_>,
     ) -> Self {
+        let mut read = Self::default();
         if design.version() == Version::V1 {
-            return Self::default();
+            return read;
         }
-        let reserves = design.items.iter().filter_map(|item| match item {
-            Item::Reserve(reserve) => Some(reserve),
-            _ => None,
-        });
-        let areas = reserves.filter_map(|reserve| {
-            Some(Area {
-                extent: Extent::of(reserve, device, faults)?,
-                span: reserve.span.clone(),
-            })
-        });
-        let areas: Vec<_> = areas.collect();
-        Self {
-            ports: match areas.is_empty() {
-                true => FxHashSet::default(),
-                false => ports.iter().map(|&wire| device.node(wire)).collect(),
-            },
-            areas,
+        for item in &design.items {
+            match item {
+                Item::Reserve(reserve) => read.reserve(reserve, device, faults),
+                Item::Prohibit(Prohibit { kind, span }) => {
+                    let added = read.prohibit(kind, span.as_ref(), device);
+                    faults.reporting(span.as_ref(), added);
+                }
+                _ => {}
+            }
         }
+        if !read.is_empty() {
+            read.ports = ports.iter().map(|&wire| device.node(wire)).collect();
+        }
+        read
+    }
+
+    fn keep(&mut self, keeper: Keeper, span: Option<&Span>) -> usize {
+        self.keeps.push(Keep {
+            keeper,
+            span: span.cloned(),
+        });
+        self.keeps.len() - 1
+    }
+
+    fn reserve(&mut self, reserve: &Reserve, device: &Device, faults: &mut Faults<'_>) {
+        let span = reserve.span.as_ref();
+        let keep = self.keep(Keeper::Reserve, span);
+        let added = match &reserve.kind {
+            ReserveKind::Site(name) => self.keep_site(name, keep, device),
+            ReserveKind::Wire(name) => self.keep_wire(name, keep, device),
+            ReserveKind::Region { from, to, except } => {
+                Region::between(from, to, device).map(|mut region| {
+                    for name in except {
+                        if !region.except(name, device) {
+                            let fault = Fault::UnknownExceptWire {
+                                wire: name.clone(),
+                                from: from.clone(),
+                                to: to.clone(),
+                            };
+                            faults.report(fault, span);
+                        }
+                    }
+                    self.regions.push((keep, region));
+                })
+            }
+        };
+        faults.reporting(span, added);
+    }
+
+    fn prohibit(
+        &mut self,
+        kind: &ProhibitKind,
+        span: Option<&Span>,
+        device: &Device,
+    ) -> Result<(), DeviceError> {
+        let keep = self.keep(Keeper::Prohibit, span);
+        match kind {
+            ProhibitKind::Bel(name) => self.keep_site(name, keep, device),
+            ProhibitKind::Wire(name) => self.keep_wire(name, keep, device),
+            ProhibitKind::Pip(name) => {
+                let tile = device.tile(&name.tile)?;
+                let source = device.wire(tile, &name.source)?;
+                let pip = device.pip(source, device.wire(tile, &name.destination)?)?;
+                self.pips.entry(pip).or_default().push(keep);
+                Ok(())
+            }
+            ProhibitKind::Region { from, to } => {
+                let region = Region::between(from, to, device)?;
+                self.regions.push((keep, region));
+                Ok(())
+            }
+        }
+    }
+
+    fn keep_site(&mut self, name: &str, keep: usize, device: &Device) -> Result<(), DeviceError> {
+        let site = device.site(name)?;
+        self.sites.entry(site).or_default().push(keep);
+        Ok(())
+    }
+
+    fn keep_wire(
+        &mut self,
+        name: &WireName,
+        keep: usize,
+        device: &Device,
+    ) -> Result<(), DeviceError> {
+        let wire = device.wire(device.tile(&name.tile)?, &name.wire)?;
+        self.nodes.entry(device.node(wire)).or_default().push(keep);
+        Ok(())
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.areas.is_empty()
+        self.keeps.is_empty()
     }
 
-    fn binding(&self, bound: Bound) -> impl Iterator<Item = &Area> {
-        self.areas.iter().filter(move |area| match bound {
-            Bound::File(file) => file_of(area.span.as_ref()) == file,
-            Bound::New => true,
-        })
+    fn binds(&self, keep: usize, bound: Bound) -> bool {
+        let Keep { keeper, span } = &self.keeps[keep];
+        match (keeper, bound) {
+            (Keeper::Prohibit, _) | (_, Bound::New) => true,
+            (_, Bound::File(file)) => file_of(span.as_ref()) == file,
+            (_, Bound::Copy) => false,
+        }
+    }
+
+    /// The first statement of `keeps` that binds, if it comes before `other`.
+    fn first(
+        &self,
+        keeps: Option<&Vec<usize>>,
+        bound: Bound,
+        other: Option<usize>,
+    ) -> Option<usize> {
+        let direct = keeps
+            .into_iter()
+            .flatten()
+            .find(|&&keep| self.binds(keep, bound));
+        direct
+            .copied()
+            .filter(|&keep| other.is_none_or(|other| keep < other))
+    }
+
+    fn regions(&self, bound: Bound) -> impl Iterator<Item = (usize, &Region)> {
+        (self.regions.iter())
+            .filter(move |(keep, _)| self.binds(*keep, bound))
+            .map(|(keep, region)| (*keep, region))
     }
 
     /// The first statement that keeps `node` free, and the wire of `node` that it names.
@@ -171,24 +256,38 @@ impl Reservations {
         node: NodeId,
         bound: Bound,
         device: &Device,
-    ) -> Option<(Option<&Span>, WireId)> {
-        if self.ports.contains(&node) {
-            return None;
-        }
-        self.binding(bound)
-            .find_map(|area| Some((area.span.as_ref(), area.extent.wire(node, device)?)))
+    ) -> Option<(&Keep, WireId)> {
+        let bound = match self.ports.contains(&node) {
+            true => Bound::Copy,
+            false => bound,
+        };
+        let mut regions = self.regions(bound).peekable();
+        let wires = match regions.peek() {
+            Some(_) => device.wires(node),
+            None => Vec::new(),
+        };
+        let in_region =
+            regions.find_map(|(keep, region)| Some((keep, region.wire(&wires, device)?)));
+        let other = in_region.map(|(keep, _)| keep);
+        let direct = self.first(self.nodes.get(&node), bound, other);
+        let (keep, wire) = direct.map(|keep| (keep, node.0)).or(in_region)?;
+        Some((&self.keeps[keep], wire))
     }
 
     /// The first statement that keeps `site` free.
-    pub(crate) fn of_site(
-        &self,
-        site: SiteId,
-        bound: Bound,
-        device: &Device,
-    ) -> Option<Option<&Span>> {
-        self.binding(bound)
-            .find(|area| area.extent.has_site(site, device))
-            .map(|area| area.span.as_ref())
+    pub(crate) fn of_site(&self, site: SiteId, bound: Bound, device: &Device) -> Option<&Keep> {
+        let (tile, _) = device.site_place(site);
+        let in_region = (self.regions(bound))
+            .find(|(_, region)| region.has(tile, device))
+            .map(|(keep, _)| keep);
+        let direct = self.first(self.sites.get(&site), bound, in_region);
+        Some(&self.keeps[direct.or(in_region)?])
+    }
+
+    /// The first statement that prohibits `pip` itself.
+    pub(crate) fn of_pip(&self, pip: PipId) -> Option<&Keep> {
+        let keeps = self.pips.get(&pip)?;
+        Some(&self.keeps[*keeps.first()?])
     }
 }
 

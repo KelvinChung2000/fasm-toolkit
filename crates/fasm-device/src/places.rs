@@ -3,7 +3,7 @@ use crate::elaborate::GapRoute;
 use crate::fault::Sources;
 use crate::flat::{Driver, Placed, Placement, way_points};
 use crate::relocation::Relocation;
-use crate::reserve::Bound;
+use crate::reserve::{Bound, Keep};
 use crate::route::{Direction, Search, Space};
 use crate::route_reader::{Hop, Position};
 use crate::{Constant, Device, NodeId, Obstacle, Occupancy, PipId, PipKind, WireDriver, WireId};
@@ -178,9 +178,15 @@ impl<'a> Context<'a> {
             return Some(Obstacle::Unsearched { pip });
         }
         let (_, wire) = device.endpoints(pip);
-        let reserved = |place: Option<&fasm::Span>| place.map(|span| self.sources.locate(span));
+        let place = |keep: &Keep| keep.span.as_ref().map(|span| self.sources.locate(span));
         if let Some(obstacle) = self.node_obstacle(wire, net) {
             return Some(obstacle);
+        }
+        if let Some(keep) = self.occupancy.reservations.of_pip(pip) {
+            return Some(Obstacle::ProhibitedPip {
+                pip: device.pip_name(pip),
+                place: place(keep),
+            });
         }
         if let Some(site) = device.site_through(pip) {
             let name = device.site_name(site).to_owned();
@@ -189,9 +195,12 @@ impl<'a> Context<'a> {
                 return Some(Obstacle::UsedSite { site: name, holder });
             }
             let reservations = &self.occupancy.reservations;
-            if let Some(place) = reservations.of_site(site, Bound::New, device) {
-                let place = reserved(place);
-                return Some(Obstacle::ReservedSite { site: name, place });
+            if let Some(keep) = reservations.of_site(site, Bound::New, device) {
+                return Some(Obstacle::ReservedSite {
+                    site: name,
+                    keeper: keep.keeper,
+                    place: place(keep),
+                });
             }
         }
         (!self.is_free(pip, net)).then(|| Obstacle::OtherBits {
@@ -216,10 +225,11 @@ impl<'a> Context<'a> {
             return Some(Obstacle::Needed { wire: name(), net });
         }
         let reservations = &self.occupancy.reservations;
-        let (place, wire) = reservations.of_node(node, Bound::New, device)?;
+        let (keep, wire) = reservations.of_node(node, Bound::New, device)?;
         Some(Obstacle::Reserved {
             wire: device.wire_name(wire),
-            place: place.map(|span| self.sources.locate(span)),
+            keeper: keep.keeper,
+            place: (keep.span.as_ref()).map(|span| self.sources.locate(span)),
         })
     }
 

@@ -24,7 +24,7 @@ pub(crate) fn macro_statement<'a>(
     device: &Device,
 ) -> Option<(&'static str, Option<&'a Span>)> {
     let (statement, span) = match item {
-        Item::Line(_) | Item::Reserve(_) => return None,
+        Item::Line(_) | Item::Reserve(_) | Item::Prohibit(_) => return None,
         Item::Instance(Instance {
             place, kind, span, ..
         }) => match place {
@@ -250,7 +250,7 @@ impl<'a> Macros<'a> {
         let parts = design
             .items_by_file()
             .filter_map(|(file, item)| match item {
-                Item::Line(_) | Item::Reserve(_) => Some(Part::Kept(item)),
+                Item::Line(_) | Item::Reserve(_) | Item::Prohibit(_) => Some(Part::Kept(item)),
                 Item::Instance(instance) => {
                     let layout = layouts.entry(file.map(ByAddress)).or_default();
                     Some(self.placed(instance, prefix_of(file), layout, device))

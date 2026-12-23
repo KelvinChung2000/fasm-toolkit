@@ -1,3 +1,4 @@
+use fasm::language::load_program;
 use fasm::{
     Design, FileId, Files, ImportPlace, Item, LoadError, LoadFault, load_design, load_design_from,
     parse_design,
@@ -391,4 +392,57 @@ fn file_that_is_only_open_is_imported() {
     let source = Open(HashMap::from([(root.join("new.fasmpp"), "NEW\n")]));
     let design = load_design_from(&folder.main, source).unwrap();
     assert_eq!(written_out(&design), v2("\nNEW\n"));
+}
+
+#[test]
+fn program_has_each_file_once() {
+    let folder = Folder::new(&[
+        (
+            "top.fasmpp",
+            &v2("import \"b.fasmpp\" as b\nimport \"lib/c.fasmpp\"\nx = 1\n"),
+        ),
+        ("b.fasmpp", &v2("import \"lib/../lib/c.fasmpp\"\n")),
+        ("lib/c.fasmpp", &v2("y = 2\n")),
+    ]);
+    let program = load_program(&folder.main).unwrap();
+    let imports: Vec<_> = program
+        .files()
+        .iter()
+        .map(|file| file.imports.clone())
+        .collect();
+    assert_eq!(
+        imports,
+        [
+            vec![Some(FileId(1)), Some(FileId(2))],
+            vec![Some(FileId(2))],
+            vec![]
+        ]
+    );
+    assert_eq!(program.main().statements.len(), 1);
+}
+
+#[rstest]
+#[case::missing(
+    &["import \"b.fasmpp\"\n"],
+    "b.fasmpp: the file cannot be read: No such file or directory (os error 2). \
+     a.fasmpp imports it on line 3"
+)]
+#[case::syntax_error(
+    &["import \"b.fasmpp\"\n", "x = \n"],
+    "b.fasmpp: unexpected end of line at line 3, column 5, expected a name, a value, `[` or `(`. \
+     a.fasmpp imports it on line 3"
+)]
+#[case::cycle(
+    &["import \"b.fasmpp\"\n", "import \"a.fasmpp\" as a\n"],
+    "a.fasmpp: the file imports itself, as a.fasmpp -> b.fasmpp -> a.fasmpp. Remove one of \
+     these `import` lines. b.fasmpp imports it on line 3"
+)]
+fn faulty_import_of_a_program_names_the_files(#[case] items: &[&str], #[case] fault: &str) {
+    let texts: Vec<_> = items.iter().map(|items| v2(items)).collect();
+    let names = ["a.fasmpp", "b.fasmpp"].into_iter();
+    let files: Vec<_> = names.zip(texts.iter().map(String::as_str)).collect();
+    let folder = Folder::new(&files);
+    let root = format!("{}/", folder.root.path().display());
+    let error = load_program(&folder.main).unwrap_err().to_string();
+    assert_eq!(error.replace(&root, ""), fault);
 }

@@ -10,14 +10,17 @@
 //! ```
 
 mod cursor;
+mod loader;
 mod parser;
 mod tree;
 mod writer;
 
-pub use parser::parse_program;
+pub use loader::{LoadedFile, LoadedProgram, load_program, load_program_from};
+pub use parser::{parse_expression, parse_program};
 pub use tree::{
     Argument, Assign, Assigned, Binary, BinaryOperator, Block, Branch, Call, Comment,
-    ConfigStatement, Configure, Entry, Expression, ExpressionKind, Feature, For, Function, Header,
-    Hop, If, Import, Item, Level, Located, Macro, Margin, Name, NonEmpty, Notes, Parameter, Path,
-    Postfix, Program, Statement, Step, Target, TargetStep, TextRange, Type, UnaryOperator,
+    ConfigStatement, Configure, Entry, EntryBits, Expression, ExpressionKind, Feature, For,
+    Function, Header, Hop, If, Import, Item, Level, Located, Macro, Margin, Name, NonEmpty, Notes,
+    Parameter, Path, Postfix, Program, Statement, Step, Target, TargetStep, TextRange, Type,
+    UnaryOperator,
 };

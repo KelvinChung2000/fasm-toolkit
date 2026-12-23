@@ -35,17 +35,27 @@ pub(crate) fn written_copies(instance: &Instance) -> Vec<String> {
     copy_names(instance, count)
 }
 
-/// The site `distance` steps from `site`, or the number of sites in that direction if there are
-/// fewer. A step goes to the next site of the same type that has the same place in its tile.
-fn step(device: &Device, site: SiteId, direction: Direction, distance: u32) -> Result<SiteId, u32> {
-    let (tile, index) = device.site_place(site);
-    let (mut column, mut row) = device.grid_place(tile);
-    let (columns, rows) = match direction {
+/// The column and the row of the next tile in `direction`, from those of a tile.
+pub(crate) fn offset(direction: Direction) -> (i32, i32) {
+    match direction {
         Direction::Up => (0, -1),
         Direction::Down => (0, 1),
         Direction::Left => (-1, 0),
         Direction::Right => (1, 0),
-    };
+    }
+}
+
+/// The site `distance` steps from `site`, or the number of sites in that direction if there are
+/// fewer. A step goes to the next site of the same type that has the same place in its tile.
+pub(crate) fn step(
+    device: &Device,
+    site: SiteId,
+    direction: Direction,
+    distance: u32,
+) -> Result<SiteId, u32> {
+    let (tile, index) = device.site_place(site);
+    let (mut column, mut row) = device.grid_place(tile);
+    let (columns, rows) = offset(direction);
     let mut found = 0;
     loop {
         (column, row) = (column + columns, row + rows);

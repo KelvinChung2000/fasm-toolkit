@@ -1,8 +1,8 @@
 use crate::design::{
     Constant, Design, Direction, Expression, Hop, Import, Instance, InstanceStatement, Item,
     LineStatement, Link, Lut, Macro, MacroItem, Net, NetStatement, NetStatementKind, Pin, PipName,
-    Place, Port, PortPlace, ReserveKind, Route, RouteEnd, RouteStart, Setting, SettingValue, Step,
-    Steps, Version, WireName,
+    Place, Port, PortPlace, ProhibitKind, ReserveKind, Route, RouteEnd, RouteStart, Setting,
+    SettingValue, Step, Steps, Version, WireName,
 };
 use crate::design_parser::is_name;
 use crate::grammar::{EVERY_COPY, is_plain, is_plain_pin};
@@ -293,6 +293,17 @@ impl Display for ReserveKind {
     }
 }
 
+impl Display for ProhibitKind {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Bel(bel) => f.write_str(bel),
+            Self::Wire(wire) => wire.fmt(f),
+            Self::Pip(pip) => f.write_str(&pip.text(Version::V2)),
+            Self::Region { from, to } => write!(f, "region({from}, {to})"),
+        }
+    }
+}
+
 impl Display for Steps {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         let Self {
@@ -572,6 +583,7 @@ fn write_item(f: &mut Formatter<'_>, item: &Item) -> fmt::Result {
             write_reserve(f, &reserve.kind, Some(""))?;
             writeln!(f, "{}", after(&reserve.comment))
         }
+        Item::Prohibit(prohibit) => writeln!(f, "prohibit({})", prohibit.kind),
     }
 }
 

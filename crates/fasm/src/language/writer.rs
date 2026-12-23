@@ -1,9 +1,9 @@
 use super::cursor::is_reserved;
 use super::tree::{
     Argument, Assign, Assigned, Binary, BinaryOperator, Block, Branch, Call, Comment,
-    ConfigStatement, Configure, Entry, Expression, ExpressionKind, Feature, For, Function, Header,
-    Hop, If, Import, Item, Level, Macro, Margin, Name, Parameter, Path, Postfix, Program,
-    Statement, Step, Target, TargetStep, Type, UnaryOperator,
+    ConfigStatement, Configure, Entry, EntryBits, Expression, ExpressionKind, Feature, For,
+    Function, Header, Hop, If, Import, Item, Level, Macro, Margin, Name, Parameter, Path, Postfix,
+    Program, Statement, Step, Target, TargetStep, Type, UnaryOperator,
 };
 use crate::design::Link;
 use crate::design_writer::Quoted;
@@ -20,6 +20,18 @@ impl Display for Program {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         let mut writer = Writer::default();
         writer.program(self)?;
+        f.write_str(&writer.text)
+    }
+}
+
+/// The text on one line.
+impl Display for Expression {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        let mut writer = Writer {
+            limit: Some(usize::MAX),
+            ..Writer::default()
+        };
+        writer.expression(self)?;
         f.write_str(&writer.text)
     }
 }
@@ -55,6 +67,12 @@ impl Display for Type {
             Self::Instance => "Instance",
             Self::List(item) => return write!(f, "List<{item}>"),
         })
+    }
+}
+
+impl Display for BinaryOperator {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str(self.text().trim())
     }
 }
 
@@ -396,8 +414,10 @@ impl Writer {
         for name in &entry.name.rest {
             write!(self, ".{}", name.value)?;
         }
-        if let Some(address) = entry.address {
-            write!(self, "{address}")?;
+        match &entry.bits {
+            Some(EntryBits::Index(index)) => self.index(index)?,
+            Some(EntryBits::Range(address)) => write!(self, "{address}")?,
+            None => {}
         }
         if let Some(value) = &entry.value {
             self.write_str(" = ")?;

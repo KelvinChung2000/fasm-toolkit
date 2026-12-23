@@ -25,8 +25,8 @@ pub use design::{
     Comment, Constant, CopyId, Design, Direction, Expression, FileId, Header, Hop, Import,
     Imported, Instance, InstanceStatement, Item, LineStatement, Link, Lut, Macro, MacroItem, Net,
     NetStatement, NetStatementKind, Number, Pin, PipName, Place, PlacedCopy, Port, PortPlace,
-    Reserve, ReserveKind, Route, RouteEnd, RouteStart, Setting, SettingValue, Span, Step, Steps,
-    Version, WireName,
+    Prohibit, ProhibitKind, Reserve, ReserveKind, Route, RouteEnd, RouteStart, Setting,
+    SettingValue, Span, Step, Steps, Version, WireName,
 };
 pub use design_loader::{
     Disk, Files, ImportPlace, LoadError, LoadFault, load_design, load_design_from, with_line_feeds,

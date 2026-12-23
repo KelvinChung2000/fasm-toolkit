@@ -43,12 +43,12 @@ impl<'d> Occupancy<'d> {
         }
     }
 
-    /// Whether a `reserve` statement keeps `node` free.
+    /// Whether a `reserve` or a `prohibit` keeps `node` free.
     pub fn is_reserved(&self, node: NodeId) -> bool {
         (self.reservations.of_node(node, Bound::New, self.device)).is_some()
     }
 
-    /// Whether a `reserve` statement keeps `site` free.
+    /// Whether a `reserve` or a `prohibit` keeps `site` free.
     pub fn is_site_reserved(&self, site: SiteId) -> bool {
         (self.reservations.of_site(site, Bound::New, self.device)).is_some()
     }
@@ -57,7 +57,10 @@ impl<'d> Occupancy<'d> {
     pub fn is_free(&self, pip: PipId) -> bool {
         let (_, destination) = self.device.endpoints(pip);
         let node = self.device.node(destination);
-        if self.drivers.contains_key(&node) || self.is_reserved(node) {
+        if self.drivers.contains_key(&node)
+            || self.is_reserved(node)
+            || self.reservations.of_pip(pip).is_some()
+        {
             return false;
         }
         let is_taken = |site| self.sites.contains_key(&site) || self.is_site_reserved(site);
@@ -211,11 +214,12 @@ pub(crate) fn check_site_type(
     .into())
 }
 
-/// The nets and instances that a statement at `span` belongs to, or `None` if it is part of a
-/// copy, which no `reserve` binds.
-fn bound(span: Option<&Span>) -> Option<Bound> {
-    let is_in_copy = span.is_some_and(|span| span.via.is_some());
-    (!is_in_copy).then(|| Bound::File(file_of(span)))
+/// The nets and instances that a statement at `span` belongs to.
+fn bound(span: Option<&Span>) -> Bound {
+    match span.is_some_and(|span| span.via.is_some()) {
+        true => Bound::Copy,
+        false => Bound::File(file_of(span)),
+    }
 }
 
 /// The line that names the part of the FASM, and is not a feature.
@@ -273,47 +277,49 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
         self.check_reserved_site(site, user, span);
     }
 
-    /// Reports `site` if its user is not free to use it. A part of a copy is.
+    /// Reports `site` if its user is not free to use it.
     fn check_reserved_site(
         &mut self,
         site: SiteId,
         user: impl Fn() -> String,
         span: Option<&Span>,
     ) {
-        let Some(bound) = bound(span) else {
-            return;
-        };
         let reservations = &self.occupancy.reservations;
-        if let Some(place) = reservations.of_site(site, bound, self.device) {
+        if let Some(keep) = reservations.of_site(site, bound(span), self.device) {
             let fault = Fault::ReservedSite {
                 site: self.device.site_name(site).to_owned(),
                 user: user(),
-                place: place.map(|span| self.faults.sources.locate(span)),
+                keeper: keep.keeper,
+                place: (keep.span.as_ref()).map(|span| self.faults.sources.locate(span)),
             };
             self.faults.report(fault, span);
         }
     }
 
-    /// Reports `node` and returns true if `net` is not free to use it. A statement of a copy is.
-    fn is_reserved_for(&mut self, node: NodeId, net: &str, span: Option<&Span>) -> bool {
-        let Some(bound) = bound(span) else {
-            return false;
-        };
+    /// Reports `node` and returns true if `net` is not free to use it.
+    fn is_reserved_for(
+        &mut self,
+        node: NodeId,
+        net: &str,
+        bound: Bound,
+        span: Option<&Span>,
+    ) -> bool {
         let reservations = &self.occupancy.reservations;
-        let Some((place, wire)) = reservations.of_node(node, bound, self.device) else {
+        let Some((keep, wire)) = reservations.of_node(node, bound, self.device) else {
             return false;
         };
         let fault = Fault::ReservedWire {
             net: net.to_owned(),
             wire: self.device.wire_name(wire),
-            place: place.map(|span| self.faults.sources.locate(span)),
+            keeper: keep.keeper,
+            place: (keep.span.as_ref()).map(|span| self.faults.sources.locate(span)),
         };
         self.faults.report(fault, span);
         true
     }
 
-    /// Reports the first reserved node of each statement of `net`, and each reserved site that
-    /// it passes through.
+    /// Reports the first node of each statement of `net` that is kept free, each prohibited PIP
+    /// and each site kept free that it passes through. Only a `prohibit` is about the sinks.
     fn check_reserved(&mut self, net: &FlatNet<'a>) {
         let device = self.device;
         let Placed { part: driver, span } = net.driver;
@@ -321,7 +327,7 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
         if let Driver::Pin {
             wire: Some(wire), ..
         } = driver
-            && self.is_reserved_for(device.node(wire), net.name, span)
+            && self.is_reserved_for(device.node(wire), net.name, bound(span), span)
         {
             reported = Some(span);
         }
@@ -330,13 +336,30 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
             let is_root = matches!(driver, Driver::Constant(constant)
                 if device.tie_off(source) == Some(constant));
             for wire in is_root.then_some(source).into_iter().chain([destination]) {
-                if reported != Some(span) && self.is_reserved_for(device.node(wire), net.name, span)
+                if reported != Some(span)
+                    && self.is_reserved_for(device.node(wire), net.name, bound(span), span)
                 {
                     reported = Some(span);
                 }
             }
+            if let Some(keep) = self.occupancy.reservations.of_pip(pip) {
+                let fault = Fault::ProhibitedPip {
+                    net: net.name.to_owned(),
+                    pip: device.pip_name(pip),
+                    place: (keep.span.as_ref()).map(|span| self.faults.sources.locate(span)),
+                };
+                self.faults.report(fault, span);
+            }
             if let Some(site) = device.site_through(pip) {
                 self.check_reserved_site(site, || format!("PIP {}", device.pip_name(pip)), span);
+            }
+        }
+        for &Placed { part: pin, span } in &net.sinks {
+            if reported != Some(span)
+                && let Ok(wire) = self.placement.pin(pin, device)
+                && self.is_reserved_for(device.node(wire), net.name, Bound::Copy, span)
+            {
+                reported = Some(span);
             }
         }
     }

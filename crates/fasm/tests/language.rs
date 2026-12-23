@@ -1,6 +1,6 @@
 use fasm::language::{
-    Assigned, BinaryOperator, ConfigStatement, Expression, ExpressionKind, Name, Program,
-    Statement, Step, TargetStep, TextRange, Type, parse_program,
+    Assigned, BinaryOperator, ConfigStatement, EntryBits, Expression, ExpressionKind, Name,
+    Program, Statement, Step, TargetStep, TextRange, Type, parse_expression, parse_program,
 };
 use fasm::{Annotation, FileId, Link, ParseError};
 use rstest::rstest;
@@ -342,9 +342,13 @@ fn a_part_of_the_tree_knows_its_place() {
     );
 }
 
-#[test]
-fn an_entry_is_not_a_statement() {
-    let Statement::Configure(configure) = only_statement("a.b {\n  X.Y[3] = 1'b1\n}") else {
+#[rstest]
+#[case::index("i + 1")]
+#[case::range("3:0")]
+fn an_entry_is_not_a_statement(#[case] bits: &str) {
+    let text = format!("a.b {{\n  X.Y[{bits}] = 1'b1\n}}");
+    assert_eq!(formatted(&text), format!("{text}\n"));
+    let Statement::Configure(configure) = only_statement(&text) else {
         panic!("a configuration");
     };
     let ConfigStatement::Entry(entry) = &configure.entries.items[0].value else {
@@ -352,7 +356,26 @@ fn an_entry_is_not_a_statement() {
     };
     let names: Vec<_> = entry.name.iter().map(|name| name.value.as_str()).collect();
     assert_eq!(names, ["X", "Y"]);
-    assert_eq!(entry.address.unwrap().to_string(), "[3]");
+    match entry.bits.as_ref().unwrap() {
+        EntryBits::Index(index) => assert_eq!(index, &value(bits)),
+        EntryBits::Range(range) => assert_eq!(range.to_string(), format!("[{bits}]")),
+    }
+}
+
+#[rstest]
+#[case("column<stage, 4>")]
+#[case(" lib.stage ")]
+fn an_expression_has_a_text_of_its_own(#[case] text: &str) {
+    assert_eq!(parse_expression(text).unwrap(), value(text));
+}
+
+#[test]
+fn an_expression_ends_with_its_text() {
+    let fault = parse_expression("a b").unwrap_err().to_string();
+    assert_eq!(
+        fault,
+        "unexpected 'b' at line 1, column 3, expected the end of the expression"
+    );
 }
 
 #[rstest]

@@ -7,7 +7,7 @@ use fasm::{
     ReserveKind, Route, RouteEnd, RouteStart, Setting, SettingValue, Span, Step, Steps, Value,
     Version, WireName,
 };
-use pyo3::exceptions::PyTypeError;
+use pyo3::exceptions::{PyNotImplementedError, PyTypeError};
 use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyString, PyTuple};
@@ -212,6 +212,10 @@ impl<'py> DesignTypes<'py> {
                 let (line, file) = place_of(&reserve.span);
                 self.reserve.call1((kind, &reserve.comment, line, file))
             }
+            Item::Prohibit(prohibit) => Err(PyNotImplementedError::new_err(format!(
+                "the Python model has no `prohibit({})`",
+                prohibit.kind
+            ))),
         }
     }
 

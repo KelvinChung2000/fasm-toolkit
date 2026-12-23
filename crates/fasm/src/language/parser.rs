@@ -1,8 +1,8 @@
 use super::cursor::{Cursor, Mode, Parsed};
 use super::tree::{
     Argument, Assign, Assigned, BinaryOperator, Block, Branch, Call, ConfigStatement, Configure,
-    Entry, Expression, ExpressionKind, Feature, For, Function, Header, Hop, If, Import, Item,
-    Level, Located, Macro, Margin, Name, NonEmpty, Notes, Parameter, Path, Postfix, Program,
+    Entry, EntryBits, Expression, ExpressionKind, Feature, For, Function, Header, Hop, If, Import,
+    Item, Level, Located, Macro, Margin, Name, NonEmpty, Notes, Parameter, Path, Postfix, Program,
     Statement, Step, Target, TargetStep, Type, UnaryOperator, add,
 };
 use crate::design::{FileId, Link, Number};
@@ -29,6 +29,17 @@ pub fn parse_program(text: &str, file: FileId) -> Result<Program, ParseError> {
         });
     }
     program(text, file).map_err(|error| *error)
+}
+
+/// Parses one expression, which is the whole of `text`. Its ranges are places in `text`.
+pub fn parse_expression(text: &str) -> Result<Expression, ParseError> {
+    let mut cursor = Cursor::new(text);
+    let parsed = expression(&mut cursor).map_err(|error| *error)?;
+    cursor.skip();
+    match cursor.is_at_end() {
+        true => Ok(parsed),
+        false => Err(*cursor.fault("the end of the expression")),
+    }
 }
 
 fn program(text: &str, file: FileId) -> Parsed<Program> {
@@ -545,8 +556,9 @@ fn entry(cursor: &mut Cursor<'_>) -> Parsed<Entry> {
     }
     Ok(Entry {
         name,
-        address: match cursor.ahead().starts_with(b"[") {
-            true => Some(bits(cursor)?),
+        bits: match cursor.ahead().starts_with(b"[") {
+            true if is_at_bit_range(cursor) => Some(EntryBits::Range(bits(cursor)?)),
+            true => Some(EntryBits::Index(group(cursor, ["[", "]"])?)),
             false => None,
         },
         value: match cursor.eat("=") {

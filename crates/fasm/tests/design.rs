@@ -299,6 +299,7 @@ fn spans(design: &Design) -> Vec<&Option<Span>> {
             Item::Import(import) => vec![&import.span],
             Item::Macro(source) => macro_spans(source),
             Item::Reserve(reserve) => vec![&reserve.span],
+            Item::Prohibit(prohibit) => vec![&prohibit.span],
         })
         .collect()
 }
