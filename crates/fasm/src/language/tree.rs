@@ -40,6 +40,14 @@ pub struct Located<T> {
     pub range: TextRange,
 }
 
+impl<T> Located<T> {
+    /// A value of a tree that is built in code.
+    pub fn unplaced(value: T) -> Self {
+        let range = TextRange::default();
+        Self { value, range }
+    }
+}
+
 impl<T: PartialEq> PartialEq for Located<T> {
     fn eq(&self, other: &Self) -> bool {
         self.value == other.value
@@ -69,6 +77,14 @@ impl<T> NonEmpty<T> {
             first,
             rest: Vec::new(),
         }
+    }
+
+    /// `None` without items.
+    pub fn from_vec(items: Vec<T>) -> Option<Self> {
+        let mut items = items.into_iter();
+        let first = items.next()?;
+        let rest = items.collect();
+        Some(Self { first, rest })
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &T> {
@@ -549,10 +565,6 @@ impl Target {
     /// The target that spells `text`, such as `a.b[3]`, if it has only names without backticks
     /// and indices.
     pub fn plain(text: &str) -> Option<Self> {
-        let at = |value| Located {
-            value,
-            range: TextRange::default(),
-        };
         let mut root = None;
         let mut steps = Vec::new();
         for part in text.split('.') {
@@ -560,7 +572,7 @@ impl Target {
             let field = Name::new(field).filter(Name::is_plain)?;
             match root {
                 None => root = Some(field),
-                Some(_) => steps.push(at(TargetStep::Field(field))),
+                Some(_) => steps.push(Located::unplaced(TargetStep::Field(field))),
             }
             for index in indices.split_inclusive(']') {
                 let digits = index.strip_prefix('[')?.strip_suffix(']')?;
@@ -568,17 +580,11 @@ impl Target {
                 if index.to_string() != digits || index < 0 {
                     return None;
                 }
-                let index = Located {
-                    value: ExpressionKind::Int(index),
-                    range: TextRange::default(),
-                };
-                steps.push(at(TargetStep::Index(index)));
+                let index = Located::unplaced(ExpressionKind::Int(index));
+                steps.push(Located::unplaced(TargetStep::Index(index)));
             }
         }
-        let name = Located {
-            value: root?,
-            range: TextRange::default(),
-        };
+        let name = Located::unplaced(root?);
         Some(Self { name, steps })
     }
 }

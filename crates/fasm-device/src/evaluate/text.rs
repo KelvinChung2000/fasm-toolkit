@@ -76,11 +76,6 @@ pub fn flat_program(design: &Design, device: &Device) -> Result<FlatProgram, Des
     })
 }
 
-fn located<T>(value: T) -> Located<T> {
-    let range = TextRange::default();
-    Located { value, range }
-}
-
 fn item<T>(value: T) -> Item<T> {
     Item {
         value,
@@ -94,14 +89,6 @@ fn block<T>(items: impl IntoIterator<Item = T>) -> Block<T> {
         items: items.into_iter().map(item).collect(),
         notes: Notes::default(),
     }
-}
-
-/// `None` without items.
-fn non_empty<T>(items: Vec<T>) -> Option<NonEmpty<T>> {
-    let mut items = items.into_iter();
-    let first = items.next()?;
-    let rest = items.collect();
-    Some(NonEmpty { first, rest })
 }
 
 type Written<T> = Result<T, Box<Fault>>;
@@ -119,15 +106,15 @@ fn no_text(part: &'static str, way_out: &'static str) -> Box<Fault> {
 }
 
 fn named(text: &str) -> Written<Expression> {
-    Ok(located(ExpressionKind::Name(name(text)?)))
+    Ok(Located::unplaced(ExpressionKind::Name(name(text)?)))
 }
 
 fn field(from: Expression, text: &str) -> Written<Expression> {
-    Ok(from.with_step(located(Step::Field(name(text)?))))
+    Ok(from.with_step(Located::unplaced(Step::Field(name(text)?))))
 }
 
 fn wire(tile: &str, text: &str) -> Written<Expression> {
-    Ok(named(tile)?.with_step(located(Step::Wire(name(text)?))))
+    Ok(named(tile)?.with_step(Located::unplaced(Step::Wire(name(text)?))))
 }
 
 /// `TILE.NAME` for a Bel with the name of its tile, else the name alone.
@@ -148,7 +135,7 @@ fn target(text: &str) -> Option<Target> {
 }
 
 fn quoted(text: &str) -> Option<Target> {
-    let name = located(Name::new(text)?);
+    let name = Located::unplaced(Name::new(text)?);
     let steps = Vec::new();
     Some(Target { name, steps })
 }
@@ -225,8 +212,8 @@ impl<'a> Writer<'a> {
         };
         let written = name(&header.name).map(|name| Header {
             version_comment: None,
-            name: located(name),
-            part: located(header.part.as_str().into()),
+            name: Located::unplaced(name),
+            part: Located::unplaced(header.part.as_str().into()),
             notes: Notes::default(),
         });
         self.reporting(header.span.as_ref(), written)
@@ -299,7 +286,7 @@ impl<'a> Writer<'a> {
                 let corners = [from, to].map(|tile| named(tile).map(Argument::Expression));
                 let [from, to] = corners;
                 let call = Step::Call(Box::new(block([from?, to?])));
-                Argument::Expression(named("region")?.with_step(located(call)))
+                Argument::Expression(named("region")?.with_step(Located::unplaced(call)))
             }
         };
         self.add(Statement::Call(Call {
@@ -382,7 +369,7 @@ impl<'a> Writer<'a> {
                 value: Some(match &setting.value {
                     SettingValue::Option(option) if is_plain(option) => named(option)?,
                     SettingValue::Option(option) => {
-                        located(ExpressionKind::Str(option.as_str().into()))
+                        Located::unplaced(ExpressionKind::Str(option.as_str().into()))
                     }
                     SettingValue::Number(value) => number(value.clone()),
                 }),
@@ -390,8 +377,8 @@ impl<'a> Writer<'a> {
             },
             InstanceStatement::Lut(lut) => Entry {
                 name: NonEmpty {
-                    first: located(name(&lut.name)?),
-                    rest: vec![located(name(&lut.output)?)],
+                    first: Located::unplaced(name(&lut.name)?),
+                    rest: vec![Located::unplaced(name(&lut.output)?)],
                 },
                 bits: None,
                 value: Some(function(&lut.function)?),
@@ -617,7 +604,7 @@ impl<'a> Writer<'a> {
             };
             hops.push(Hop { link: *link, to });
         }
-        Ok(non_empty(hops).map(|hops| Path { start, hops }))
+        Ok(NonEmpty::from_vec(hops).map(|hops| Path { start, hops }))
     }
 }
 
@@ -651,19 +638,21 @@ fn constant_text(constant: Constant) -> Expression {
 
 /// The names of a feature or a setting, which have dots between them.
 fn dotted(text: &str) -> Written<NonEmpty<Located<Name>>> {
-    let names = text.split('.').map(|part| name(part).map(located));
+    let names = text
+        .split('.')
+        .map(|part| name(part).map(Located::unplaced));
     let names = names.collect::<Written<_>>()?;
-    Ok(non_empty(names).expect("a text has at least one part"))
+    Ok(NonEmpty::from_vec(names).expect("a text has at least one part"))
 }
 
 /// A plain number that does not fit an `Int` gets a base.
 fn number(number: Number) -> Expression {
     let value = number.value();
     if value.format != ValueFormat::Plain {
-        return located(ExpressionKind::Value(number.into()));
+        return Located::unplaced(ExpressionKind::Value(number.into()));
     }
     let int = i64::try_from(&value.bits);
-    located(int.map(ExpressionKind::Int).unwrap_or_else(|_| {
+    Located::unplaced(int.map(ExpressionKind::Int).unwrap_or_else(|_| {
         let value = fasm::Value {
             format: ValueFormat::Hex,
             ..value.clone()
@@ -677,7 +666,7 @@ fn feature_entry(line: &Line) -> Written<Entry> {
     let set_feature = line.set_feature.as_ref().expect("the line has a feature");
     let bits = set_feature.address().map(|address| match address.high() {
         Some(_) => EntryBits::Range(address),
-        None => EntryBits::Index(located(ExpressionKind::Int(address.low().into()))),
+        None => EntryBits::Index(Located::unplaced(ExpressionKind::Int(address.low().into()))),
     });
     let value = set_feature.value().map(|value| {
         let width = (value.format != ValueFormat::Plain).then(|| set_feature.width());
@@ -702,7 +691,7 @@ fn function(function: &fasm::Expression) -> Written<Expression> {
             fasm::Expression::Input(input) => named(input)?,
             fasm::Expression::Not(_) => {
                 let of = operand(&mut operands);
-                located(ExpressionKind::Unary(UnaryOperator::Not, Box::new(of)))
+                Located::unplaced(ExpressionKind::Unary(UnaryOperator::Not, Box::new(of)))
             }
             fasm::Expression::And(..) | fasm::Expression::Xor(..) | fasm::Expression::Or(..) => {
                 let operator = match part {
