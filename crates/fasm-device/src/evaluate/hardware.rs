@@ -226,9 +226,7 @@ impl<'a> Evaluator<'a> {
     fn unknown_entry(&self, bel: SiteId, name: &str) -> ProgramFault {
         let device = self.device;
         let settings = device.settings(bel).iter().map(|setting| &setting.name);
-        let outputs = (device.luts(bel).iter()).flat_map(|lut| {
-            (lut.outputs.iter()).map(|output| format!("{}.{}", lut.name, output.name))
-        });
+        let outputs = device.lut_outputs(bel).map(|(name, _)| name);
         let mut known: Vec<_> = settings.cloned().chain(outputs).collect();
         let named = known.len();
         for feature in device.site_features(bel) {

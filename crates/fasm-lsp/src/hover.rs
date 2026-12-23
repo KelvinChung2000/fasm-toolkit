@@ -72,10 +72,7 @@ fn bel_text(device: &Device, bel: SiteId) -> String {
         pins.filter(move |(_, direction)| *direction == wanted)
             .map(|(name, _)| name.to_owned())
     };
-    let outputs = device.luts(bel).iter().flat_map(|lut| {
-        let outputs = lut.outputs.iter();
-        outputs.map(|output| format!("{}.{}", lut.name, output.name))
-    });
+    let outputs = device.lut_outputs(bel).map(|(name, _)| name);
     let settings = device
         .settings(bel)
         .iter()

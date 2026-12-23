@@ -153,12 +153,9 @@ fn entries(device: &Device, bel: SiteId) -> Vec<Candidate> {
         let entry = Candidate::new(&setting.name, CompletionItemKind::PROPERTY, Rank::Special);
         entry.with(setting_values(device, bel, setting).replace('`', ""))
     });
-    let outputs = device.luts(bel).iter().flat_map(|lut| {
-        lut.outputs.iter().map(|output| {
-            let name = format!("{}.{}", lut.name, output.name);
-            let entry = Candidate::new(name, CompletionItemKind::PROPERTY, Rank::Special);
-            entry.with(format!("logic of {}", output.inputs.join(", ")))
-        })
+    let outputs = device.lut_outputs(bel).map(|(name, output)| {
+        let entry = Candidate::new(name, CompletionItemKind::PROPERTY, Rank::Special);
+        entry.with(format!("logic of {}", output.inputs.join(", ")))
     });
     settings.chain(outputs).collect()
 }
@@ -174,16 +171,10 @@ fn options(device: &Device, bel: SiteId, name: &str) -> Vec<Candidate> {
             .map(|name| Candidate::new(name, CompletionItemKind::ENUM_MEMBER, Rank::Special))
             .collect();
     }
-    let outputs = device.luts(bel).iter().flat_map(|lut| {
-        let outputs = lut.outputs.iter();
-        outputs.map(move |output| (format!("{}.{}", lut.name, output.name), &output.inputs))
-    });
-    let mut outputs = outputs.filter(|(known, _)| known == name);
-    let inputs = outputs.next().map(|(_, inputs)| inputs.as_slice());
-    let inputs = inputs
-        .unwrap_or_default()
-        .iter()
-        .filter_map(|name| written(name));
+    let mut outputs = device.lut_outputs(bel);
+    let output = outputs.find(|(known, _)| known == name);
+    let inputs = output.map_or(&[][..], |(_, output)| &output.inputs);
+    let inputs = inputs.iter().filter_map(|name| written(name));
     inputs
         .map(|name| Candidate::new(name, CompletionItemKind::FIELD, Rank::Special).with("input"))
         .collect()
