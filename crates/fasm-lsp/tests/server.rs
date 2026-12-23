@@ -608,6 +608,7 @@ const LIBRARY_NAMES: &str = "loc tile region bels wires pips bel wire pin name \
     "cell line none l one pad n word mask size k ..."
 )]
 #[case::setting("MIX3 {\n  §", "CLOCK TABLE LEVEL TABLE.LOW TABLE.HIGH for if")]
+#[case::setting_like_a_keyword("PAD1 {\n  §", "CLOCK SPEED PULL HOLD `in` for if")]
 #[case::part_of_a_setting("MIX3 {\n  TABLE.L§", "TABLE.LOW")]
 #[case::option(
     "m = MIX3 {\n  CLOCK = §",

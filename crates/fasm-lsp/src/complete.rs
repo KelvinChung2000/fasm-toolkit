@@ -84,6 +84,12 @@ fn written(name: &str) -> Option<String> {
     Name::new(name).map(|name| name.to_string())
 }
 
+/// A name of an entry, which has dots between its parts.
+fn written_parts(name: &str) -> Option<String> {
+    let parts = name.split('.').map(written);
+    Some(parts.collect::<Option<Vec<_>>>()?.join("."))
+}
+
 fn direction_text(direction: PinDirection) -> &'static str {
     match direction {
         PinDirection::Input => "input",
@@ -148,13 +154,21 @@ fn device_names<'d>(device: &'d Device) -> impl Iterator<Item = Candidate> + 'd 
 
 /// The settings and the LUT outputs of a Bel.
 fn entries(device: &Device, bel: SiteId) -> Vec<Candidate> {
-    let settings = device.settings(bel).iter().map(|setting| {
-        let entry = Candidate::new(&setting.name, CompletionItemKind::PROPERTY, Rank::Special);
-        entry.with(setting_values(device, bel, setting).replace('`', ""))
+    let entry = |name: &str| {
+        let name = written_parts(name)?;
+        Some(Candidate::new(
+            name,
+            CompletionItemKind::PROPERTY,
+            Rank::Special,
+        ))
+    };
+    let settings = device.settings(bel).iter().filter_map(|setting| {
+        let values = setting_values(device, bel, setting).replace('`', "");
+        Some(entry(&setting.name)?.with(values))
     });
-    let outputs = device.lut_outputs(bel).map(|(name, output)| {
-        let entry = Candidate::new(name, CompletionItemKind::PROPERTY, Rank::Special);
-        entry.with(format!("logic of {}", output.inputs.join(", ")))
+    let outputs = device.lut_outputs(bel).filter_map(|(name, output)| {
+        let logic = format!("logic of {}", output.inputs.join(", "));
+        Some(entry(&name)?.with(logic))
     });
     settings.chain(outputs).collect()
 }
