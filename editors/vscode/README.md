@@ -20,6 +20,8 @@ pad = X0Y14.A {}
 s[3].q ~> pad.I
 ```
 
+- The syntax has colours without the server. With it, each name gets the colour of what it is, such as a
+  parameter, a net or a Bel.
 - The faults come from the program after its evaluation. A fault in a macro also shows the call that has it.
 - Hover on a name shows its type and its value. In a macro, it shows the values of the first calls.
 - Hover on a Bel shows its pins and its settings. Hover on a setting shows its options.

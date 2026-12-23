@@ -1,0 +1,234 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "FASM++",
+  "scopeName": "source.fasmpp",
+  "patterns": [
+    {
+      "begin": "^\\s*(design)\\b(?:\\s+((?:[A-Za-z_][A-Za-z0-9_]*|`[^`]*`)))?(?:\\s+(for)\\b)?",
+      "end": "(?!)",
+      "beginCaptures": {
+        "1": { "name": "keyword.control.fasmpp" },
+        "2": { "name": "variable.other.readwrite.fasmpp" },
+        "3": { "name": "keyword.control.fasmpp" }
+      },
+      "patterns": [
+        { "include": "#comment" },
+        { "include": "#feature" },
+        { "include": "#macro" },
+        { "include": "#function" },
+        { "include": "#block" },
+        { "include": "#annotations" },
+        { "include": "#configuration" },
+        { "include": "#expression" }
+      ]
+    },
+    { "include": "#comment" },
+    { "include": "#annotations" },
+    { "include": "#string" },
+    {
+      "match": "^\\s*((?:[A-Za-z_][A-Za-z0-9_]*|`[^`]*`)(?:\\.(?:[A-Za-z_][A-Za-z0-9_]*|`[^`]*`))*)",
+      "captures": { "1": { "name": "variable.other.property.fasmpp" } }
+    },
+    { "include": "#number" },
+    { "name": "keyword.operator.fasmpp", "match": "=" }
+  ],
+  "repository": {
+    "comment": { "name": "comment.line.number-sign.fasmpp", "match": "#.*$" },
+    "string": {
+      "name": "string.quoted.double.fasmpp",
+      "begin": "\"",
+      "end": "\"|$",
+      "patterns": [{"name": "constant.character.escape.fasmpp", "match": "\\\\[\"\\\\]"}]
+    },
+    "feature": {
+      "begin": "^\\s*((?:[A-Za-z_][A-Za-z0-9_]*|`[^`]*`))(?=(?:\\.(?:[A-Za-z_][A-Za-z0-9_]*|`[^`]*`))+\\s*(?:\\[[0-9_:\\s]*\\])?\\s*(?:=\\s*(?:[0-9][0-9_]*(?:\\s*'\\s*[hbdo]\\s*[0-9A-Fa-f_]+)?|'\\s*[hbdo]\\s*[0-9A-Fa-f_]+)\\s*)?(?:\\{[^}]*\\}\\s*)?(?:#.*)?$)",
+      "end": "(?=[{#])|$",
+      "beginCaptures": { "1": { "name": "entity.name.namespace.fasmpp" } },
+      "patterns": [
+        { "name": "variable.other.property.fasmpp", "match": "(?:[A-Za-z_][A-Za-z0-9_]*|`[^`]*`)" },
+        { "include": "#number" },
+        { "name": "keyword.operator.fasmpp", "match": "=" }
+      ]
+    },
+    "macro": {
+      "begin": "\\b(macro)\\b(?:\\s*((?:[A-Za-z_][A-Za-z0-9_]*|`[^`]*`)))?",
+      "end": "\\{|$",
+      "beginCaptures": {
+        "1": { "name": "keyword.control.fasmpp" },
+        "2": { "name": "entity.name.function.preprocessor.fasmpp" }
+      },
+      "patterns": [{"include": "#comment"}, {"include": "#parameters"}]
+    },
+    "function": {
+      "begin": "\\b(fn)\\b(?:\\s*((?:[A-Za-z_][A-Za-z0-9_]*|`[^`]*`)))?",
+      "end": "\\{|$",
+      "beginCaptures": { "1": { "name": "keyword.control.fasmpp" }, "2": { "name": "entity.name.function.fasmpp" } },
+      "patterns": [{"include": "#comment"}, {"include": "#parameters"}, {"include": "#result"}]
+    },
+    "parameters": {
+      "patterns": [
+        {
+          "begin": "\\(",
+          "end": "\\)|(?=[{}])|^(?=\\s*(?:(?:import|macro|fn|for|if|else|return)\\b|(?:[A-Za-z_][A-Za-z0-9_]*|`[^`]*`)(?:\\.(?:[A-Za-z_][A-Za-z0-9_]*|`[^`]*`)|\\[[^\\]]*\\])*\\s*=(?!=)))",
+          "patterns": [{"include": "#comment"}, {"include": "#parameter"}, {"include": "#type"}]
+        },
+        {
+          "begin": "<",
+          "end": ">|(?=[{}])|$",
+          "patterns": [{"include": "#comment"}, {"include": "#parameter"}, {"include": "#type"}]
+        }
+      ]
+    },
+    "parameter": { "name": "variable.parameter.fasmpp", "match": "(?:[A-Za-z_][A-Za-z0-9_]*|`[^`]*`)(?=\\s*:)" },
+    "type": { "begin": ":", "end": "(?=[,)>{}#])|$", "patterns": [{"include": "#type-name"}] },
+    "result": {
+      "begin": "->",
+      "end": "(?=[{#])|$",
+      "beginCaptures": { "0": { "name": "keyword.operator.fasmpp" } },
+      "patterns": [{"include": "#type-name"}]
+    },
+    "type-name": {
+      "patterns": [
+        { "name": "entity.name.type.fasmpp", "match": "(?:[A-Za-z_][A-Za-z0-9_]*|`[^`]*`)" },
+        { "begin": "<", "end": ">|$", "patterns": [{"include": "#type-name"}] }
+      ]
+    },
+    "block": {
+      "begin": "\\b(for|if|else)\\b",
+      "end": "\\{|$",
+      "beginCaptures": { "1": { "name": "keyword.control.fasmpp" } },
+      "patterns": [{"include": "#block-word"}, {"include": "#expression"}]
+    },
+    "block-word": { "name": "keyword.control.fasmpp", "match": "\\b(?:for|if|in)\\b" },
+    "annotations": {
+      "begin": "\\{(?=\\s*[A-Za-z.][A-Za-z0-9_]*\\s*=\\s*\"(?:\\\\.|[^\"\\\\])*\"\\s*[,}])",
+      "end": "\\}|$",
+      "patterns": [
+        { "include": "#string" },
+        { "name": "entity.name.function.decorator.fasmpp", "match": "[A-Za-z.][A-Za-z0-9_]*" },
+        { "name": "keyword.operator.fasmpp", "match": "=" }
+      ]
+    },
+    "configuration": {
+      "begin": "\\{",
+      "end": "\\}|^(?=\\s*(?:import|macro|fn|return)\\b)",
+      "patterns": [
+        { "include": "#comment" },
+        { "include": "#annotations" },
+        { "include": "#configuration" },
+        {
+          "begin": "\\b(for|if|else)\\b",
+          "end": "(?=\\{)|$",
+          "beginCaptures": { "1": { "name": "keyword.control.fasmpp" } },
+          "patterns": [{"include": "#block-word"}, {"include": "#expression"}]
+        },
+        { "include": "#setting-value" },
+        { "include": "#brackets" },
+        { "name": "variable.other.property.fasmpp", "match": "(?:[A-Za-z_][A-Za-z0-9_]*|`[^`]*`)" }
+      ]
+    },
+    "setting-value": {
+      "begin": "=",
+      "end": "(?=[{}#])|$",
+      "beginCaptures": { "0": { "name": "keyword.operator.fasmpp" } },
+      "patterns": [{"include": "#options"}]
+    },
+    "options": {
+      "patterns": [
+        { "include": "#word" },
+        {
+          "begin": "(?<![A-Za-z0-9_`>])\\(",
+          "end": "\\)|(?=[{}])|^(?=\\s*(?:(?:import|macro|fn|for|if|else|return)\\b|(?:[A-Za-z_][A-Za-z0-9_]*|`[^`]*`)(?:\\.(?:[A-Za-z_][A-Za-z0-9_]*|`[^`]*`)|\\[[^\\]]*\\])*\\s*=(?!=)))",
+          "patterns": [{"include": "#options"}]
+        },
+        {
+          "name": "variable.other.enummember.fasmpp",
+          "match": "(?<![A-Za-z0-9_`./])(?:[A-Za-z_][A-Za-z0-9_]*|`[^`]*`)(?![A-Za-z0-9_`])(?!\\s*[(]|[./<])"
+        },
+        { "include": "#expression" }
+      ]
+    },
+    "expression": {
+      "patterns": [
+        { "include": "#comment" },
+        { "include": "#string" },
+        { "include": "#number" },
+        { "include": "#word" },
+        { "include": "#link" },
+        { "include": "#operator" },
+        { "include": "#brackets" },
+        { "include": "#generics" },
+        { "include": "#name" }
+      ]
+    },
+    "brackets": {
+      "patterns": [
+        {
+          "begin": "\\(",
+          "end": "\\)|(?=[{}])|^(?=\\s*(?:(?:import|macro|fn|for|if|else|return)\\b|(?:[A-Za-z_][A-Za-z0-9_]*|`[^`]*`)(?:\\.(?:[A-Za-z_][A-Za-z0-9_]*|`[^`]*`)|\\[[^\\]]*\\])*\\s*=(?!=)))",
+          "patterns": [{"include": "#expression"}]
+        },
+        {
+          "begin": "\\[",
+          "end": "\\]|(?=[{}])|^(?=\\s*(?:(?:import|macro|fn|for|if|else|return)\\b|(?:[A-Za-z_][A-Za-z0-9_]*|`[^`]*`)(?:\\.(?:[A-Za-z_][A-Za-z0-9_]*|`[^`]*`)|\\[[^\\]]*\\])*\\s*=(?!=)))",
+          "patterns": [{"include": "#expression"}]
+        }
+      ]
+    },
+    "generics": {
+      "begin": "(?<=[A-Za-z0-9_`])<(?!=)",
+      "end": ">|(?=[{}])|$",
+      "patterns": [{"include": "#expression"}]
+    },
+    "number": {
+      "name": "constant.numeric.fasmpp",
+      "match": "(?:[0-9][0-9_]*(?:\\s*'\\s*[hbdo]\\s*[0-9A-Fa-f_]+)?|'\\s*[hbdo]\\s*[0-9A-Fa-f_]+)"
+    },
+    "word": { "name": "keyword.control.fasmpp", "match": "\\b(?:import|as|return|true|false)\\b" },
+    "link": {
+      "patterns": [
+        { "name": "keyword.control.gap.fasmpp", "match": "~>" },
+        {
+          "match": "(->)(?:\\s*((?:[A-Za-z_][A-Za-z0-9_]*|`[^`]*`))(?![A-Za-z0-9_`])(?!\\s*[(]|[./<\\[]))?",
+          "captures": {
+            "1": { "name": "keyword.operator.link.fasmpp" },
+            "2": { "name": "variable.other.property.wire.fasmpp" }
+          }
+        }
+      ]
+    },
+    "operator": { "name": "keyword.operator.fasmpp", "match": "[=!<>]=|\\.\\.|~\\+|(?<![A-Za-z0-9_`])<|[-+*&|^~=>]" },
+    "name": {
+      "patterns": [
+        {
+          "match": "/\\s*((?:[A-Za-z_][A-Za-z0-9_]*|`[^`]*`))",
+          "captures": { "1": { "name": "variable.other.property.wire.fasmpp" } }
+        },
+        {
+          "match": "\\.((?:[A-Za-z_][A-Za-z0-9_]*|`[^`]*`))(?![A-Za-z0-9_`])(?=\\s*\\(|<(?!=))",
+          "captures": { "1": { "name": "entity.name.function.preprocessor.fasmpp" } }
+        },
+        {
+          "match": "\\.((?:[A-Za-z_][A-Za-z0-9_]*|`[^`]*`))",
+          "captures": { "1": { "name": "variable.other.property.fasmpp" } }
+        },
+        {
+          "match": "(?<![A-Za-z0-9_])([A-Za-z0-9_]*X[0-9]+Y[0-9]+)(?![A-Za-z0-9_`])(?:\\.((?:[A-Za-z_][A-Za-z0-9_]*|`[^`]*`)))?",
+          "captures": {
+            "1": { "name": "entity.name.namespace.fasmpp" },
+            "2": { "name": "entity.name.type.struct.fasmpp" }
+          }
+        },
+        {
+          "name": "support.function.fasmpp",
+          "match": "(?<![A-Za-z0-9_])(?:loc|tile|region|bels|wires|pips|bel|wire|pin|name|kind|str|len|div|mod|prohibit)\\b(?=\\s*\\()"
+        },
+        {
+          "name": "entity.name.function.preprocessor.fasmpp",
+          "match": "(?:[A-Za-z_][A-Za-z0-9_]*|`[^`]*`)(?![A-Za-z0-9_`])(?=\\s*\\(|<(?!=))"
+        },
+        { "name": "variable.other.readwrite.fasmpp", "match": "(?:[A-Za-z_][A-Za-z0-9_]*|`[^`]*`)" }
+      ]
+    }
+  }
+}
