@@ -4,9 +4,7 @@ use super::values::{NetId, Value};
 use super::{Evaluated, Evaluator, NamePlace, Place, Reported, all};
 use crate::device::PinId;
 use crate::route_reader::way_in;
-use crate::{
-    Constant, Device, Fault, NodeId, PinDirection, PipId, SiteId, Through, TileId, WireId,
-};
+use crate::{Constant, Device, NodeId, PinDirection, PipId, SiteId, Through, TileId, WireId};
 use fasm::language::{Expression, ExpressionKind, Hop, Name, Path, TextRange};
 use fasm::{
     Instance, Item, Link, Net, NetStatement, NetStatementKind, Route, RouteStart, Span, WireName,
@@ -304,7 +302,7 @@ impl<'a> Evaluator<'a> {
                 let is_input = device.pin_direction(*pin) == PinDirection::Input;
                 match input.filter(|input| !is_input && input.site == pin.site) {
                     Some(input) if link == Link::Path => {
-                        let pip = self.pip_through(input, *pin);
+                        let pip = device.pip_through(input, *pin);
                         let pip = self.reporting(range, pip)?;
                         let is_last = |step: &&mut (Link, Step)| matches!(step.1, Step::Pin(_));
                         match path.steps.last_mut().filter(is_last) {
@@ -326,25 +324,6 @@ impl<'a> Evaluator<'a> {
             }
         }
         Ok(())
-    }
-
-    /// The PIP from `input` through its Bel to `output`.
-    fn pip_through(&self, input: PinId, output: PinId) -> Result<PipId, Box<Fault>> {
-        let device = self.device;
-        let [from, to] = [input, output].map(|pin| device.pin_wire(pin));
-        let pip = device.pip(from, to).ok();
-        let pip = pip.filter(|&pip| device.site_through(pip) == Some(input.site));
-        pip.ok_or_else(|| {
-            let fault = Fault::NoPathThrough {
-                through: Through {
-                    site: device.site_name(input.site).to_owned(),
-                    entry: device.pin_name(input).to_owned(),
-                    exit: device.pin_name(output).to_owned(),
-                },
-                known: device.paths_through(input.site),
-            };
-            fault.into()
-        })
     }
 
     /// An item of a path. After a wire of `tile`, a name alone can be another wire there.

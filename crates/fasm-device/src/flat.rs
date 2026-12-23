@@ -260,14 +260,8 @@ impl<'a> Flattener<'a, '_> {
             SettingValue::Number(_) => None,
         };
         let Some((_, features)) = named else {
-            let known = options.iter().map(|(name, _)| name.clone());
-            return Err(Fault::UnknownOption {
-                site: device.site_name(site).to_owned(),
-                setting: setting.name.clone(),
-                option: setting.value.clone(),
-                known: known.map(SettingValue::Option).collect(),
-            }
-            .into());
+            let option = setting.value.clone();
+            return Err((device.unknown_option(site, &setting.name, options, option)).into());
         };
         let mut parts = Vec::with_capacity(features.len());
         for &index in features {
@@ -362,26 +356,13 @@ impl<'a> Flattener<'a, '_> {
         let span = lut.span.as_ref();
         let found = self.faults.reporting(span, device.lut(site, &lut.name))?;
         let output = (found.outputs.iter()).find(|output| output.name == lut.output);
-        let output = output.ok_or_else(|| Fault::UnknownLutOutput {
-            site: device.site_name(site).to_owned(),
-            lut: lut.name.clone(),
-            output: lut.output.clone(),
-            known: (found.outputs.iter())
-                .map(|output| output.name.clone())
-                .collect(),
-        });
+        let output = output.ok_or_else(|| device.unknown_lut_output(site, found, &lut.output));
         let output = self.faults.reporting(span, output)?;
         let table = match table(&lut.function, &output.inputs) {
             Ok(table) => table,
             Err(unknown) => {
                 for input in unknown {
-                    let fault = Fault::UnknownLutInput {
-                        site: device.site_name(site).to_owned(),
-                        lut: lut.name.clone(),
-                        output: lut.output.clone(),
-                        input: input.to_owned(),
-                        known: output.inputs.clone(),
-                    };
+                    let fault = device.unknown_lut_input(site, found, output, input);
                     self.faults.report(fault, span);
                 }
                 return None;

@@ -75,18 +75,9 @@ pub(crate) fn find_step<'a>(
         }
         Step::Through { site, entry, exit } => {
             let site = device.site(site)?;
-            let from = device.pin(site, entry)?;
-            let to = device.pin(site, exit)?;
-            let pip =
-                (device.pip(from, to).ok()).filter(|&pip| device.site_through(pip) == Some(site));
-            FoundStep::Through(pip.ok_or_else(|| Fault::NoPathThrough {
-                through: crate::Through {
-                    site: device.site_name(site).to_owned(),
-                    entry: entry.clone(),
-                    exit: exit.clone(),
-                },
-                known: device.paths_through(site),
-            })?)
+            let entry = device.site_pin(site, entry)?;
+            let exit = device.site_pin(site, exit)?;
+            FoundStep::Through(device.pip_through(entry, exit)?)
         }
     })
 }

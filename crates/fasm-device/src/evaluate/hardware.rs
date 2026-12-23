@@ -202,14 +202,7 @@ impl<'a> Evaluator<'a> {
     ) -> Result<(), Box<Fault>> {
         let device = self.device;
         if let (Some((lut, output)), None) = (lut, value.value.literal()) {
-            let known = lut.outputs.iter().map(|output| output.name.clone());
-            let fault = Fault::UnknownLutOutput {
-                site: device.site_name(bel).to_owned(),
-                lut: lut.name.clone(),
-                output: output.to_owned(),
-                known: known.collect(),
-            };
-            return Err(fault.into());
+            return Err(device.unknown_lut_output(bel, lut, output).into());
         }
         if let ExpressionKind::Name(option) = &value.value
             && self.lookup(option.as_str()).is_none()
@@ -354,13 +347,8 @@ impl<'a> Evaluator<'a> {
             (_, true) => Ok(Some(SettingValue::Option(text.to_owned()))),
             (Some(_), false) => Ok(None),
             (None, false) => {
-                let known = options.iter().map(|(option, _)| option.clone());
-                let fault = Fault::UnknownOption {
-                    site: self.device.site_name(bel).to_owned(),
-                    setting: setting.name.clone(),
-                    option: SettingValue::Option(text.to_owned()),
-                    known: known.map(SettingValue::Option).collect(),
-                };
+                let option = SettingValue::Option(text.to_owned());
+                let fault = (self.device).unknown_option(bel, &setting.name, options, option);
                 Err(self.report(range, fault))
             }
         }
@@ -440,13 +428,7 @@ impl<'a> Evaluator<'a> {
             (_, true) => Ok(Some(Logic::Input(text.to_owned()))),
             (Some(_), false) => Ok(None),
             (None, false) => {
-                let fault = Fault::UnknownLutInput {
-                    site: self.device.site_name(bel).to_owned(),
-                    lut: lut.name.clone(),
-                    output: output.name.clone(),
-                    input: text.to_owned(),
-                    known: output.inputs.clone(),
-                };
+                let fault = self.device.unknown_lut_input(bel, lut, output, text);
                 Err(self.report(range, fault))
             }
         }
