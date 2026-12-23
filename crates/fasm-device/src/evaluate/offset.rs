@@ -75,4 +75,35 @@ impl Offset {
             tile: device.tile_name(tile).to_owned(),
         })
     }
+    /// The Bel that `~+` gives. A step goes to the next tile that has a Bel of the same type at
+    /// the same place.
+    pub(super) fn next_bel(self, device: &Device, bel: SiteId) -> Result<SiteId, ProgramFault> {
+        let needed = match (self.columns, self.rows) {
+            (0, count) | (count, 0) => count.unsigned_abs(),
+            _ => return Err(ProgramFault::TwoDirections { offset: self }),
+        };
+        let (tile, index) = device.site_place(bel);
+        let site_type = device.site_type(bel);
+        let (mut column, mut row) = device.grid_place(tile);
+        let mut last = bel;
+        for found in 0..needed {
+            last = loop {
+                column += self.columns.signum() as i32;
+                row += self.rows.signum() as i32;
+                let tile = device
+                    .tile_at(column, row)
+                    .ok_or_else(|| ProgramFault::TooFewBels {
+                        bel: device.site_name(bel).to_owned(),
+                        site_type: site_type.to_owned(),
+                        offset: self,
+                        found,
+                    })?;
+                let next = device.site_in(tile, index);
+                if let Some(next) = next.filter(|&next| device.site_type(next) == site_type) {
+                    break next;
+                }
+            };
+        }
+        Ok(last)
+    }
 }

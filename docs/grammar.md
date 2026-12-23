@@ -64,7 +64,7 @@ xor         = and { "^" and }
 and         = comparison { "&" comparison }
 comparison  = range [ ( "==" | "!=" | "<" | "<=" | ">" | ">=" ) range ]
 range       = sum [ ".." sum ]
-sum         = product { ( "+" | "-" ) product }
+sum         = product { ( "+" | "-" | "~+" ) product }
 product     = unary { "*" unary }
 unary       = [ "~" | "-" ] postfix
 postfix     = primary { "." name [ generics ] | "/" name | "[" expression "]" | arguments }

@@ -100,6 +100,7 @@ impl BinaryOperator {
             Self::Range => "..",
             Self::Add => " + ",
             Self::Subtract => " - ",
+            Self::Next => " ~+ ",
             Self::Multiply => " * ",
         }
     }

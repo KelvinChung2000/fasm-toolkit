@@ -200,7 +200,7 @@ These operators are in order, and the first one binds tightest:
 |---|---|
 | `~`, `-` before a value | `Bool` or a LUT input for `~`, `Int` or `Offset` for `-` |
 | `*` | `Int`. An `Int` also multiplies an `Offset` |
-| `+`, `-` | `Int`, or a `Loc`, a `Bel` or an `Offset` with an `Offset` after it. `+` also joins two `Str` |
+| `+`, `-`, `~+` | `Int`, or a `Loc`, a `Bel` or an `Offset` with an `Offset` after it. `+` also joins two `Str`. `~+` takes a `Bel` and an `Offset` |
 | `..` | `Int`. `0..4` has the numbers 0 to 3 |
 | `==`, `!=`, `<`, `<=`, `>`, `>=` | `Int`. `==` and `!=` also take two values of another type, but no `List`, `Net`, `Macro` or `Instance` |
 | `&`, then `^`, then `\|` | `Bool` or LUT inputs |
@@ -217,6 +217,7 @@ above = base + (0, -1)
 STEP = (3, -2)
 far = base + STEP * 2
 next = X1Y13 + (0, -1)
+carry = base ~+ (0, -1)
 ```
 
 - `(COLUMNS, ROWS)` is an `Offset`. It counts every tile of the grid. A negative number of rows goes
@@ -225,6 +226,10 @@ next = X1Y13 + (0, -1)
   `above` is `X1Y12.A`. A `Loc` plus an `Offset` is the other tile.
 - A place outside the grid is a fault, and so is a tile without such a Bel. This also holds for each
   `+` of a sum. Join the offsets first where that matters, as in `base + (a + b)`.
+- `BEL ~+ OFFSET` is the next Bel of the same type at the same place in its tile. It skips every tile
+  without one, so `~+ (0, -i)` follows a carry chain across a clock row. One of the two numbers is 0.
+- Site names can count the other way. From `SLICE_X0Y99` on 7-series, `~+ (0, -1)` goes up to
+  `SLICE_X0Y100`.
 - A step after a sum needs `( )`, as in `(base + (0, -1)).O`.
 
 ### Names and scopes
@@ -403,7 +408,6 @@ if kind(src) == "FABULOUS_LC" {
 
 | Function | Result |
 |---|---|
-| `up(from, by)`, `down(from, by)`, `left(from, by)`, `right(from, by)` | `Loc` or `Bel` that is `by` steps from the `Loc` or `Bel` `from` |
 | `loc(of)` | `Loc` of a `Bel`, `Wire`, `Pip` or `Pin` |
 | `tile(at)` | List of every Bel, wire and PIP of the tile `at` |
 | `region(from, to)` | List of every Bel, wire and PIP in the tiles between two corners |
@@ -417,14 +421,6 @@ if kind(src) == "FABULOUS_LC" {
 | `len(of)` | `Int` with the number of items of a list |
 | `div(number, by)`, `mod(number, by)` | Quotient and remainder, where the remainder is never negative |
 | `prohibit(what)` | No result. The design stays out of a `Bel`, `Wire`, `Pip` or list of them |
-
-From a Bel, one step is the next tile that has a Bel of the same type at the same place. Tiles
-without one do not count. From a `Loc`, one step is the next tile of the grid. A negative `by` goes
-the other way.
-
-`up` goes to the smaller rows of the grid. The names of the tiles can count the other way. From
-`X1Y13.A` of the FABulous demo, one step up is `X1Y12.A`. From `SLICE_X0Y100` on 7-series, it is
-`SLICE_X0Y101`.
 
 ### Prohibit parts of the device
 

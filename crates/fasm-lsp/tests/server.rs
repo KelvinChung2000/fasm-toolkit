@@ -320,7 +320,7 @@ fn a_design_that_two_files_show_has_each_fault_once(
 fn a_fault_of_a_call_is_in_the_macro_and_names_the_calls(#[values(COLUMN, ROW)] fabric: Names) {
     let marked = format!(
         "{HEAD}macro m(at: Bel) {{\n  at {{ CLOCK = §BLUE§ }}\n}}\n\
-         macro pair(at: Bel) {{\n  for i in 0..2 {{\n    a[i] = m(AHEAD(at, i))\n  }}\n}}\n\
+         macro pair(at: Bel) {{\n  for i in 0..2 {{\n    a[i] = m(at ~+ STRIDE * i)\n  }}\n}}\n\
          u = pair(MIX1)\n"
     );
     let (text, fault) = range(&fabric.fill(&marked));
@@ -328,7 +328,7 @@ fn a_fault_of_a_call_is_in_the_macro_and_names_the_calls(#[values(COLUMN, ROW)] 
     editor.open("main.fasmpp", 1, &text);
     let found = editor.diagnostics("main.fasmpp", Some(1));
     assert_eq!(codes(&found), ["unknown-option"]);
-    let calls: Vec<_> = ["a[i] = m(AHEAD(at, i))", "u = pair(MIX1)"]
+    let calls: Vec<_> = ["a[i] = m(at ~+ STRIDE * i)", "u = pair(MIX1)"]
         .map(|call| {
             let call = fabric.fill(call);
             let (_, range) = range(&text.replace(&call, &format!("§{call}§")));
@@ -378,7 +378,7 @@ fn twice(n: Int) -> Int {
   return n * 2
 }
 for i in 0..2 {
-  u[i] = cell<twice(i)>(AHEAD(MIX1, i))
+  u[i] = cell<twice(i)>(MIX1 ~+ STRIDE * i)
   if i > 0 {
     u[i - 1].mix.O ~> u[i].ci
   }
@@ -445,7 +445,7 @@ fn a_name_leads_to_its_definition(
 
 /// A word that no definition is for.
 #[rstest]
-#[case::library("AHEAD§(MIX1")]
+#[case::library("loc§(MIX1")]
 #[case::tile("X = §TILE1")]
 #[case::pin("PAD1.Z§")]
 fn a_name_of_the_device_or_the_library_has_no_definition(
@@ -504,7 +504,7 @@ macro cell(at: Bel<MIX>) {
 }
 macro line<M: Macro, N: Int>(base: Bel) {
   for i in 0..N {
-    s[i] = M(AHEAD(base, i))
+    s[i] = M(base ~+ STRIDE * i)
   }
 }
 macro none(at: Bel<MIX>) {
@@ -516,6 +516,7 @@ pad = PAD1 {}
 n = pad.Z ~> one.d
 word = \"é\"
 mask = 8'h0F
+size = len([1, 2])
 ";
 
 /// The first is a part of `MACROS` with a `§` in the word. The text of the hover has the others.
@@ -526,7 +527,7 @@ mask = 8'h0F
 #[case::macro_parameter("line<§M", &["M: Macro = cell"])]
 #[case::variable_of_a_loop("for §i in", &["i: Int\n", "First values in 1 call: `0`, `1`"])]
 #[case::macro_name("l = l§ine", &["```fasmpp\nmacro line<M: Macro, N: Int>(base: Bel)\n```"])]
-#[case::library_function("§AHEAD(base", &["AHEAD(from: Loc | Bel, by: Int) -> Loc | Bel", "\n\nThe tile or the similar Bel"])]
+#[case::library_function("§len([1", &["len(of: List) -> Int", "\n\nThe number of items"])]
 #[case::cell("pa§d = PAD1", &["pad: Bel<PAD> = PAD1", "Bel `PAD1` of type `PAD`, in tile `TILE1`", "Inputs: `D`", "Outputs: `Z`"])]
 #[case::settings_of_a_bel("cell(MIX4§)", &["MIX4: Bel<MIX>\n", "Settings: `CLOCK`, `TABLE`, `LEVEL`", "LUT outputs: `TABLE.LOW`"])]
 #[case::setting("CLO§CK", &["Setting `CLOCK`: `RISING`, `FALLING`"])]
@@ -598,13 +599,13 @@ fn hover_tells_what_the_device_has(
     editor.stop();
 }
 
-const LIBRARY_NAMES: &str = "up down left right loc tile region bels wires pips bel wire pin name \
+const LIBRARY_NAMES: &str = "loc tile region bels wires pips bel wire pin name \
                              kind str len div mod prohibit";
 
 /// The text with `marked` at its end does not parse, so the values come from the text before.
 /// After `...`, only the library and the device follow.
 #[rstest]
-#[case::name("x = §", "cell line none l one pad n word mask ...")]
+#[case::name("x = §", "cell line none l one pad n word mask size ...")]
 #[case::part_of_a_name("x = wo§", "word")]
 #[case::tile("x = TILE1§", "TILE1")]
 #[case::pin_of_a_cell("pad.§", "D Z")]
@@ -624,13 +625,13 @@ const LIBRARY_NAMES: &str = "up down left right loc tile region bels wires pips 
 #[case::keyword_of_a_loop("for k §", "in")]
 #[case::name_in_a_loop(
     "for k in 0..4 {\n  x[k] = §",
-    "cell line none l one pad n word mask k ..."
+    "cell line none l one pad n word mask size k ..."
 )]
 #[case::setting("MIX3 {\n  §", "CLOCK TABLE LEVEL TABLE.LOW TABLE.HIGH for if")]
 #[case::part_of_a_setting("MIX3 {\n  TABLE.L§", "TABLE.LOW")]
 #[case::option(
     "m = MIX3 {\n  CLOCK = §",
-    "RISING FALLING cell line none l one pad n word mask m ..."
+    "RISING FALLING cell line none l one pad n word mask size m ..."
 )]
 #[case::option_with_quotes("m = MIX3 {\n  LEVEL = \"1.§", "\"1.0\" \"1.8\"")]
 #[case::input_of_a_lut("m = MIX3 {\n  TABLE.LOW = I0 & I§", "I0 I1")]
@@ -655,7 +656,7 @@ fn completion_offers_what_fits(
     let expected = fabric.fill(expected);
     let names = match expected.strip_suffix(" ...") {
         Some(names) => {
-            let library = labels.iter().position(|label| *label == "up").unwrap();
+            let library = labels.iter().position(|label| *label == "loc").unwrap();
             let functions = LIBRARY_NAMES.split_whitespace();
             assert!(
                 labels
@@ -868,10 +869,10 @@ fn highlighting_is_of_the_last_text(
      MIX:struct 8'hFF:number"
 )]
 #[case::uses(
-    "import \"l\" as lib\nmacro m(at: Bel) {\n}\nu = m(TILE1.MIX)\nk = up(u.x, 3)\nn = lib.y.Z ~> u.d\nif k == true {\n}\n",
+    "import \"l\" as lib\nmacro m(at: Bel) {\n}\nu = m(TILE1.MIX)\nk = u.x ~+ (0, 3)\nn = lib.y.Z ~> u.d\nif k == true {\n}\n",
     "import:keyword \"l\":string as:keyword lib:variable macro:keyword m:macro at:parameter \
      Bel:type u:variable.instance =:operator m:macro TILE1:namespace MIX:struct k:variable \
-     =:operator up:function.defaultLibrary u:variable.instance x:property 3:number \
+     =:operator u:variable.instance x:property ~+:operator 0:number 3:number \
      n:variable.net =:operator lib:variable y:property Z:property ~>:keyword.gap \
      u:variable.instance d:property if:keyword k:variable ==:operator true:keyword"
 )]

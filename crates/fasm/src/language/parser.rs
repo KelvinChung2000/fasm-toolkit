@@ -680,6 +680,7 @@ fn operator(cursor: &Cursor<'_>) -> Option<(BinaryOperator, usize)> {
         [b'+', ..] => (BinaryOperator::Add, 1),
         [b'-', b'>', ..] => return None,
         [b'-', ..] => (BinaryOperator::Subtract, 1),
+        [b'~', b'+', ..] => (BinaryOperator::Next, 2),
         [b'*', ..] => (BinaryOperator::Multiply, 1),
         _ => return None,
     };

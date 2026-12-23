@@ -50,7 +50,7 @@ fn at_a_mix(statements: &str) -> String {
 #[case::gaps("line<stage, 3>", STAGE.to_owned(), "MIX1 MIX2")]
 #[case::path(
     "m",
-    at_a_mix("a = at {}\nb = AHEAD(at, 1) {}\na.O -> loc(at)/TAP_OUT -> b.I1"),
+    at_a_mix("a = at {}\nb = at ~+ STRIDE {}\na.O -> loc(at)/TAP_OUT -> b.I1"),
     "MIX1"
 )]
 #[case::rest_of_the_file(
@@ -100,9 +100,9 @@ fn anchors_agree_with_a_design(#[values(COLUMN, ROW)] fabric: Names, #[case] exp
     STAGE.to_owned(),
     "macro `line<stage, 9>` fits at no Bel. The other faults here are those at MIX1. Correct the \
      macro, or give it other arguments\n\
-     line 12 (via line(...)): the device has no MIX at step 4 AHEAD from MIX1. The last one is at \
-     step 3. Start at another Bel, or go fewer steps",
-    &["no-anchor", "too-few-sites"]
+     line 12 (via line(...)): the grid has only 3 more MIX from MIX1 in the direction of \
+     FOUR_ON. Start at another Bel, or use a smaller offset",
+    &["no-anchor", "too-few-bels"]
 )]
 #[case::fault_that_the_most_bels_have(
     "m",
@@ -132,7 +132,7 @@ fn macro_that_fits_nowhere_is_a_fault(
 
 #[rstest]
 #[case::cells_and_pips(
-    "b = AHEAD(at, 1) {}\na = at {}\nc = PAD3 {}\nc.Z -> TILE3/TWIN0 -> MEET",
+    "b = at ~+ STRIDE {}\na = at {}\nc = PAD3 {}\nc.Z -> TILE3/TWIN0 -> MEET",
     "MIX2 MIX1 PAD3",
     &["TILE3 PAD_OUT -> TWIN0", "TILE3 TWIN0 -> MEET"]
 )]
@@ -200,7 +200,7 @@ fn port_has_its_wire_and_its_direction(
 
 #[rstest]
 #[case::bel_of_another_type("", "PAD2", &["wrong-type"])]
-#[case::bel_where_it_does_not_fit("AHEAD(at, 1) {}", "MIX4", &["too-few-sites"])]
+#[case::bel_where_it_does_not_fit("at ~+ STRIDE {}", "MIX4", &["too-few-bels"])]
 #[case::gap("b = PAD1 {}\nb.Z ~> at.I0", "MIX2", &["open-gap"])]
 fn footprint_needs_a_macro_without_a_fault(
     #[values(COLUMN, ROW)] fabric: Names,

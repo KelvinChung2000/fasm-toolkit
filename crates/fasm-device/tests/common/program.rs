@@ -17,7 +17,7 @@ macro stage(at: Bel<MIX>) {
 }
 macro line<M: Macro, N: Int>(base: Bel) {
   for i in 0..N {
-    s[i] = M(AHEAD(base, i))
+    s[i] = M(base ~+ STRIDE * i)
     if i > 0 {
       s[i - 1].q ~> s[i].d
     }

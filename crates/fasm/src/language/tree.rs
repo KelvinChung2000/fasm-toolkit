@@ -425,6 +425,8 @@ pub enum BinaryOperator {
     Range,
     Add,
     Subtract,
+    /// `~+`, to the next Bel of the same type
+    Next,
     Multiply,
 }
 
@@ -485,7 +487,7 @@ impl BinaryOperator {
             | Self::Greater
             | Self::GreaterOrEqual => Level::Comparison,
             Self::Range => Level::Range,
-            Self::Add | Self::Subtract => Level::Sum,
+            Self::Add | Self::Subtract | Self::Next => Level::Sum,
             Self::Multiply => Level::Product,
         }
     }

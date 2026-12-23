@@ -35,10 +35,10 @@ def _write(tmp_path: Path, text: str) -> Path:
         (
             'fasmpp 2\ndesign d for "p"\nimport "no/such/file"as x # a\n\n'
             "macro m<M:Macro,N:Int>(at:Bel<S>){ # b\n# c\n\nfor i in 0..N{\n"
-            "p[i]=M(down(at,i)) # d\nif i>0{\np[i-1].q~>p[i].d\n}\n}\n} # e\n",
+            "p[i]=M(at~+(0,i)) # d\nif i>0{\np[i-1].q~>p[i].d\n}\n}\n} # e\n",
             'fasmpp 2\ndesign d for "p"\n\nimport "no/such/file" as x # a\n\n'
             "macro m<M: Macro, N: Int>(at: Bel<S>) { # b\n  # c\n\n"
-            "  for i in 0..N {\n    p[i] = M(down(at, i)) # d\n    if i > 0 {\n"
+            "  for i in 0..N {\n    p[i] = M(at ~+ (0, i)) # d\n    if i > 0 {\n"
             "      p[i - 1].q ~> p[i].d\n    }\n  }\n} # e\n",
         ),
     ],

@@ -1,5 +1,5 @@
 use crate::evaluate::ProgramFault;
-use crate::{DeviceError, Direction, Repr};
+use crate::{DeviceError, Repr};
 use fasm::language::Target;
 use fasm::{Call, Design, FileId, Pin, PipName, SettingValue, Span, Version, WireName};
 use std::fmt::{self, Display, Formatter};
@@ -362,17 +362,6 @@ pub enum Fault {
     #[error("the file {} is not read. Read the design with `load_design`", Repr(.path))]
     UnreadImport { path: String },
     #[error(
-        "the device has no {site_type} at step {needed} {direction} from {start}. The last one is \
-         at step {found}. Start at another Bel, or go fewer steps"
-    )]
-    TooFewSites {
-        start: String,
-        site_type: String,
-        direction: Direction,
-        found: u64,
-        needed: u64,
-    },
-    #[error(
         "macro {} fits at no Bel. The other faults here are those at {bel}. Correct the macro, \
          or give it other arguments",
         Code(.expression)
@@ -653,7 +642,6 @@ impl Fault {
             Self::AlreadyUpgraded => "already-upgraded",
             Self::OpenGap { .. } => "open-gap",
             Self::UnreadImport { .. } => "unread-import",
-            Self::TooFewSites { .. } => "too-few-sites",
             Self::NoAnchor { .. } => "no-anchor",
             Self::NoBelOfType { .. } => "no-bel-of-type",
             Self::SameBlackBox { .. } => "same-black-box",

@@ -101,7 +101,7 @@ fn value(text: &str) -> Expression {
 #[case::entry_blocks(
     "a {\n  for i in 0..2 {\n    A = i\n  }\n  if b {\n    C\n  } else {\n    D\n  }\n}\n"
 )]
-#[case::offsets("a = (0, -1)\nb = c + (i * 2, 1 + d) {\n  E\n}\nf = m<(0, 1), 2>(b - (1, 0))\n")]
+#[case::offsets("a = (0, -1)\nb = c + (i * 2, 1 + d) {\n  E\n}\nf = m<(0, 1), 2>(b ~+ (1, 0))\n")]
 #[case::call("prohibit(X1Y1/A -> B)\n")]
 #[case::backticks("`u_core/q[3]` = `for`.`a b`/`é`\n")]
 #[case::features("INT_X0Y0.PIP.A\nX.INIT[3:0] = 4'b1010 { a = \"b\" }\nX.B[2]\nX.B = 1\n")]
@@ -164,6 +164,7 @@ fn a_header_keeps_its_comments() {
 #[case("0..a + b", "0..(a + b)")]
 #[case("a - b * c", "a - (b * c)")]
 #[case("a + (0, 1) * b", "a + ((0, 1) * b)")]
+#[case("a ~+ b * c", "a ~+ (b * c)")]
 #[case("-a * b", "(-a) * b")]
 #[case("~a.b", "~(a.b)")]
 #[case("a - b + c", "(a - b) + c")]

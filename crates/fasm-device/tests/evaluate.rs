@@ -99,6 +99,11 @@ fn flat(design: &Design, fabric: &Names) -> String {
        PAD1.Z ~> (TILE1 + step)/TWIN0 ~> (MIX1 + (0, 0)).I0\n}\n",
     "r.c[0] = MIX3 {}\nr.c[1] = MIX4 {}\nMIX2 {}\nPAD1 {}\nMIX1 {}\n\nPAD1.Z ~> TILE2/TWIN0 ~> MIX1.I0\n"
 )]
+#[case::next_bels(
+    "FIRST_KNOB ~+ STRIDE {}\nNEXT_KNOB ~+ -STRIDE {}\nMIX4 ~+ STRIDE * -3 {}\n\
+     MIX2 ~+ (0, 0) {}\n",
+    "NEXT_KNOB {}\nFIRST_KNOB {}\nMIX1 {}\nMIX2 {}\n"
+)]
 #[case::constants(
     "1'b0 ~> MIX1.I0\n1'b0 ~> [MIX2.I0, MIX2.I1]\none = 1'b1 ~> MIX1.I1\none ~> MIX3.I0\n",
     "MIX1 {}\nMIX2 {}\nMIX3 {}\n\n\
@@ -106,7 +111,7 @@ fn flat(design: &Design, fabric: &Names) -> String {
      one = [1'b1 ~> MIX1.I1, 1'b1 ~> MIX3.I0]\n"
 )]
 #[case::wire_beside_the_bel_of_a_macro(
-    "macro tap(at: Bel<MIX>) {\n  c = at {}\n  entry = AHEAD(loc(at), 1)/TWIN0\n  \
+    "macro tap(at: Bel<MIX>) {\n  c = at {}\n  entry = (loc(at) + STRIDE)/TWIN0\n  \
        entry ~> c.I0\n}\n\
      a = tap(MIX1)\nb = tap(MIX2)\nPAD4.Z ~> a.entry\nPAD4.Z ~> b.entry\n",
     "a.c = MIX1 {}\nb.c = MIX2 {}\nPAD4 {}\n\n\
@@ -171,8 +176,8 @@ fn program_gives_a_flat_design(
     &["name-twice"]
 )]
 #[case::name_of_the_library(
-    "up = 1",
-    "line 4: `up` is a function of the library, so it cannot get a value. Choose another name",
+    "loc = 1",
+    "line 4: `loc` is a function of the library, so it cannot get a value. Choose another name",
     &["taken-name"]
 )]
 #[case::name_of_a_tile(
@@ -293,8 +298,8 @@ fn program_gives_a_flat_design(
     &["division-by-zero"]
 )]
 #[case::missing_argument_of_the_library(
-    "x = up(1)",
-    "line 4: `up` takes 2 arguments (from: Loc | Bel, by: Int), but this call has 1",
+    "x = wire(TILE1)",
+    "line 4: `wire` takes 2 arguments (at: Loc, name: Str), but this call has 1",
     &["wrong-count"]
 )]
 #[case::index_beyond_the_end(
@@ -303,8 +308,8 @@ fn program_gives_a_flat_design(
     &["unknown-item"]
 )]
 #[case::function_without_a_call(
-    "x = up",
-    "line 4: `up` is a function, not a value. Call it, as in `up(...)`",
+    "x = loc",
+    "line 4: `loc` is a function, not a value. Call it, as in `loc(...)`",
     &["function-as-value"]
 )]
 #[case::name_after_a_number(
@@ -333,17 +338,27 @@ fn program_gives_a_flat_design(
     "line 8: instance `i` has no name `z`. It has only `k`",
     &["unknown-field"]
 )]
-#[case::steps_out_of_the_bels(
-    "x = AHEAD(MIX4, 1)",
-    "line 4: the device has no MIX at step 1 AHEAD from MIX4. The last one is at step 0. \
-     Start at another Bel, or go fewer steps",
-    &["too-few-sites"]
+#[case::next_bel_after_the_last(
+    "x = MIX2 ~+ STRIDE * 3",
+    "line 4: the grid has only 2 more MIX from MIX2 in the direction of THREE_ON. Start at another \
+     Bel, or use a smaller offset",
+    &["too-few-bels"]
 )]
-#[case::steps_out_of_the_grid(
-    "x = AHEAD(TILE4, 2)",
-    "line 4: tile TILE4 has no tile 2 steps AHEAD, because the last one is at step 1. Choose \
-     another start or fewer steps",
-    &["outside-grid"]
+#[case::next_bel_in_two_directions(
+    "x = MIX1 ~+ (3, -2)",
+    "line 4: `~+` goes along the columns or along the rows, but (3, -2) does both. Write one `~+` \
+     for each",
+    &["two-directions"]
+)]
+#[case::next_of_a_tile(
+    "x = TILE1 ~+ STRIDE",
+    "line 4: the left side of `~+` needs a Bel, but this is the Loc TILE1",
+    &["wrong-type"]
+)]
+#[case::number_for_the_next_bel(
+    "x = MIX1 ~+ 1",
+    "line 4: the right side of `~+` needs an Offset, but this is the Int 1",
+    &["wrong-type"]
 )]
 #[case::offset_out_of_the_grid(
     "x = TILE1 + (-9, -9)",
@@ -753,13 +768,13 @@ fn format_keeps_the_flat_text(#[values(COLUMN, ROW)] fabric: Names) {
     &[]
 )]
 #[case::names_that_no_program_can_define(
-    "inst \"a\" MIX at MIX1 {\n}\ninst \"a.b\" PAD at PAD1 {\n}\ninst \"up\" PAD at PAD2 {\n}\n\
+    "inst \"a\" MIX at MIX1 {\n}\ninst \"a.b\" PAD at PAD1 {\n}\ninst \"loc\" PAD at PAD2 {\n}\n\
      net \"a\" {\n  outpin \"a.b\" Z\n  pip TILE1 PAD_OUT -> TWIN0\n  pip TILE1 TWIN0 -> TAP\n  inpin \"a\" I\n}\n\
-     net \"up.x\" {\n  outpin \"up\" Z\n  pip TILE2 PAD_OUT -> TWIN0\n  pip TILE2 TWIN0 -> TAP\n}\n",
+     net \"loc.x\" {\n  outpin \"loc\" Z\n  pip TILE2 PAD_OUT -> TWIN0\n  pip TILE2 TWIN0 -> TAP\n}\n",
     "a = MIX1 {}\n`a.b` = PAD1 {}\nPAD2 {}\n\n\
      `a.b`.Z -> TILE1/PAD_OUT\nTILE1/PAD_OUT -> TWIN0\nTILE1/TWIN0 -> TAP\nTILE1/TAP -> a.I\n\
-     `up.x` = [PAD2.Z -> TILE2/PAD_OUT, TILE2/PAD_OUT -> TWIN0, TILE2/TWIN0 -> TAP]\n",
-    &[("up", "PAD2"), ("a", "a.b.Z")]
+     `loc.x` = [PAD2.Z -> TILE2/PAD_OUT, TILE2/PAD_OUT -> TWIN0, TILE2/TWIN0 -> TAP]\n",
+    &[("loc", "PAD2"), ("a", "a.b.Z")]
 )]
 fn older_design_has_a_text(
     #[values(COLUMN, ROW)] fabric: Names,
@@ -789,7 +804,7 @@ fn older_design_has_a_text(
 #[test]
 fn library_lists_each_function() {
     let signatures: Vec<_> = LIBRARY.iter().map(ToString::to_string).collect();
-    assert_eq!(signatures[0], "up(from: Loc | Bel, by: Int) -> Loc | Bel");
+    assert_eq!(signatures[0], "loc(of: Bel | Wire | Pip | Pin) -> Loc");
     assert_eq!(
         signatures.last().unwrap(),
         "prohibit(what: Bel | Wire | Pip | List<Bel | Wire | Pip>)"

@@ -450,6 +450,18 @@ impl<'a> Evaluator<'a> {
                 }
                 i64::checked_sub
             }
+            BinaryOperator::Next => {
+                let (Value::Bel(bel), Value::Offset(offset)) = (&left.0, &right.0) else {
+                    let is_bel = matches!(left.0, Value::Bel(_));
+                    let (role, kind, (value, range)) = match is_bel {
+                        true => (Role::Right(operator), &[Kind::Offset], right),
+                        false => (Role::Left(operator), &[Kind::Bel], left),
+                    };
+                    return Err(self.wrong_type(range, role, one(kind), &value));
+                };
+                let next = offset.next_bel(self.device, *bel).map(Value::Bel);
+                return next.map_err(|fault| self.report(range, fault));
+            }
             BinaryOperator::Multiply => {
                 let product = match (&left.0, &right.0) {
                     (Value::Offset(offset), Value::Int(count))

@@ -6,8 +6,7 @@ use himbaechel_chipdb::chipdb::FormatVersion;
 /// `MIX_SITE`, `PAD_SITE`, `MIX_NAME` and `KIND`, and the feature of a PIP `source>destination`.
 /// In a grid, the inner tiles are `TILE1` to `TILE4` with the sites `MIX1` and `PAD1` to `MIX4`
 /// and `PAD4`. The first tile has the site `MIX0`, and the last tile is `LAST` with `LAST_SITE`
-/// in the place of `MIX`. `AHEAD` is the direction from `MIX1` to `MIX2`, and
-/// `STRIDE` is the offset between them.
+/// in the place of `MIX`. `STRIDE` is the offset from `MIX1` to `MIX2`.
 pub struct Names {
     file: fn(FormatVersion) -> Vec<u8>,
     words: &'static [(&'static str, &'static str)],
@@ -57,8 +56,11 @@ pub const COLUMN: Names = Names {
         ("MIX_NAME", "MIX_Y0"),
         ("LAST_SITE", "KNOB_X4Y5"),
         ("LAST", "ODD_X0Y5"),
-        ("AHEAD", "down"),
+        ("FIRST_KNOB", "KNOB_X0Y0"),
+        ("NEXT_KNOB", "KNOB_X0Y5"),
         ("STRIDE", "(0, 1)"),
+        ("THREE_ON", "(0, 3)"),
+        ("FOUR_ON", "(0, 4)"),
         ("CORNER", "column -9 and row -8"),
         ("EDGES", "columns 0 to 0 and rows 0 to 5"),
     ],
@@ -85,8 +87,11 @@ pub const ROW: Names = Names {
         ("MIX_NAME", "M"),
         ("LAST_SITE", "X5Y0.K2"),
         ("LAST", "X5Y0"),
-        ("AHEAD", "right"),
+        ("FIRST_KNOB", "X0Y0.K0"),
+        ("NEXT_KNOB", "X5Y0.K0"),
         ("STRIDE", "(1, 0)"),
+        ("THREE_ON", "(3, 0)"),
+        ("FOUR_ON", "(4, 0)"),
         ("CORNER", "column -8 and row -9"),
         ("EDGES", "columns 0 to 5 and rows 0 to 0"),
     ],

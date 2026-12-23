@@ -75,7 +75,9 @@ fn next(rest: &str) -> (TokenKind, usize) {
         [b'0'..=b'9' | b'\'', ..] => (TokenKind::Number, number(rest)),
         [b'-', b'>', ..] => (TokenKind::Link(Link::Path), 2),
         [b'~', b'>', ..] => (TokenKind::Link(Link::Gap), 2),
-        [b'.', b'.', ..] | [b'=' | b'!' | b'<' | b'>', b'=', ..] => (TokenKind::Mark, 2),
+        [b'.', b'.', ..] | [b'~', b'+', ..] | [b'=' | b'!' | b'<' | b'>', b'=', ..] => {
+            (TokenKind::Mark, 2)
+        }
         [first, ..] if is_word((*first).into()) => {
             let end = bytes.iter().position(|byte| !is_word((*byte).into()));
             let word = &rest[..end.unwrap_or(rest.len())];

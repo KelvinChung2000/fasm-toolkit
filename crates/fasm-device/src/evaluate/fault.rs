@@ -1,5 +1,4 @@
 use super::offset::Offset;
-use crate::Direction;
 use crate::fault::{Code, Location, located};
 use fasm::language::BinaryOperator;
 use fasm::{ValidationError, WireName};
@@ -391,15 +390,20 @@ pub enum ProgramFault {
     #[error("`{name}` is a tile, so this line must be a FASM feature with a number as its value")]
     NotAFeatureValue { name: String },
     #[error(
-        "tile {from} has no tile {needed} steps {direction}, because the last one is at step \
-         {found}. Choose another start or fewer steps"
+        "the grid has only {found} more {site_type} from {bel} in the direction of {offset}. Start \
+         at another Bel, or use a smaller offset"
     )]
-    OutsideGrid {
-        from: String,
-        direction: Direction,
+    TooFewBels {
+        bel: String,
+        site_type: String,
+        offset: Offset,
         found: u64,
-        needed: u64,
     },
+    #[error(
+        "`~+` goes along the columns or along the rows, but {offset} does both. Write one `~+` for \
+         each"
+    )]
+    TwoDirections { offset: Offset },
     #[error(
         "{from} moved by {offset} is at column {column} and row {row}, but the grid of the device \
          has columns 0 to {} and rows 0 to {}. Use another offset",
@@ -488,7 +492,8 @@ impl ProgramFault {
             Self::PathArgument => "path-argument",
             Self::NotAFeature { .. } => "not-a-feature",
             Self::NotAFeatureValue { .. } => "not-a-feature-value",
-            Self::OutsideGrid { .. } => "outside-grid",
+            Self::TooFewBels { .. } => "too-few-bels",
+            Self::TwoDirections { .. } => "two-directions",
             Self::OutsideDevice { .. } => "outside-device",
             Self::NoBelAtOffset { .. } => "no-bel-at-offset",
             Self::Invalid(_) => "invalid-feature",

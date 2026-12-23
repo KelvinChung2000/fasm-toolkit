@@ -1,6 +1,5 @@
 use super::fault::{Part, ProgramFault, closest_name};
 use super::values::{AnyOf, Kind, List, PARTS, Region, Value};
-use crate::direction::{Direction, offset, step};
 use crate::{Device, Fault, SiteId, TileId};
 use std::fmt::{self, Display, Formatter};
 use std::rc::Rc;
@@ -32,7 +31,7 @@ pub(super) enum Run {
     Prohibit,
 }
 
-/// `up(from: Loc | Bel, by: Int) -> Loc | Bel`
+/// `wire(at: Loc, name: Str) -> Wire`
 impl Display for LibraryFunction {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         write!(f, "{}({})", self.name, self.parameter_list())?;
@@ -57,7 +56,6 @@ impl LibraryFunction {
     }
 }
 
-const PLACES: &[Kind] = &[Kind::Loc, Kind::Bel];
 const SOURCES: &[Kind] = &[
     Kind::Loc,
     Kind::List(&[Kind::Loc, Kind::Bel, Kind::Wire, Kind::Pip]),
@@ -66,7 +64,6 @@ const INTS: &[LibraryParameter] = &[
     parameter("number", &[Kind::Int]),
     parameter("by", &[Kind::Int]),
 ];
-const STEPS: &[LibraryParameter] = &[parameter("from", PLACES), parameter("by", &[Kind::Int])];
 const IN: &[LibraryParameter] = &[parameter("places", SOURCES)];
 const NAMED: &[LibraryParameter] = &[
     parameter("at", &[Kind::Loc]),
@@ -95,34 +92,6 @@ const fn function(
 
 /// Every function of the library.
 pub const LIBRARY: &[LibraryFunction] = &[
-    function(
-        "up",
-        STEPS,
-        PLACES,
-        "The tile or the similar Bel `by` steps to the smaller rows.",
-        |device, arguments| moved(device, arguments, Direction::Up),
-    ),
-    function(
-        "down",
-        STEPS,
-        PLACES,
-        "The tile or the similar Bel `by` steps to the larger rows.",
-        |device, arguments| moved(device, arguments, Direction::Down),
-    ),
-    function(
-        "left",
-        STEPS,
-        PLACES,
-        "The tile or the similar Bel `by` steps to the smaller columns.",
-        |device, arguments| moved(device, arguments, Direction::Left),
-    ),
-    function(
-        "right",
-        STEPS,
-        PLACES,
-        "The tile or the similar Bel `by` steps to the larger columns.",
-        |device, arguments| moved(device, arguments, Direction::Right),
-    ),
     function(
         "loc",
         &[parameter(
@@ -279,61 +248,6 @@ pub const LIBRARY: &[LibraryFunction] = &[
 ];
 
 const CHECKED: &str = "a call checks the types of its arguments";
-
-fn moved<'a>(
-    device: &Device,
-    arguments: &[Value<'a>],
-    direction: Direction,
-) -> Result<Value<'a>, Box<Fault>> {
-    let [from, Value::Int(by)] = arguments else {
-        unreachable!("{CHECKED}")
-    };
-    let direction = match (*by < 0, direction) {
-        (false, direction) => direction,
-        (true, Direction::Up) => Direction::Down,
-        (true, Direction::Down) => Direction::Up,
-        (true, Direction::Left) => Direction::Right,
-        (true, Direction::Right) => Direction::Left,
-    };
-    let needed = by.unsigned_abs();
-    match from {
-        _ if needed == 0 => Ok(from.clone()),
-        Value::Bel(bel) => {
-            let distance = u32::try_from(needed).unwrap_or(u32::MAX);
-            let found = step(device, *bel, direction, distance).map(Value::Bel);
-            found.map_err(|found| {
-                let fault = Fault::TooFewSites {
-                    start: device.site_name(*bel).to_owned(),
-                    site_type: device.site_type(*bel).to_owned(),
-                    direction,
-                    found: found.into(),
-                    needed,
-                };
-                fault.into()
-            })
-        }
-        Value::Loc(tile) => {
-            let (column, row) = device.grid_place(*tile);
-            let (columns, rows) = offset(direction);
-            let tile_at = |distance: u64| {
-                let distance = i32::try_from(distance).ok()?;
-                let column = column.checked_add(columns.checked_mul(distance)?)?;
-                device.tile_at(column, row.checked_add(rows.checked_mul(distance)?)?)
-            };
-            tile_at(needed).map(Value::Loc).ok_or_else(|| {
-                let found = (1..).take_while(|&distance| tile_at(distance).is_some());
-                let fault = ProgramFault::OutsideGrid {
-                    from: device.tile_name(*tile).to_owned(),
-                    direction,
-                    found: found.count() as u64,
-                    needed,
-                };
-                Fault::from(fault).into()
-            })
-        }
-        _ => unreachable!("{CHECKED}"),
-    }
-}
 
 fn location<'a>(device: &Device, arguments: &[Value<'a>]) -> Result<Value<'a>, Box<Fault>> {
     Ok(Value::Loc(match arguments {
