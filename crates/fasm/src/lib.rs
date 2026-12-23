@@ -14,6 +14,7 @@ mod design_parser;
 mod design_writer;
 mod error;
 mod grammar;
+pub mod language;
 mod model;
 mod parser;
 mod tokens;

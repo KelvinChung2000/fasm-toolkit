@@ -1,3 +1,4 @@
+use crate::design::Number;
 use crate::error::{ParseError, ValidationError};
 use crate::model::{Address, Annotation, Line, SetFeature, Value, ValueFormat};
 use num_bigint::BigUint;
@@ -61,7 +62,7 @@ pub(crate) fn decimal<'s>(input: &mut &'s str) -> ModalResult<&'s str> {
         .parse_next(input)
 }
 
-fn address<'s>(input: &mut &'s str) -> ModalResult<(&'s str, Option<&'s str>)> {
+pub(crate) fn address<'s>(input: &mut &'s str) -> ModalResult<(&'s str, Option<&'s str>)> {
     preceded(
         '[',
         cut_err(terminated(
@@ -202,18 +203,26 @@ impl ValueText<'_> {
             format: self.format,
         }
     }
+
+    pub(crate) fn number(&self) -> Result<Number, ValidationError> {
+        let width = self.declared.map(|digits| number(digits, u64::BITS));
+        Number::new(self.value(), width.transpose()?)
+    }
+}
+
+pub(crate) fn checked_address(
+    (first, low): (&str, Option<&str>),
+) -> Result<Address, ValidationError> {
+    let first = number(first, u32::BITS)?;
+    match low {
+        None => Ok(Address::bit(first)),
+        Some(low) => Address::range(first, number(low, u32::BITS)?),
+    }
 }
 
 impl FeatureText<'_> {
     fn validate(&self) -> Result<SetFeature, ValidationError> {
-        let address = match self.address {
-            None => None,
-            Some((low, None)) => Some(Address::bit(number(low, u32::BITS)?)),
-            Some((high, Some(low))) => Some(Address::range(
-                number(high, u32::BITS)?,
-                number(low, u32::BITS)?,
-            )?),
-        };
+        let address = self.address.map(checked_address).transpose()?;
         let Some(text) = &self.value else {
             return Ok(SetFeature::enabled(self.name, address));
         };

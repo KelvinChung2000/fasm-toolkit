@@ -1,14 +1,14 @@
 use crate::design::{
     Comment, Constant, Design, Expression, FileId, Header, Import, Instance, InstanceStatement,
-    Item, LineStatement, Lut, Macro, MacroItem, Net, NetStatement, NetStatementKind, Number, Pin,
-    PipName, Place, Reserve, Setting, SettingValue, Span, Version,
+    Item, LineStatement, Lut, Macro, MacroItem, Net, NetStatement, NetStatementKind, Pin, PipName,
+    Place, Reserve, Setting, SettingValue, Span, Version,
 };
 use crate::error::{ParseError, ValidationError};
 use crate::grammar::{self, NetLine};
 use crate::model::Annotation;
 use crate::parser::{
-    ValueText, annotations, expected, identifier, is_word, number, parse_line, syntax_error,
-    unexpected, value,
+    ValueText, annotations, expected, identifier, is_word, parse_line, syntax_error, unexpected,
+    value,
 };
 use std::ops::Range;
 use winnow::ascii::{digit1, line_ending, space0, space1};
@@ -357,12 +357,10 @@ enum SettingText<'s> {
 
 impl SettingText<'_> {
     fn validate(self) -> Result<SettingValue, ValidationError> {
-        let text = match self {
-            Self::Option(option) => return Ok(SettingValue::Option(option)),
-            Self::Number(text) => text,
-        };
-        let width = text.declared.map(|digits| number(digits, u64::BITS));
-        Number::new(text.value(), width.transpose()?).map(SettingValue::Number)
+        match self {
+            Self::Option(option) => Ok(SettingValue::Option(option)),
+            Self::Number(text) => text.number().map(SettingValue::Number),
+        }
     }
 }
 
