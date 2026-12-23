@@ -1,3 +1,4 @@
+use crate::design::Number;
 use crate::model::{Address, Annotation, Line, SetFeature, Value, ValueFormat};
 use std::borrow::Borrow;
 use std::fmt::{self, Display, Formatter, Write};
@@ -18,7 +19,7 @@ impl Value {
     }
 
     /// The value as text, such as `'h2A` without a `width`. Plain text never has one.
-    pub(crate) fn literal(&self, width: Option<u64>) -> impl Display {
+    fn literal(&self, width: Option<u64>) -> impl Display {
         fmt::from_fn(move |f| {
             if let (Some(width), true) = (width, self.format != ValueFormat::Plain) {
                 write!(f, "{width}")?;
@@ -31,6 +32,12 @@ impl Value {
                 ValueFormat::Octal => write!(f, "'o{:o}", self.bits),
             }
         })
+    }
+}
+
+impl Display for Number {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        self.value().literal(self.width()).fmt(f)
     }
 }
 

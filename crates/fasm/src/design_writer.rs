@@ -104,7 +104,7 @@ impl Display for SettingValue {
         match self {
             Self::Option(option) if is_name(option) => f.write_str(option),
             Self::Option(option) => Quoted(option).fmt(f),
-            Self::Number(number) => number.value().literal(number.width()).fmt(f),
+            Self::Number(number) => number.fmt(f),
         }
     }
 }

@@ -515,9 +515,7 @@ impl Writer {
         match &expression.value {
             ExpressionKind::Name(name) => write!(self, "{name}"),
             ExpressionKind::Int(int) => write!(self, "{int}"),
-            ExpressionKind::Value(number) => {
-                write!(self, "{}", number.value().literal(number.width()))
-            }
+            ExpressionKind::Value(number) => write!(self, "{number}"),
             ExpressionKind::Str(text) => write!(self, "{}", Quoted(text)),
             ExpressionKind::Bool(bool) => write!(self, "{bool}"),
             ExpressionKind::List(items) => self.list(["[", "]"], items, Self::expression),
