@@ -1,5 +1,5 @@
 use crate::bits::{Bits, pip_bits};
-use crate::compile::{Arc, Checked, RoutedNet};
+use crate::compile::{Checked, RoutedNet, RoutedPip};
 use crate::fault::Sources;
 use crate::flat::Driver;
 use crate::placement::{Placed, Placement};
@@ -84,7 +84,7 @@ fn users<'r>(
 ) -> FxHashMap<NodeId, usize> {
     let mut users = FxHashMap::default();
     for (index, net) in nets.iter().enumerate() {
-        users.extend(net.arcs.iter().map(|arc| (arc.destination, index)));
+        users.extend(net.pips.iter().map(|routed| (routed.destination, index)));
     }
     let mut need = |wire, net| {
         users.entry(device.node(wire)).or_insert(net);
@@ -233,25 +233,28 @@ impl<'a> Router<'a> {
             part: pip,
             span: None,
         };
-        let arc = Arc::new(placed, device);
+        let routed = RoutedPip::new(placed, device);
         let driver = WireDriver::Pip {
             pip: device.pip_name(pip),
             net: self.nets[net].net.to_owned(),
             version: Version::V2,
         };
-        self.occupancy.drivers.insert(arc.destination, driver);
-        self.users.insert(arc.destination, net);
+        self.occupancy.drivers.insert(routed.destination, driver);
+        self.users.insert(routed.destination, net);
         self.bits.set_pip(placed, device);
-        self.nets[net].arcs.push(arc);
+        self.nets[net].pips.push(routed);
     }
 
     /// The nodes that the net of `gap` reaches from its start.
     fn known(&self, gap: Gap) -> Vec<Known> {
         let device = self.device;
-        let arcs = &self.nets[gap.net].arcs;
+        let pips = &self.nets[gap.net].pips;
         let mut downhill: FxHashMap<NodeId, Vec<PipId>> = FxHashMap::default();
-        for arc in arcs {
-            downhill.entry(arc.source).or_default().push(arc.pip.part);
+        for routed in pips {
+            downhill
+                .entry(routed.source)
+                .or_default()
+                .push(routed.pip.part);
         }
         let mut known: Vec<_> = match gap.start {
             Position::Wire(wire) => vec![Known {
@@ -259,8 +262,8 @@ impl<'a> Router<'a> {
                 pip: None,
                 before: None,
             }],
-            Position::Constant(constant) => (arcs.iter())
-                .map(|arc| arc.pip.part)
+            Position::Constant(constant) => (pips.iter())
+                .map(|routed| routed.pip.part)
                 .filter(|&pip| device.tie_off(device.endpoints(pip).0) == Some(constant))
                 .map(|pip| Known {
                     node: device.destination_node(pip),

@@ -22,13 +22,14 @@ use std::collections::{HashMap, HashSet};
 /// The annotation that names the part of a FASM file.
 pub(crate) const PART_ANNOTATION: &str = "part";
 
-pub(crate) struct Arc<'a> {
+/// A PIP of a net and the nodes at its ends.
+pub(crate) struct RoutedPip<'a> {
     pub(crate) pip: Placed<'a, PipId>,
     pub(crate) source: NodeId,
     pub(crate) destination: NodeId,
 }
 
-impl<'a> Arc<'a> {
+impl<'a> RoutedPip<'a> {
     pub(crate) fn new(pip: Placed<'a, PipId>, device: &Device) -> Self {
         Self {
             pip,
@@ -45,7 +46,7 @@ pub(crate) struct RoutedNet<'a> {
     pub(crate) loose_wires: Vec<StartWire<'a>>,
     /// The wire of the driver, or the tie-offs of the constant, by their nodes.
     pub(crate) roots: FxHashMap<NodeId, WireId>,
-    pub(crate) arcs: Vec<Arc<'a>>,
+    pub(crate) pips: Vec<RoutedPip<'a>>,
     /// Whether a part is a fault or a gap, so that no check of the paths helps.
     incomplete: bool,
 }
@@ -92,13 +93,13 @@ fn part_stamp(part: &str) -> Line {
     }
 }
 
-fn reachable(roots: &FxHashMap<NodeId, WireId>, arcs: &[Arc<'_>]) -> HashSet<NodeId> {
+fn reachable(roots: &FxHashMap<NodeId, WireId>, pips: &[RoutedPip<'_>]) -> HashSet<NodeId> {
     let mut downhill: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
-    for arc in arcs {
+    for routed in pips {
         downhill
-            .entry(arc.source)
+            .entry(routed.source)
             .or_default()
-            .push(arc.destination);
+            .push(routed.destination);
     }
     let mut reached: HashSet<_> = roots.keys().copied().collect();
     let mut pending: Vec<_> = roots.keys().copied().collect();
@@ -319,7 +320,7 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
             ..Line::default()
         }];
         let mut roots = FxHashMap::default();
-        let mut arcs = Vec::with_capacity(net.pips.len());
+        let mut pips = Vec::with_capacity(net.pips.len());
         let Placed { part: driver, span } = net.driver;
         if let Driver::Pin {
             pin,
@@ -335,14 +336,14 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
             self.drive(root, driver, span);
         }
         for placed in net.pips {
-            let arc = Arc::new(placed, self.device);
+            let routed = RoutedPip::new(placed, self.device);
             let (source, _) = self.device.endpoints(placed.part);
             if driver.ties(source, self.device) {
-                roots.insert(arc.source, source);
+                roots.insert(routed.source, source);
             }
-            let features = self.arc(&arc, net.name);
+            let features = self.pip(&routed, net.name);
             lines.extend(features.into_iter().map(Line::from));
-            arcs.push(arc);
+            pips.push(routed);
         }
         self.nets.push(RoutedNet {
             net: net.name,
@@ -350,22 +351,22 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
             sinks: net.sinks,
             loose_wires: net.loose_wires,
             roots,
-            arcs,
+            pips,
             incomplete: net.incomplete,
         });
         lines
     }
 
-    /// Drives the end of `arc` and sets the bits of its PIP. Returns the features for that.
-    fn arc(&mut self, arc: &Arc<'a>, net: &str) -> Vec<SetFeature> {
+    /// Drives the end of `routed` and sets its bits. Returns the features that switch it on.
+    fn pip(&mut self, routed: &RoutedPip<'a>, net: &str) -> Vec<SetFeature> {
         let device = self.device;
-        let Placed { part: pip, span } = arc.pip;
+        let Placed { part: pip, span } = routed.pip;
         let driver = WireDriver::Pip {
             pip: device.pip_name(pip),
             net: net.to_owned(),
             version: self.version,
         };
-        let is_only_driver = self.drive(arc.destination, driver, span);
+        let is_only_driver = self.drive(routed.destination, driver, span);
         if let Some(through) = device.site_through(pip)
             && let Some(holder) = self.occupancy.sites.get(&through)
         {
@@ -382,7 +383,7 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
             return Vec::new();
         };
         if is_only_driver && let Some(bits) = &mut self.bits {
-            for fault in bits.set_pip(arc.pip, device) {
+            for fault in bits.set_pip(routed.pip, device) {
                 self.faults.report(fault, span);
             }
         }
@@ -417,22 +418,22 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
 
     /// Reports where the net breaks, but not the PIPs beyond each break.
     fn check_routing(&mut self, route: &RoutedNet<'a>) {
-        let reached = reachable(&route.roots, &route.arcs);
-        let driven: HashSet<_> = route.arcs.iter().map(|arc| arc.destination).collect();
-        let unreached: Vec<_> = (route.arcs.iter())
-            .filter(|arc| !reached.contains(&arc.source))
+        let reached = reachable(&route.roots, &route.pips);
+        let driven: HashSet<_> = route.pips.iter().map(|routed| routed.destination).collect();
+        let unreached: Vec<_> = (route.pips.iter())
+            .filter(|routed| !reached.contains(&routed.source))
             .collect();
         let breaks: Vec<_> = (unreached.iter().copied())
-            .filter(|arc| !driven.contains(&arc.source))
+            .filter(|routed| !driven.contains(&routed.source))
             .collect();
-        for arc in if breaks.is_empty() { unreached } else { breaks } {
+        for routed in if breaks.is_empty() { unreached } else { breaks } {
             let fault = Fault::UnreachedPip {
                 net: route.net.to_owned(),
-                pip: self.device.pip_name(arc.pip.part),
+                pip: self.device.pip_name(routed.pip.part),
                 version: self.version,
-                suggestions: self.joining(arc.source, route.driver, &reached),
+                suggestions: self.joining(routed.source, route.driver, &reached),
             };
-            self.faults.report(fault, arc.pip.span);
+            self.faults.report(fault, routed.pip.span);
         }
         for &sink in &route.sinks {
             let wire = self.placement.pin(sink.part, self.device);
@@ -526,7 +527,7 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
                 .filter_map(|sink| self.placement.pin(sink.part, device).ok())
                 .map(|wire| device.node(wire));
             let used = (net.roots.keys().copied())
-                .chain(net.arcs.iter().map(|arc| arc.destination))
+                .chain(net.pips.iter().map(|routed| routed.destination))
                 .chain(sinks);
             for node in used.filter(|node| nodes.contains(node)) {
                 users.entry(node).or_insert(net.net);
@@ -626,7 +627,7 @@ pub fn occupy<'d>(design: &Design, device: &'d Device) -> Result<Occupancy<'d>, 
             wire: Some(wire), ..
         } = net.driver
         {
-            let reached = reachable(&net.roots, &net.arcs);
+            let reached = reachable(&net.roots, &net.pips);
             occupancy.reached.insert(device.node(wire), reached);
         }
     }

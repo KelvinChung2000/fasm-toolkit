@@ -33,17 +33,20 @@ pub(crate) fn routes<'a>(
         return written;
     }
     let mut downhill: FxHashMap<NodeId, Vec<PipId>> = FxHashMap::default();
-    for arc in &net.arcs {
-        if !net.roots.contains_key(&arc.source) {
-            downhill.entry(arc.source).or_default().push(arc.pip.part);
+    for routed in &net.pips {
+        if !net.roots.contains_key(&routed.source) {
+            downhill
+                .entry(routed.source)
+                .or_default()
+                .push(routed.pip.part);
         }
     }
     let after = |pip| (downhill.get(&device.destination_node(pip)).into_iter()).flatten();
-    for arc in &net.arcs {
-        if tree.has(arc.pip.part) {
+    for routed in &net.pips {
+        if tree.has(routed.pip.part) {
             continue;
         }
-        let mut last = arc.pip.part;
+        let mut last = routed.pip.part;
         while let Some(&next) = after(last).find(|&&pip| !tree.has(pip)) {
             last = next;
         }
@@ -57,8 +60,8 @@ impl<'a, 'n> Tree<'a, 'n> {
         Self {
             device,
             net,
-            drivers: (net.arcs.iter())
-                .map(|arc| (arc.destination, arc.pip.part))
+            drivers: (net.pips.iter())
+                .map(|routed| (routed.destination, routed.pip.part))
                 .collect(),
             reached: FxHashSet::default(),
         }
@@ -74,7 +77,7 @@ impl<'a, 'n> Tree<'a, 'n> {
     }
 
     fn is_complete(&self) -> bool {
-        (self.net.arcs.iter()).all(|arc| self.reached.contains(&arc.destination))
+        (self.net.pips.iter()).all(|routed| self.reached.contains(&routed.destination))
     }
 
     /// The route to `end` from the driver, or from where it leaves the routes so far.

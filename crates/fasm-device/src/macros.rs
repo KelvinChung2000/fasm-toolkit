@@ -158,7 +158,7 @@ pub fn footprint(
     let placed = with_macro(program, expression, device, |source| source.at(bel))??;
     let checked = checked(&placed, device)?.closed()?;
     let pips: Vec<_> = (checked.nets.iter())
-        .flat_map(|net| net.arcs.iter().map(|arc| arc.pip.part))
+        .flat_map(|net| net.pips.iter().map(|routed| routed.pip.part))
         .collect();
     let cells = (placed.design.items.iter()).filter_map(|item| match item {
         fasm::Item::Instance(instance) => checked.placement.site(&instance.name),
