@@ -197,7 +197,7 @@ pub enum ProgramFault {
     },
     #[error(
         "`{operator}` cannot compare lists, nets, macros and instances. Compare two values of one \
-         type, which is Int, Bool, Str, Bits, Loc, Bel, Wire, Pip or Pin"
+         type, which is Int, Bool, Str, Bits, Loc, Offset, Bel, Wire, Pip or Pin"
     )]
     NotComparable { operator: BinaryOperator },
     #[error("`{operator}` compares two values of one type, but these are {left} and {right}")]

@@ -253,13 +253,13 @@ fn program_gives_a_flat_design(
 #[case::compared_lists(
     "x = [1] == [1]",
     "line 4: `==` cannot compare lists, nets, macros and instances. Compare two values of one \
-     type, which is Int, Bool, Str, Bits, Loc, Bel, Wire, Pip or Pin",
+     type, which is Int, Bool, Str, Bits, Loc, Offset, Bel, Wire, Pip or Pin",
     &["not-comparable"]
 )]
 #[case::number_and_list(
     "x = 1 != [1]",
     "line 4: `!=` cannot compare lists, nets, macros and instances. Compare two values of one \
-     type, which is Int, Bool, Str, Bits, Loc, Bel, Wire, Pip or Pin",
+     type, which is Int, Bool, Str, Bits, Loc, Offset, Bel, Wire, Pip or Pin",
     &["not-comparable"]
 )]
 #[case::bits_and_number(
