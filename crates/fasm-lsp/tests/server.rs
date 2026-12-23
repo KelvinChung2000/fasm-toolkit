@@ -1,6 +1,6 @@
 use fasm_device::Device;
 use fasm_lsp::{ServerError, run};
-use ls_types::Uri;
+use ls_types::{CompletionItemKind, Uri};
 use lsp_server::{Connection, Message, Notification, Request, Response};
 use rstest::rstest;
 use serde_json::{Value, json};
@@ -647,6 +647,37 @@ fn completion_offers_what_fits(
         None => &expected,
     };
     assert_eq!(labels, names.split_whitespace().collect::<Vec<_>>());
+    editor.stop();
+}
+
+#[rstest]
+#[case::names("CLOCK", &["RISING", "FALLING"])]
+#[case::not_a_name("LEVEL", &["\"1.0\"", "\"1.8\""])]
+#[case::word_of_the_language("HOLD", &["ON", "\"false\""])]
+fn completion_of_an_option_is_a_value_of_the_setting(
+    #[values(TWO_TILE, SOURCE_FIRST)] fabric: Names,
+    #[case] setting: &str,
+    #[case] expected: &[&str],
+) {
+    let bel = match setting {
+        "HOLD" => "PAD_SITE",
+        _ => "MIX_SITE",
+    };
+    let marked = fabric.fill(&format!("{HEAD}{bel} {{\n  {setting} = §\n}}\n"));
+    let mut editor = Editor::on(&fabric);
+    let found = editor.ask_at("main.fasmpp", &marked, "textDocument/completion");
+    let items = found["items"].as_array().unwrap().iter();
+    let options = items.filter(|item| item["kind"] == json!(CompletionItemKind::ENUM_MEMBER));
+    let options: Vec<_> = options
+        .map(|item| item["textEdit"]["newText"].as_str().unwrap())
+        .collect();
+    for (version, option) in (2..).zip(&options) {
+        let text = marked.replace('§', option);
+        editor.change("main.fasmpp", version, json!([{ "text": text }]));
+        let faults = editor.diagnostics("main.fasmpp", Some(version));
+        assert_eq!(faults, Vec::<Value>::new(), "{text}");
+    }
+    assert_eq!(options, expected);
     editor.stop();
 }
 
