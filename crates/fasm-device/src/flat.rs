@@ -352,67 +352,82 @@ impl<'a> Flattener<'a, '_> {
         setting: &'a Setting,
         site: SiteId,
     ) -> Result<Vec<InstancePart<'a>>, Box<Fault>> {
-        let device = self.device;
-        let site_name = || device.site_name(site).to_owned();
-        let found = device.setting(site, &setting.name)?;
-        match (&found.value, &setting.value) {
-            (SettingKind::Options(options), value) => {
-                let named = |(name, _): &&(String, _)| matches!(value, SettingValue::Option(option) if option == name);
-                let Some((_, features)) = options.iter().find(named) else {
-                    let known = options.iter().map(|(name, _)| name.clone());
-                    return Err(Fault::UnknownOption {
-                        site: site_name(),
-                        setting: setting.name.clone(),
-                        option: value.clone(),
-                        known: known.map(SettingValue::Option).collect(),
-                    }
-                    .into());
-                };
-                let mut parts = Vec::with_capacity(features.len());
-                for &index in features {
-                    let feature = device.site_feature_id(site, index);
-                    self.annotate(feature, &setting.annotations);
-                    if self.features.insert(feature) {
-                        parts.push(InstancePart::Feature(feature));
-                    }
-                }
-                Ok(parts)
-            }
-            (&SettingKind::Word(index), value) => {
-                let feature = device.site_feature_id(site, index);
-                let width = device.feature_data(feature).width;
-                let number = match value {
-                    SettingValue::Number(number) => number,
-                    SettingValue::Option(_) => {
-                        return Err(Fault::OptionForNumber {
-                            site: site_name(),
-                            setting: setting.name.clone(),
-                            option: value.clone(),
-                            width,
-                        }
-                        .into());
-                    }
-                };
-                let bits = number.value().bits.bits();
-                if bits.max(number.width().unwrap_or(0)) > width.into() {
-                    return Err(Fault::NumberTooWide {
-                        site: site_name(),
-                        setting: setting.name.clone(),
-                        value: value.clone(),
-                        width,
-                    }
-                    .into());
-                }
-                let number = number.value();
-                let claim = Claim::setting(&setting.name, number, width, setting.span.as_ref());
-                let is_first = (self.words).add(feature, claim, Some(number.format), device)?;
-                self.annotate(feature, &setting.annotations);
-                Ok(is_first
-                    .then_some(InstancePart::Word(feature))
-                    .into_iter()
-                    .collect())
+        match &self.device.setting(site, &setting.name)?.value {
+            SettingKind::Options(options) => self.options(setting, site, options),
+            &SettingKind::Word(index) => {
+                let part = self.word(setting, site, index)?;
+                Ok(part.into_iter().collect())
             }
         }
+    }
+
+    /// The features of the option that `setting` names, except those that a setting gave before.
+    fn options(
+        &mut self,
+        setting: &Setting,
+        site: SiteId,
+        options: &[(String, Vec<u32>)],
+    ) -> Result<Vec<InstancePart<'a>>, Box<Fault>> {
+        let device = self.device;
+        let named = match &setting.value {
+            SettingValue::Option(option) => options.iter().find(|(name, _)| name == option),
+            SettingValue::Number(_) => None,
+        };
+        let Some((_, features)) = named else {
+            let known = options.iter().map(|(name, _)| name.clone());
+            return Err(Fault::UnknownOption {
+                site: device.site_name(site).to_owned(),
+                setting: setting.name.clone(),
+                option: setting.value.clone(),
+                known: known.map(SettingValue::Option).collect(),
+            }
+            .into());
+        };
+        let mut parts = Vec::with_capacity(features.len());
+        for &index in features {
+            let feature = device.site_feature_id(site, index);
+            self.annotate(feature, &setting.annotations);
+            if self.features.insert(feature) {
+                parts.push(InstancePart::Feature(feature));
+            }
+        }
+        Ok(parts)
+    }
+
+    /// The feature at `index` with the number of `setting`, unless its word has a part already.
+    fn word(
+        &mut self,
+        setting: &'a Setting,
+        site: SiteId,
+        index: u32,
+    ) -> Result<Option<InstancePart<'a>>, Box<Fault>> {
+        let device = self.device;
+        let feature = device.site_feature_id(site, index);
+        let width = device.feature_data(feature).width;
+        let SettingValue::Number(number) = &setting.value else {
+            return Err(Fault::OptionForNumber {
+                site: device.site_name(site).to_owned(),
+                setting: setting.name.clone(),
+                option: setting.value.clone(),
+                width,
+            }
+            .into());
+        };
+        let bits = number.value().bits.bits();
+        if bits.max(number.width().unwrap_or(0)) > width.into() {
+            return Err(Fault::NumberTooWide {
+                site: device.site_name(site).to_owned(),
+                setting: setting.name.clone(),
+                value: setting.value.clone(),
+                width,
+            }
+            .into());
+        }
+        let number = number.value();
+        let claim = Claim::setting(&setting.name, number, width, setting.span.as_ref());
+        let is_first = (self.words).add(feature, claim, Some(number.format), device)?;
+        self.annotate(feature, &setting.annotations);
+        Ok(is_first.then_some(InstancePart::Word(feature)))
     }
 
     /// Adds `annotations` to those of `feature`, each once.
