@@ -47,17 +47,20 @@ impl Device {
     }
 
     /// The PIP from `entry` through its Bel to `exit`.
-    pub(crate) fn pip_through(&self, entry: PinId, exit: PinId) -> Result<PipId, Fault> {
+    pub(crate) fn pip_through(&self, entry: PinId, exit: PinId) -> Result<PipId, Box<Fault>> {
         let [from, to] = [entry, exit].map(|pin| self.pin_wire(pin));
         let pip = self.pip(from, to).ok();
         let pip = pip.filter(|&pip| self.site_through(pip) == Some(entry.site));
-        pip.ok_or_else(|| Fault::NoPathThrough {
-            through: Through {
-                site: self.site_name(entry.site).to_owned(),
-                entry: self.pin_name(entry).to_owned(),
-                exit: self.pin_name(exit).to_owned(),
-            },
-            known: self.paths_through(entry.site),
+        pip.ok_or_else(|| {
+            let fault = Fault::NoPathThrough {
+                through: Through {
+                    site: self.site_name(entry.site).to_owned(),
+                    entry: self.pin_name(entry).to_owned(),
+                    exit: self.pin_name(exit).to_owned(),
+                },
+                known: self.paths_through(entry.site),
+            };
+            fault.into()
         })
     }
 }
