@@ -221,7 +221,6 @@ fn add_prefix(item: &mut Item, prefix: &str) {
             add(&mut net.name);
             pins_of(net).for_each(|pin| add(&mut pin.instance));
         }
-        Item::Chain(chain) => add(&mut chain.array),
         Item::Macro(source) => add(&mut source.name),
     }
 }

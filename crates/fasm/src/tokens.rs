@@ -3,8 +3,8 @@ use crate::design_parser::{
     InstanceLineKind, instance_line_kind, reserved, states, string, v1_constant,
 };
 use crate::grammar::{
-    CHAIN, EVERY_COPY, IMPORT, INPIN, INSTANCE, MACRO, NET, OUTPIN, PIP, PORT, RESERVE, constant,
-    link, plain,
+    EVERY_COPY, IMPORT, INPIN, INSTANCE, MACRO, NET, OUTPIN, PIP, PORT, RESERVE, constant, link,
+    plain,
 };
 use crate::parser::{annotation_name, decimal, feature_name, identifier, value};
 use std::ops::Range;
@@ -197,7 +197,7 @@ impl<'s> Reader<'s> {
     }
 
     fn statement(&mut self) {
-        let statements: [Statement<'s>; 11] = [
+        let statements: [Statement<'s>; 10] = [
             ("design", |line| {
                 line.take(Role::String, chosen_name);
                 line.keyword("for");
@@ -228,11 +228,6 @@ impl<'s> Reader<'s> {
                 if line.skip('<') {
                     line.take(Role::Instance, chosen_name);
                 }
-            }),
-            (CHAIN, |line| {
-                line.ports();
-                line.take(Role::Operator, "->");
-                line.ports();
             }),
             (RESERVE, Self::reserve),
             (OUTPIN, |line| {
@@ -391,11 +386,6 @@ impl<'s> Reader<'s> {
         while self.list.is_none() && self.take(Role::Operator, link.take()) {
             self.end();
         }
-    }
-
-    fn ports(&mut self) {
-        self.reference();
-        self.address();
     }
 
     fn reserve(&mut self) {

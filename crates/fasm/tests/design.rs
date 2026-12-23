@@ -1,9 +1,9 @@
 use fasm::Expression::{self, And, Not, Or, Xor};
 use fasm::{
-    Annotation, Chain, Comment, Constant, Design, Direction, Header, Hop, Import, Instance,
+    Annotation, Comment, Constant, Design, Direction, Header, Hop, Import, Instance,
     InstanceStatement, Item, Link, Lut, Macro, MacroItem, Net, NetStatement, NetStatementKind,
-    Number, ParseError, Pin, PipName, Place, Port, PortPlace, PortSlice, Reserve, ReserveKind,
-    Route, RouteEnd, RouteStart, Setting, SettingValue, Span, Step, Steps, ValidationError, Value,
+    Number, ParseError, Pin, PipName, Place, Port, PortPlace, Reserve, ReserveKind, Route,
+    RouteEnd, RouteStart, Setting, SettingValue, Span, Step, Steps, ValidationError, Value,
     ValueFormat, Version, WireName, is_name, is_site_name, parse, parse_design,
 };
 use rstest::rstest;
@@ -129,7 +129,7 @@ fn finds_line(design: &Design, line: &str) -> bool {
 fn keywords_stay_usable_as_feature_names(
     #[values(
         "net", "inst", "design", "fasmpp", "pip", "inpin", "outpin", "gnd", "attr", "lut", "route",
-        "include", "macro", "place", "chain", "reserve", "port"
+        "include", "macro", "place", "reserve", "port"
     )]
     word: &str,
     #[values("", " = 1", ".A", "[3]", " # c", " { a = \"b\" }")] suffix: &str,
@@ -144,8 +144,8 @@ fn keywords_stay_usable_as_feature_names(
 #[rstest]
 fn version_2_keywords_stay_usable_as_feature_names(
     #[values(
-        "net", "inst", "design", "fasmpp", "pip", "inpin", "outpin", "import", "macro", "chain",
-        "reserve", "port", "as", "for", "except", "up"
+        "net", "inst", "design", "fasmpp", "pip", "inpin", "outpin", "import", "macro", "reserve",
+        "port", "as", "for", "except", "up"
     )]
     word: &str,
     #[values("", "[3:0] = 4'b1010", ".A", "[3]", " # c", " { a = \"b\" }")] suffix: &str,
@@ -285,7 +285,6 @@ fn macro_spans(source: &Macro) -> Vec<&Option<Span>> {
     let items = source.items.iter().flat_map(|item| match item {
         MacroItem::Instance(instance) => instance_spans(instance),
         MacroItem::Net(net) => net_spans(net),
-        MacroItem::Chain(chain) => vec![&chain.span],
         MacroItem::Comment(comment) => vec![&comment.span],
     });
     [&source.span].into_iter().chain(items).collect()
@@ -299,7 +298,6 @@ fn spans(design: &Design) -> Vec<&Option<Span>> {
             Item::Net(net) => net_spans(net),
             Item::Import(import) => vec![&import.span],
             Item::Macro(source) => macro_spans(source),
-            Item::Chain(chain) => vec![&chain.span],
             Item::Reserve(reserve) => vec![&reserve.span],
         })
         .collect()
@@ -338,15 +336,15 @@ fn spans(design: &Design) -> Vec<&Option<Span>> {
 #[case::macros(
     "fasmpp 2\ndesign d for \"p\"\nimport \"f\" as x # i\nmacro m<i> {\n  \
      # c\n  inst i = S(X) {\n    A\n  }\n  port n = T/A {\n    T/A -> B\n  \
-     }\n  inst p = o(X) # p\n  chain p.a -> p.b # q\n} # m\n\
-     inst u = m([\n  X,\n  Y,\n])\nchain u.a -> u.b\nreserve T..U except [W] # r\n",
+     }\n  inst p = o(X) # p\n} # m\n\
+     inst u = m([\n  X,\n  Y,\n])\nreserve T..U except [W] # r\n",
     &[
         (3, "import \"f\" as x"),
         (
             4,
             "macro m<i> {\n  # c\n  inst i = S(X) {\n    A\n  }\n  \
              port n = T/A {\n    T/A -> B\n  }\n  \
-             inst p = o(X) # p\n  chain p.a -> p.b # q\n}"
+             inst p = o(X) # p\n}"
         ),
         (5, "# c"),
         (6, "inst i = S(X) {\n    A\n  }"),
@@ -354,10 +352,8 @@ fn spans(design: &Design) -> Vec<&Option<Span>> {
         (9, "port n = T/A {\n    T/A -> B\n  }"),
         (10, "T/A -> B"),
         (12, "inst p = o(X)"),
-        (13, "chain p.a -> p.b"),
-        (15, "inst u = m([\n  X,\n  Y,\n])"),
-        (19, "chain u.a -> u.b"),
-        (20, "reserve T..U except [W]"),
+        (14, "inst u = m([\n  X,\n  Y,\n])"),
+        (18, "reserve T..U except [W]"),
     ]
 )]
 fn every_statement_keeps_its_span(#[case] text: &str, #[case] expected: &[(u32, &str)]) {
@@ -384,7 +380,6 @@ fn every_statement_keeps_its_span(#[case] text: &str, #[case] expected: &[(u32, 
 #[case::net_of_version_2_in_version_1("net a = 1'b0 {\n}\n")]
 #[case::import_in_version_1("import \"f\"\n")]
 #[case::macro_in_version_1("macro m {\n}\n")]
-#[case::chain_in_version_1("chain u.a -> u.b\n")]
 #[case::reserve_in_version_1("reserve X\n")]
 #[case::instance_of_version_1_in_version_2(&format!("{V2}inst \"a\" S at X {{\n}}\n"))]
 #[case::constant_of_version_1_in_version_2(&format!("{V2}net \"a\" gnd {{\n}}\n"))]
@@ -496,7 +491,6 @@ macro segment<l0> { # b
   port z = INT_L_X8Y20/GFAN0 1'b0 {
   }
   inst add = adder(SLICE_X12Y20) # k
-  chain add.co -> add.ci # l
   # m
 } # n
 
@@ -509,9 +503,6 @@ inst seg = segment([SLICE_X33Y82, X1Y2.A]) # p
 inst sr = one<4, up: 1>(SLICE_X33Y82)
 inst next = one<right: 12>(sr[3])
 inst near = SLICEL<down: 1>(next)
-
-chain seg.count_out[3:1] -> seg.count_in[0:2] # q
-chain seg.a -> seg.b[4]
 
 reserve SLICE_X10Y20
 reserve X1Y2.A
@@ -588,12 +579,12 @@ fn written_text_is_unchanged(#[case] text: &str) {
     "fasmpp 2\ndesign d for \"p\"\nimport \"f\"as\"x\"\n\nmacro m<i>{\n\n\
      inst i=S(X){\n}\nport a=i.Q as n{\ni.Q~>u.b\n}\n\n#c\n}\n\
      inst u=m([X ,\n\nY,])\ninst v=m([Z])\ninst w=m<2,up:1>( u[1] )\n\n\
-     chain u.a[ 3 : 3 ]->u.b\nreserve T..U except [\nA,]",
+     reserve T..U except [\nA,]",
     "fasmpp 2\ndesign d for \"p\"\n\nimport \"f\" as x\n\nmacro m {\n  \
      inst i = S(X)\n  port a = i.Q as n {\n    \
      i.Q ~> u.b\n  }\n  #c\n}\n\ninst u = m([X, Y])\n\
      inst v = m([Z])\ninst w = m<2, up: 1>(u[1])\n\n\
-     chain u.a[3] -> u.b\n\nreserve T..U except A\n"
+     reserve T..U except A\n"
 )]
 #[case::names_that_need_no_quotes(
     "fasmpp 2\ndesign \"d\" for \"p\"\ninst \"i[0]\" = \"S\"(X)\nnet \"n\" = \"i[0]\".\"A1\" -> \"u\"[*].a",
@@ -925,13 +916,6 @@ fn gap_belongs_to_the_hop_after_it() {
     assert_eq!(route.hops, hops);
 }
 
-fn slice(name: &str, range: Option<(u32, u32)>) -> PortSlice {
-    PortSlice {
-        name: name.into(),
-        range,
-    }
-}
-
 fn instance(name: &str, kind: &str, place: Place) -> Instance {
     Instance {
         name: name.into(),
@@ -960,16 +944,6 @@ fn steps(count: Option<u32>, direction: Direction, distance: u32, start: &str) -
         distance: nonzero(distance),
         start: start.into(),
     })
-}
-
-fn chain(array: &str, from: PortSlice, to: PortSlice) -> Chain {
-    Chain {
-        array: array.into(),
-        from,
-        to,
-        comment: None,
-        span: None,
-    }
 }
 
 fn import(path: &str, prefix: Option<&str>) -> Item {
@@ -1023,18 +997,6 @@ fn region(from: &str, to: &str, except: &[&str]) -> Item {
     "inst u = m < 4 , left : 10 > ( X )",
     Item::Instance(instance("u", "m", steps(Some(4), Direction::Left, 10, "X")))
 )]
-#[case::chain(
-    "chain u.co -> u.ci",
-    Item::Chain(chain("u", slice("co", None), slice("ci", None)))
-)]
-#[case::chain_slices(
-    "chain u.a[3:1] -> u.b[0:2]",
-    Item::Chain(chain("u", slice("a", Some((3, 1))), slice("b", Some((0, 2)))))
-)]
-#[case::chain_one_bit(
-    "chain u.a[3] -> u.b",
-    Item::Chain(chain("u", slice("a", Some((3, 3))), slice("b", None)))
-)]
 #[case::reserve_site("reserve X1Y2.A", reserve(ReserveKind::Site("X1Y2.A".into())))]
 #[case::reserve_wire("reserve T/W", reserve(ReserveKind::Wire(wire_name("T", "W"))))]
 #[case::reserve_region("reserve T..U", region("T", "U", &[]))]
@@ -1049,7 +1011,6 @@ fn statement_becomes_an_item(
     let comment = match &mut expected {
         Item::Import(import) => &mut import.comment,
         Item::Instance(instance) => &mut instance.comment,
-        Item::Chain(chain) => &mut chain.comment,
         Item::Reserve(reserve) => &mut reserve.comment,
         item => panic!("{item:?}"),
     };
@@ -1073,7 +1034,7 @@ fn macro_net(name: &str, port: Port) -> MacroItem {
 fn macro_holds_typed_items() {
     let text = "macro m<i> { # a\n  inst i = S(X) {\n  }\n  \
                 port a[0] = T/W as n {\n  }\n  port q = i.Q\n  \
-                inst p = o(Y)\n  chain p.a -> p.b\n  # c\n} # b\n";
+                inst p = o(Y)\n  # c\n} # b\n";
     let expected = Macro {
         name: "m".into(),
         anchor: "i".into(),
@@ -1095,7 +1056,6 @@ fn macro_holds_typed_items() {
                 },
             ),
             MacroItem::Instance(instance("p", "o", site("Y"))),
-            MacroItem::Chain(chain("p", slice("a", None), slice("b", None))),
             MacroItem::Comment(Comment {
                 text: " c".into(),
                 span: None,
@@ -1105,21 +1065,6 @@ fn macro_holds_typed_items() {
         span: None,
     };
     assert_eq!(only_item(text), Item::Macro(expected));
-}
-
-#[rstest]
-#[case::scalar(slice("a", None), &["a"])]
-#[case::down(slice("a", Some((3, 1))), &["a[3]", "a[2]", "a[1]"])]
-#[case::up(slice("a", Some((0, 2))), &["a[0]", "a[1]", "a[2]"])]
-#[case::one_bit(slice("a", Some((4, 4))), &["a[4]"])]
-fn slice_names_its_ports(#[case] slice: PortSlice, #[case] ports: &[&str]) {
-    assert_eq!(slice.ports().collect::<Vec<_>>(), ports);
-    assert_eq!(slice.port_count(), ports.len() as u64);
-}
-
-#[test]
-fn port_count_of_the_widest_slice() {
-    assert_eq!(slice("a", Some((u32::MAX, 0))).port_count(), 1 << 32);
 }
 
 #[test]
@@ -1168,7 +1113,7 @@ fn macro_without_an_anchor_is_rejected(#[case] text: &str, #[case] fault: &str) 
     assert_eq!(error.to_string(), fault);
 }
 
-const IN_MACRO: &str = "expected `inst`, `net`, `port`, `chain` or `}`, because a macro has \
+const IN_MACRO: &str = "expected `inst`, `net`, `port` or `}`, because a macro has \
                         nothing else";
 
 #[rstest]
@@ -1256,31 +1201,6 @@ const IN_MACRO: &str = "expected `inst`, `net`, `port`, `chain` or `}`, because 
 #[case::text_after_an_instance(
     "inst u = m(X) A",
     "'A' at line 4, column 15, expected the end of the line"
-)]
-#[case::chain_with_fewer_ports(
-    "chain u.a[3:1] -> u.b[1:0]",
-    "'u' at line 4, column 19, expected as many ports as there are before the `->`"
-)]
-#[case::chain_of_a_bus_and_a_scalar(
-    "chain u.a[1:0] -> u.b",
-    "'u' at line 4, column 19, expected as many ports as there are before the `->`"
-)]
-#[case::chain_with_a_gap("chain u.a ~> u.b", "'~' at line 4, column 11, expected ->")]
-#[case::chain_of_two_arrays(
-    "chain u.a -> v.b",
-    "'v' at line 4, column 14, expected the array from before the `->`, because a chain joins the copies of one array"
-)]
-#[case::chain_of_a_name(
-    "chain u -> v",
-    "'u' at line 4, column 7, expected ports of an array, as in `ARRAY.PORT` or `ARRAY.PORT[3:1]`"
-)]
-#[case::chain_with_an_open_slice(
-    "chain u.a[3 -> u.b",
-    "'-' at line 4, column 13, expected `:` or `]`"
-)]
-#[case::chain_with_a_wide_index(
-    "chain u.a[4294967296] -> u.b",
-    "'4' at line 4, column 11, expected the number of a port, up to 4294967295"
 )]
 #[case::reserve_without_a_name("reserve 5", "'5' at line 4, column 9, expected a site name")]
 #[case::reserve_with_an_empty_except(

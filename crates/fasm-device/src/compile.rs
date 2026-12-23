@@ -1,6 +1,6 @@
 use crate::device::FeatureId;
 use crate::elaborate::{Elaborated, expand};
-use crate::fault::{Faults, Sources, settled, settled_but_open, sorted};
+use crate::fault::{Faults, Sources, settled, settled_but_open};
 use crate::flat::{
     Annotations, Driver, FlatItem, FlatNet, HighInput, InstancePart, Placed, Placement, StartWire,
     flatten, site_of,
@@ -694,17 +694,22 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
 /// Fails with every fault, such as an unknown name, a site used twice or a pin that its net
 /// does not reach. A macro that nothing places is checked where it is written.
 pub fn compile(design: &Design, device: &Device) -> Result<Vec<Line>, DesignError> {
-    let elaborated = expand(design, device)?.closed()?;
     let mut lines = Vec::new();
-    check(&elaborated, device, design.version(), |line| {
-        lines.push(line);
-    })?
-    .closed()?;
+    compile_to(design, device, |line| lines.push(line))?;
     Ok(lines)
 }
 
-/// Every fault of `design`, with the gaps and the open chains, sorted as in [`DesignError`]. It
-/// has the faults that [`compile`] reports only after the chains are closed.
+fn compile_to(
+    design: &Design,
+    device: &Device,
+    write: impl FnMut(Line),
+) -> Result<(), DesignError> {
+    let elaborated = expand(design, device)?;
+    check(&elaborated, device, design.version(), write)?.closed()?;
+    Ok(())
+}
+
+/// The faults that [`compile`] fails with, sorted as in [`DesignError`].
 ///
 /// A design without a header is plain FASM, so it is a fault if it has more than lines.
 pub fn diagnose(design: &Design, device: &Device) -> Vec<Diagnostic> {
@@ -715,16 +720,10 @@ pub fn diagnose(design: &Design, device: &Device) -> Vec<Diagnostic> {
     if design.header.is_none() && !is_plain {
         return DesignError::from(Fault::NoHeader).diagnostics;
     }
-    let mut elaborated = match expand(design, device) {
-        Ok(elaborated) => elaborated,
-        Err(DesignError { diagnostics }) => return diagnostics,
-    };
-    let mut found = std::mem::take(&mut elaborated.open);
-    found.extend(match check(&elaborated, device, design.version(), drop) {
-        Ok(checked) => checked.open,
+    match compile_to(design, device, drop) {
+        Ok(()) => Vec::new(),
         Err(DesignError { diagnostics }) => diagnostics,
-    });
-    sorted(found).diagnostics
+    }
 }
 
 /// Fails with the faults that [`compile`] finds by the rules of version `checks`, unless they

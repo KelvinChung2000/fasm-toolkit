@@ -8,7 +8,7 @@ use common::names::{CELL, COLUMN, Names, ROW, anchored, codes};
 const SITES: &str = "MIX0 MIX1 PAD1 MIX2 PAD2 MIX3 PAD3 MIX4 PAD4 LAST_SITE";
 
 /// The faults of a copy that fits, but is not connected yet.
-const OPEN: [&str; 3] = ["open-gap", "open-chain", "unconnected-port"];
+const OPEN: [&str; 2] = ["open-gap", "unconnected-port"];
 
 /// A macro `m` that places `inner`, which is a macro anchored at a `MIX` in the first inner tile.
 fn around(inner: &str, place: &str) -> String {
@@ -18,10 +18,10 @@ fn around(inner: &str, place: &str) -> String {
 }
 
 /// A macro `m` with two copies that nothing joins yet.
-fn open_chain() -> String {
+fn gap_between_copies() -> String {
     let ends = "port i = a.I0 {\n}\nport o = a.O {\n}";
     let parts = "inst p = PAD(PAD3) {\n}\ninst c = end([MIX2, MIX4])\n\
-                 net in {\np.Z ~> c[0].i\n}\nchain c.o -> c.i";
+                 net in {\np.Z ~> c[0].i\n}\nnet link = c[0].o ~> c[1].i";
     let ends = anchored(ends).replace("macro m<", "macro end<");
     ends + &anchored(parts).replace("MIX(MIX1)", "MIX(MIX3)")
 }
@@ -90,7 +90,7 @@ impl Names {
     anchored("inst b = MIX(MIX2) {\n}\nnet n {\na.O ~> TILE1/TWIN0 -> MEET -> b.I0\n}"),
     "MIX1 MIX2 MIX3"
 )]
-#[case::open_chain_in_the_macro(open_chain(), "MIX2 MIX3")]
+#[case::gap_between_copies_in_the_macro(gap_between_copies(), "MIX2 MIX3")]
 #[case::site_of_a_nested_copy(around("", "MIX2"), "PAD1 PAD2 PAD3")]
 #[case::wire_of_a_port_of_a_nested_copy(
     around("port p = TILE2/TAP as n {\noutpin a.O\n}", "MIX1"),

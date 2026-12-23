@@ -99,7 +99,6 @@ macro m<i> {
   }
   port w = T/W
   inst p = o(Y)
-  chain p.a -> p.b
 }
 
 inst i = S(X)
@@ -111,8 +110,6 @@ net n {
 
 inst u = m([X, Y])
 inst v = m<2, up: 1>(u[0])
-
-chain u.a -> u.b
 
 reserve X
 
@@ -133,7 +130,6 @@ macro x/m<i> {
   }
   port w = T/W
   inst p = o(Y)
-  chain p.a -> p.b
 }
 
 inst x/i = S(X)
@@ -145,8 +141,6 @@ net x/n {
 
 inst x/u = m([X, Y])
 inst x/v = m<2, up: 1>(u[0])
-
-chain x/u.a -> x/u.b
 
 reserve X
 

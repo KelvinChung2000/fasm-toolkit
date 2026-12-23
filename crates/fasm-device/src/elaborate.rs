@@ -1,15 +1,13 @@
 use crate::compile::{check, check_site_type};
-use crate::fault::{Faults, Location, Sources, Stop, settled, settled_but_open, sorted};
+use crate::fault::{Faults, Location, Sources, Stop, settled, sorted};
 use crate::layout::is_array;
 use crate::macros::{Kind, Macros, Part, Placed, macro_statement, ports_of};
 use crate::relocation::{OutsideGrid, Relocation, SiteMisfit, WireMisfit};
-use crate::route_reader::{self, Position, way_in};
-use crate::route_writer::{End, Track, hops, through_step};
 use crate::{DesignError, Device, Diagnostic, Fault, PinDirection, PortWire, SiteId, WireId};
 use fasm::{
-    Chain, CopyId, Design, FileId, Hop, Instance, InstanceStatement, Item, Link, Macro, Net,
-    NetStatement, NetStatementKind, Pin, PipName, Place, PlacedCopy, Port, PortPlace, Route,
-    RouteEnd, RouteStart, Span, Step, Version, WireName,
+    CopyId, Design, FileId, Hop, Instance, InstanceStatement, Item, Link, Macro, Net, NetStatement,
+    NetStatementKind, Pin, PipName, Place, PlacedCopy, Port, PortPlace, Route, RouteEnd,
+    RouteStart, Span, Step, Version, WireName,
 };
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -24,8 +22,6 @@ pub(crate) struct Elaborated<'a> {
     /// A design for each macro that nothing places, at the place where it is written. Its nets
     /// keep the ports that need a driver.
     pub(crate) unplaced: Vec<Design>,
-    /// The faults of the chains that are not closed.
-    pub(crate) open: Vec<Diagnostic>,
     /// The wires of the ports of all copies.
     pub(crate) ports: Vec<WireId>,
     /// The routes with a gap in `design`.
@@ -33,8 +29,6 @@ pub(crate) struct Elaborated<'a> {
     /// The `inpin` statements of the text that `design` has as a route with a gap, also those of
     /// a macro that nothing places.
     pub(crate) open_pins: HashSet<ByAddress<'a, NetStatement>>,
-    /// The pairs of ports whose chains are not closed.
-    pub(crate) pairs: Vec<OpenPair<'a>>,
 }
 
 /// A route with a gap that is written out.
@@ -50,22 +44,6 @@ pub(crate) struct GapRoute<'a> {
     /// The full name of the copy, or `None` outside a copy.
     pub(crate) copy: Option<String>,
     pub(crate) span: Option<Span>,
-}
-
-/// Two ports that a chain should join. A route can lead from the first to the second.
-pub(crate) struct OpenPair<'a> {
-    pub(crate) chain: &'a Chain,
-    pub(crate) ends: [Pin; 2],
-    pub(crate) joins: Joins<'a>,
-}
-
-/// The net where the route of an [`OpenPair`] belongs.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) enum Joins<'a> {
-    /// A net that names one of the ports, or a port that other pairs join to them.
-    Net(ByAddress<'a, Net>),
-    /// A new net for all pairs of the same design or macro with this number.
-    New(usize),
 }
 
 /// Two parts of a design are the same if they are at one address.
@@ -93,21 +71,10 @@ impl<T> Hash for ByAddress<'_, T> {
     }
 }
 
-impl Elaborated<'_> {
-    /// Fails if a chain is not closed.
-    pub(crate) fn closed(self) -> Result<Self, DesignError> {
-        settled(self.open)?;
-        Ok(Self {
-            open: Vec::new(),
-            ..self
-        })
-    }
-}
-
 /// `design` with the parts of each copy and of each imported file in the place of its `inst` or
-/// `import`. The result has no macros, ports or chains, and is `design` itself if that has none.
+/// `import`. The result has no macros and no ports, and is `design` itself if that has none.
 ///
-/// Fails with every name, site and wire that a copy cannot have, and every open port or chain.
+/// Fails with every name, site and wire that a copy cannot have, and every open port.
 /// With a copy or an `import`, each `reserve` is left out. If there is one, the design must
 /// compile.
 pub fn elaborate<'a>(design: &'a Design, device: &Device) -> Result<Cow<'a, Design>, DesignError> {
@@ -116,7 +83,7 @@ pub fn elaborate<'a>(design: &'a Design, device: &Device) -> Result<Cow<'a, Desi
         check_parts(design, device)?;
         return Ok(Cow::Borrowed(design));
     }
-    let elaborated = write_out_with(design, device, OpenPins::AsWritten)?.closed()?;
+    let elaborated = write_out_with(design, device, OpenPins::AsWritten)?;
     let has_other_parts = (design.items.iter()).any(|item| match item {
         Item::Import(_) => true,
         Item::Instance(instance) => !device.has_site_type(&instance.kind),
@@ -133,8 +100,8 @@ pub fn elaborate<'a>(design: &'a Design, device: &Device) -> Result<Cow<'a, Desi
     Ok(Cow::Owned(flat))
 }
 
-/// Does the work of [`elaborate`], but takes a chain that is not closed, and gives each open pin
-/// a path with a gap. Every tool that needs a flat design starts here.
+/// Does the work of [`elaborate`], but gives each open pin a path with a gap. Every tool that needs
+/// a flat design starts here.
 pub(crate) fn expand<'a>(
     design: &'a Design,
     device: &Device,
@@ -154,11 +121,9 @@ pub(crate) fn expand<'a>(
                 })
                 .collect(),
             unplaced: Vec::new(),
-            open: Vec::new(),
             ports: Vec::new(),
             gaps: Vec::new(),
             open_pins: HashSet::new(),
-            pairs: Vec::new(),
         });
     }
     write_out(design, device)
@@ -230,15 +195,13 @@ fn write_out_with<'a>(
     let unplaced = (macros.unplaced.iter())
         .map(|source| elaborator.design(macros.body(source), Some(Relocation::NONE)))
         .collect();
-    let open = settled_but_open(elaborator.found)?;
+    settled(elaborator.found)?;
     Ok(Elaborated {
-        pairs: elaborator.pairs,
         sources,
         gaps,
         open_pins: elaborator.open_pins,
         ports,
         unplaced,
-        open,
         design: Cow::Owned(flat),
     })
 }
@@ -333,14 +296,8 @@ impl<'a> Library<'a> {
     ) -> Result<Alone<'a>, DesignError> {
         let mut elaborator = self.elaborator();
         let alone = elaborator.alone(source, site);
-        let open = settled_but_open(elaborator.found)?;
-        let alone = alone.expect("a macro without a fault is written out");
-        let parts = Elaborated {
-            open,
-            pairs: elaborator.pairs,
-            ..alone.parts
-        };
-        Ok(Alone { parts, ..alone })
+        settled(elaborator.found)?;
+        Ok(alone.expect("a macro without a fault is written out"))
     }
 
     /// The macros with a gap in their nets or in those of a copy that they place, in the order
@@ -355,7 +312,7 @@ impl<'a> Library<'a> {
             Part::Instance(placed) => {
                 matches!(placed.kind, Kind::Macro(source) if self.has_gap(source))
             }
-            Part::Chain(_) | Part::Kept(_) => false,
+            Part::Kept(_) => false,
         })
     }
 
@@ -503,19 +460,6 @@ impl<'a> Copies<'a, '_> {
         }
     }
 
-    fn port(&self, copy: &str, port: &str) -> Result<(&MacroCopy<'a>, &BoundPort), Stop> {
-        let copy = self.by_name.get(copy).ok_or_else(|| self.unknown(copy))?;
-        let copy = copy.as_ref().ok_or(Stop::Reported)?;
-        let bound = copy.ports.get(port).ok_or_else(|| Fault::UnknownPort {
-            copy: copy.name.clone(),
-            name: port.to_owned(),
-            known: (ports_of(copy.source))
-                .map(|(_, port)| port.name.clone())
-                .collect(),
-        })?;
-        Ok((copy, bound.as_ref().ok_or(Stop::Reported)?))
-    }
-
     /// The port of a copy that the text writes as `pin`, or `None` if it is a pin of an
     /// instance. This is the only place that tells one from the other.
     fn port_at(&self, pin: &Pin) -> Result<Option<(&MacroCopy<'a>, &BoundPort)>, Stop> {
@@ -524,11 +468,21 @@ impl<'a> Copies<'a, '_> {
             is_array(&placed.instance.place)
                 && index.is_some_and(|index| index.is_empty() || is_index(index))
         };
-        let is_copy = self.by_name.contains_key(&pin.instance);
-        if is_copy || self.placed.iter().any(names_array) {
-            return self.port(&pin.instance, &pin.name).map(Some);
-        }
-        Ok(None)
+        let copy = match self.by_name.get(&pin.instance) {
+            Some(copy) => copy.as_ref().ok_or(Stop::Reported)?,
+            None if self.placed.iter().any(names_array) => {
+                return Err(self.unknown(&pin.instance).into());
+            }
+            None => return Ok(None),
+        };
+        let bound = (copy.ports.get(pin.name.as_str())).ok_or_else(|| Fault::UnknownPort {
+            copy: copy.name.clone(),
+            name: pin.name.clone(),
+            known: (ports_of(copy.source))
+                .map(|(_, port)| port.name.clone())
+                .collect(),
+        })?;
+        Ok(Some((copy, bound.as_ref().ok_or(Stop::Reported)?)))
     }
 }
 
@@ -548,8 +502,6 @@ struct JoinedNet<'a> {
     members: Vec<NetPlace>,
     owner: Option<NetPlace>,
     has_driver: bool,
-    /// Whether a chain that is a fault should join this net to another one.
-    is_open: bool,
     /// The pin of the port of this net if that drives it.
     port_driver: Option<Pin>,
 }
@@ -564,34 +516,11 @@ struct Body<'a> {
     ports: BoundPorts<'a>,
 }
 
-/// A port of a copy that a net or a chain names.
+/// A port of a copy that a net names.
 struct PortUse {
     copy: String,
     port: String,
     net: NetPlace,
-}
-
-/// A port that a chain joins.
-struct ChainEnd<'c> {
-    copy: &'c str,
-    port: &'c str,
-    bound: &'c BoundPort,
-}
-
-impl ChainEnd<'_> {
-    fn name(&self) -> Pin {
-        Pin {
-            instance: self.copy.to_owned(),
-            name: self.port.to_owned(),
-        }
-    }
-}
-
-/// Two ports of a chain that nothing joins, and their nets.
-struct OpenEnds<'a> {
-    chain: &'a Chain,
-    ports: [Pin; 2],
-    nets: [NetPlace; 2],
 }
 
 /// A step of a route at its new place.
@@ -728,8 +657,6 @@ struct Elaborator<'a, 'm> {
     gaps: Vec<GapRoute<'a>>,
     open_pins: HashSet<ByAddress<'a, NetStatement>>,
     open_pins_become: OpenPins,
-    pairs: Vec<OpenPair<'a>>,
-    open_ends: Vec<OpenEnds<'a>>,
     /// The sites of the instances. One that is already a fault is `None`.
     sites: HashMap<String, Option<SiteId>>,
     needs: Vec<Need>,
@@ -756,8 +683,6 @@ impl<'a, 'm> Elaborator<'a, 'm> {
             gaps: Vec::new(),
             open_pins: HashSet::new(),
             open_pins_become,
-            pairs: Vec::new(),
-            open_ends: Vec::new(),
             sites: HashMap::new(),
             needs: Vec::new(),
             ports: Vec::new(),
@@ -834,11 +759,9 @@ impl<'a, 'm> Elaborator<'a, 'm> {
                 design: Cow::Owned(self.written(slots)),
                 sources: std::mem::take(&mut self.sources),
                 unplaced: Vec::new(),
-                open: Vec::new(),
                 ports: Vec::new(),
                 gaps: std::mem::take(&mut self.gaps),
                 open_pins: HashSet::new(),
-                pairs: Vec::new(),
             },
             needs: std::mem::take(&mut self.needs),
         })
@@ -942,7 +865,7 @@ impl<'a, 'm> Elaborator<'a, 'm> {
                     Kind::Unknown => self.copies(placed, None, scope, &mut copies),
                 },
                 Part::Kept(item) => vec![Slot::Item((*item).clone())],
-                Part::Net(_) | Part::Chain(_) => Vec::new(),
+                Part::Net(_) => Vec::new(),
             });
         }
         let first = self.nets.len();
@@ -960,12 +883,6 @@ impl<'a, 'm> Elaborator<'a, 'm> {
                 ports.insert(&port.name, bound);
             }
         }
-        for part in parts {
-            if let Part::Chain(chain) = part {
-                self.chain(chain, scope, &copies, first);
-            }
-        }
-        self.group_open_ends(first);
         self.check_inputs(&copies, first);
         Body {
             slots: slots.into_iter().flatten().collect(),
@@ -1230,7 +1147,6 @@ impl<'a, 'm> Elaborator<'a, 'm> {
             .filter_map(|statement| statement.kind.as_ref());
         self.nets.push(JoinedNet {
             source: net,
-            is_open: false,
             has_driver: net.constant.is_some() || { kinds }.any(states_driver),
             net: Net {
                 name: scope.name(&net.name),
@@ -1305,16 +1221,11 @@ impl<'a, 'm> Elaborator<'a, 'm> {
 
     fn join(&mut self, owner: NetPlace, member: NetPlace, span: Option<&Span>) {
         let constant = self.nets[member].net.constant;
-        let JoinedNet {
-            has_driver,
-            is_open,
-            ..
-        } = self.nets[member];
+        let has_driver = self.nets[member].has_driver;
         self.nets[member].owner = Some(owner);
         let joined = &mut self.nets[owner];
         joined.members.push(member);
         joined.has_driver |= has_driver;
-        joined.is_open |= is_open;
         match (joined.net.constant, constant) {
             (Some(one), Some(other)) if one != other => {
                 let net = joined.net.name.clone();
@@ -1500,173 +1411,8 @@ impl<'a, 'm> Elaborator<'a, 'm> {
         });
     }
 
-    /// Joins the ports of each copy to those of the next one. The nets from `first` on are of
-    /// the same design or macro.
-    fn chain(&mut self, chain: &'a Chain, scope: &Scope, copies: &Copies<'a, '_>, first: NetPlace) {
-        let span = scope.span(&chain.span);
-        let span = span.as_ref();
-        let Some(names) = self.reporting(span, copies.array(&chain.array)) else {
-            return;
-        };
-        if names.len() < 2 {
-            self.report(Fault::ShortChain(scope.name(&chain.array)), span);
-        }
-        let (from, to) = (chain.from.port_count(), chain.to.port_count());
-        if from != to {
-            self.report(Fault::UnevenChain { from, to }, span);
-            return;
-        }
-        for (from, to) in iter::zip(chain.from.ports(), chain.to.ports()) {
-            for copy in names.windows(2) {
-                let ports = [(&copy[0], &from), (&copy[1], &to)].map(|(copy, port)| Pin {
-                    instance: copy.clone(),
-                    name: port.clone(),
-                });
-                let ends = [(&copy[0], &from), (&copy[1], &to)].map(|(copy, port)| {
-                    let (copy, bound) = copies.port(copy, port)?;
-                    let copy = &copy.name;
-                    Ok::<_, Stop>(ChainEnd { copy, port, bound })
-                });
-                let [from, to] = ends.map(|end| self.reporting(span, end));
-                let (Some(from), Some(to)) = (from, to) else {
-                    break;
-                };
-                let nets = [&from, &to].map(|end| self.owner(end.bound.net));
-                if !self.join_ends([from, to], span, first) {
-                    self.open_ends.push(OpenEnds { chain, ports, nets });
-                }
-            }
-        }
-    }
-
-    /// Joins two ports, or returns false and reports an open chain if no PIPs join them.
-    fn join_ends(&mut self, ends: [ChainEnd<'_>; 2], span: Option<&Span>, first: NetPlace) -> bool {
-        let nets @ [left, right] = [&ends[0], &ends[1]].map(|end| self.owner(end.bound.net));
-        if left == right {
-            return true;
-        }
-        let [from, to] = ends;
-        if left >= first && right >= first {
-            let used = PortUse {
-                copy: to.copy.to_owned(),
-                port: to.port.to_owned(),
-                net: right,
-            };
-            self.report_two_nets(used, nets, span);
-            return true;
-        }
-        let starts_at_to = self.nets[right].has_driver && !self.nets[left].has_driver;
-        let (start, end) = if starts_at_to {
-            (&to, &from)
-        } else {
-            (&from, &to)
-        };
-        let device = self.device;
-        let is_reached = |wire| device.node(wire) == device.node(start.bound.wire);
-        let Some(pips) = way_in(device, end.bound.wire, is_reached) else {
-            let (from, to) = (from.name(), to.name());
-            self.report(Fault::OpenChain { from, to }, span);
-            self.nets[left].is_open = true;
-            self.nets[right].is_open = true;
-            return false;
-        };
-        let track = Track {
-            start: Position::Wire(start.bound.wire),
-            tie_off: None,
-            pips,
-            end: match end.bound.pin {
-                Some(_) => End::Pin(end.bound.wire),
-                None => End::Wire(end.bound.wire),
-            },
-        };
-        let mut path = Path::new(self.start_at(start.bound));
-        for hop in hops(device, &[track]) {
-            path.push(
-                Link::Path,
-                match hop {
-                    route_reader::Hop::Wire(wire) => NewStep::Wire(device.wire_name(wire)),
-                    route_reader::Hop::Pin(_) => self.step_to(end.bound),
-                    route_reader::Hop::Through(pip) => NewStep::Site(through_step(device, pip)),
-                },
-            );
-        }
-        let (owner, member) = if right >= first {
-            (right, left)
-        } else {
-            (left, right)
-        };
-        self.join(owner, member, span);
-        self.nets[owner].net.statements.push(NetStatement {
-            kind: Some(NetStatementKind::Route(path.route)),
-            comment: None,
-            span: span.cloned(),
-        });
-        true
-    }
-
-    /// Finds the net for the route of each pair of ports that the chains of a design or a macro
-    /// leave open, and which port comes first. The nets from `first` on are of the same design
-    /// or macro.
-    fn group_open_ends(&mut self, first: NetPlace) {
-        let open = std::mem::take(&mut self.open_ends);
-        let mut groups: HashMap<NetPlace, NetPlace> = HashMap::new();
-        let group = |groups: &HashMap<_, _>, mut net| {
-            while let Some(&next) = groups.get(&net) {
-                net = next;
-            }
-            net
-        };
-        for OpenEnds { nets, .. } in &open {
-            let [left, right] = nets.map(|net| group(&groups, net));
-            if left != right {
-                groups.insert(left.min(right), left.max(right));
-            }
-        }
-        let is_driven = |net: NetPlace| {
-            let JoinedNet {
-                net: joined,
-                has_driver,
-                ..
-            } = &self.nets[net];
-            *has_driver || (net >= first && joined.port.is_some())
-        };
-        let mut driven: HashMap<NetPlace, bool> = (open.iter().flat_map(|open| open.nets))
-            .map(|net| (net, is_driven(net)))
-            .collect();
-        let mut is_reversed = vec![false; open.len()];
-        let mut waiting: Vec<_> = (0..open.len()).collect();
-        loop {
-            let before = waiting.len();
-            waiting.retain(|&index| {
-                let [left, right] = open[index].nets;
-                let ends = [driven[&left], driven[&right]];
-                is_reversed[index] = ends == [false, true];
-                driven.extend(
-                    ends.contains(&true)
-                        .then_some([(left, true), (right, true)])
-                        .into_iter()
-                        .flatten(),
-                );
-                !ends.contains(&true)
-            });
-            if waiting.len() == before {
-                break;
-            }
-        }
-        for (OpenEnds { chain, ports, nets }, is_reversed) in iter::zip(open, is_reversed) {
-            let owner = group(&groups, nets[0]);
-            let joins = match owner >= first {
-                true => Joins::Net(ByAddress(self.nets[owner].source)),
-                false => Joins::New(owner),
-            };
-            let [from, to] = ports;
-            let ends = if is_reversed { [to, from] } else { [from, to] };
-            self.pairs.push(OpenPair { chain, ends, joins });
-        }
-    }
-
-    /// Reports each input port of a copy that no net joins to a driver, unless a chain that
-    /// names it is a fault. A net from `first` on may get its driver from elsewhere.
+    /// Reports each input port of a copy that no net joins to a driver. A net from `first` on may
+    /// get its driver from elsewhere.
     fn check_inputs(&mut self, copies: &Copies<'a, '_>, first: NetPlace) {
         let names = copies.placed.iter().flat_map(|placed| placed.names());
         for copy in names.filter_map(|name| copies.by_name.get(&name)?.as_ref()) {
@@ -1676,7 +1422,7 @@ impl<'a, 'm> Elaborator<'a, 'm> {
                 };
                 let owner = self.owner(bound.net);
                 let joined = &self.nets[owner];
-                if owner < first && !joined.has_driver && !joined.is_open {
+                if owner < first && !joined.has_driver {
                     let span = net.span.clone().map(|span| Span {
                         via: Some(copy.id),
                         ..span

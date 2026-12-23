@@ -231,8 +231,6 @@ macro segment<l0> {
 
 inst seg = segment([SLICE_X33Y82, SLICE_X29Y82])
 
-chain seg.count_out[3:1] -> seg.count_in[2:0]
-
 reserve INT_L_X2Y80..INT_R_X17Y90 except [LH0, LV0]
 
 net clk = src.AQ -> INT_L_X8Y20/SE2BEG0 ~> seg[*].en
@@ -242,19 +240,18 @@ net clk = src.AQ -> INT_L_X8Y20/SE2BEG0 ~> seg[*].en
   the statement. `as cpu` puts `cpu/` before the names of the instances, nets and macros of that
   file, but not before those inside a macro. A file that is imported again with the same prefix
   adds nothing.
-- `macro` holds instances and nets as they are at one place of the device, and may copy and
-  chain other macros. A copy moves by the distance in tiles from the site of the instance in
-  `<l0>`. Leave the name out if the macro has only one `inst`. The new tiles must have the same
-  sites and wires.
+- `macro` holds instances and nets as they are at one place of the device, and may copy
+  other macros. A copy moves by the distance in tiles from the site of the instance in `<l0>`.
+  Leave the name out if the macro has only one `inst`. The new tiles must have the same sites
+  and wires.
 - `port NAME = PLACE`, where the place is a wire or a pin, lets a net outside join a net of the
   macro. The two become one net. `as q` gives the net of the macro a name of its own. A net outside
   must reach every input port. A port at an output pin drives its net.
 - `inst` makes the copies, and a copy has no block. A list of sites is an array, with the copies
   `seg[0]`, `seg[1]` and so on. The instance `l0` of the first one is `seg[0]/l0`. A path names a
   port of a copy with `seg[0].en`, and ends at the port of every copy with `seg[*].en`.
-- `chain` joins ports of each copy to ports of the next copy. Both sides have the same number
-  of ports. The two ports are on one node, PIPs without bits join them, or a net outside does.
-  `route` adds a net where nothing joins them.
+- `net c0 = u[0].co -> u[1].ci` joins the ports of two copies that are on one node or that PIPs
+  without bits join. Write `~>` if `route` must find the path.
 - `~>` in a path is a gap, a part that is not known yet. `route` fills it, and `compile` reports
   it. A gap between two wires or pins of one node needs no path.
 - `reserve` keeps nets and instances out of a site, a wire, or the tiles between two corners.
@@ -293,8 +290,7 @@ written. `upgrade` does not take macros in the main file, so run `elaborate` fir
 
 ### Gaps
 
-`route` writes the design with a path in the place of each gap (`~>`). A `chain` whose ports
-nothing joins gets a net below it:
+`route` writes the design with a path in the place of each gap (`~>`):
 
 ```
 fasm-toolkit route bus.fasmpp --chipdb chipdb.bin --net clk --net "seg*" > routed.fasmpp
@@ -304,9 +300,9 @@ fasm-toolkit route bus.fasmpp --chipdb chipdb.bin --net clk --net "seg*" > route
 The rest of the text stays as it is, comments and `import` lines too. Keep the output in the
 same folder, because the paths after `import` are relative. A second `route` changes nothing.
 
-`route` changes the main file only. It avoids what the imported files use, but an open gap or
-chain in one of them is a fault. Run `route` on that file first. It fills each gap where the
-file puts it, and `compile` finds a copy where that path does not hold.
+`route` changes the main file only. It avoids what the imported files use, but an open gap in
+one of them is a fault. Run `route` on that file first. It fills each gap where the file puts
+it, and `compile` finds a copy where that path does not hold.
 
 - Each path has the fewest PIPs that are free, in the order of the text. It avoids the wires
   of other nets, what a `reserve` keeps, and features that give one bit two values.
@@ -368,8 +364,8 @@ for port in used.ports:
     print(port.name, port.direction.name)
 ```
 
-Everything that the macro states holds at such a site, its routes included. A gap (`~>`) or an
-open pair of a `chain` has no path yet, so it does not leave a site out.
+Everything that the macro states holds at such a site, its routes included. A gap (`~>`) has
+no path yet, so it does not leave a site out.
 
 ### Version 1
 

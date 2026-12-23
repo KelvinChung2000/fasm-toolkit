@@ -406,7 +406,6 @@ pub struct Macro {
 pub enum MacroItem {
     Instance(Instance),
     Net(Net),
-    Chain(Chain),
     Comment(Comment),
 }
 
@@ -415,43 +414,6 @@ pub enum MacroItem {
 pub struct Comment {
     pub text: String,
     pub span: Option<Span>,
-}
-
-/// `chain ARRAY.FROM -> ARRAY.TO`. Joins the ports `from` of each copy to the ports `to` of the
-/// next copy. The text has the same number of ports on both sides.
-#[derive(Debug, Clone)]
-pub struct Chain {
-    pub array: String,
-    pub from: PortSlice,
-    pub to: PortSlice,
-    pub comment: Option<String>,
-    pub span: Option<Span>,
-}
-
-/// `NAME`, or `NAME[3:1]` for the ports `NAME[3]`, `NAME[2]` and `NAME[1]`. `range` has the
-/// first and the last index, and may count up or down.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct PortSlice {
-    pub name: String,
-    pub range: Option<(u32, u32)>,
-}
-
-impl PortSlice {
-    /// The names of the ports, in the order of the text.
-    pub fn ports(&self) -> impl Iterator<Item = String> {
-        let scalar = self.range.is_none().then(|| self.name.clone());
-        let bits = self.range.into_iter().flat_map(|(first, last)| {
-            (0..=first.abs_diff(last)).map(move |offset| match first <= last {
-                true => first + offset,
-                false => first - offset,
-            })
-        });
-        (scalar.into_iter()).chain(bits.map(|index| format!("{}[{index}]", self.name)))
-    }
-
-    pub fn port_count(&self) -> u64 {
-        (self.range).map_or(1, |(first, last)| u64::from(first.abs_diff(last)) + 1)
-    }
 }
 
 /// `reserve`, a part of the device that the nets and instances of its file stay out of.
@@ -482,7 +444,6 @@ pub enum Item {
     Net(Net),
     Import(Import),
     Macro(Macro),
-    Chain(Chain),
     Reserve(Reserve),
 }
 
@@ -603,7 +564,6 @@ equality_without_place! {
     Import { path, prefix, comment, imported } span;
     Macro { name, anchor, comment, items, closing_comment } span;
     Comment { text } span;
-    Chain { array, from, to, comment } span;
     Reserve { kind, comment } span;
     Design { header, items } files copies;
     Imported { header, items, prefix } file;

@@ -243,7 +243,7 @@ def route_command(
         ),
     ] = None,
 ) -> None:
-    """Fill the gaps (~>) and the open chains of a FASM++ design.
+    """Fill the gaps (~>) of a FASM++ design.
 
     Each gap gets a free path with the fewest PIPs, in the order of the text. No net
     moves to make room, so the order can decide which gaps have a path. A path in a
@@ -359,8 +359,8 @@ def anchors_command(
 ) -> None:
     """List the sites where a macro can be placed, one on each line.
 
-    Everything that the macro states holds there, its routes included. A gap or an
-    open chain does not leave a site out.
+    Everything that the macro states holds there, its routes included. A gap does
+    not leave a site out.
     """
     with _exit_on_faults(file, as_json=False):
         device = Device.open(chipdb)

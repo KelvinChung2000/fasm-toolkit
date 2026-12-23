@@ -337,7 +337,8 @@ net n {
   outpin pad.Z
   pad.Z ~> u[0].ci ~> cpu/v.a
 }
-chain u.co -> u.ci
+net link = u[0].co -> u[1].ci
+net all = 1'b0 ~> u[*].ci
 inst w = cell<2, AHEAD: 1>(u[0])
 net late = pad.Z ~> [u[1].ci,
   w[0].ci]
@@ -362,9 +363,9 @@ inst v = cell(MIX4)
 #[case::own_name("net §n", "main.fasmpp", "net §n§")]
 #[case::macro_name("inst u = ce§ll", "main.fasmpp", "macro §cell§<mix>")]
 #[case::copy_of_an_array("~> u§[0]", "main.fasmpp", "inst §u§")]
-#[case::array("chain §u", "main.fasmpp", "inst §u§")]
+#[case::array("~> §u[*]", "main.fasmpp", "inst §u§")]
 #[case::port("c§i ~>", "main.fasmpp", "port §ci§")]
-#[case::port_of_a_chain("c§o ->", "main.fasmpp", "port §co§")]
+#[case::port_that_starts_a_net("c§o ->", "main.fasmpp", "port §co§")]
 #[case::start_of_steps("(§u[0])", "main.fasmpp", "inst §u§")]
 #[case::driver_on_one_line("late = §pad", "main.fasmpp", "inst §pad§ = PAD(PAD4)")]
 #[case::copy_in_the_second_line_of_a_list("w§[0].ci]", "main.fasmpp", "inst §w§")]

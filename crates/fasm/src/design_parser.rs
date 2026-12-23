@@ -1,7 +1,7 @@
 use crate::design::{
-    Chain, Comment, Constant, Design, Expression, FileId, Header, Import, Instance,
-    InstanceStatement, Item, LineStatement, Lut, Macro, MacroItem, Net, NetStatement,
-    NetStatementKind, Number, Pin, PipName, Place, Reserve, Setting, SettingValue, Span, Version,
+    Comment, Constant, Design, Expression, FileId, Header, Import, Instance, InstanceStatement,
+    Item, LineStatement, Lut, Macro, MacroItem, Net, NetStatement, NetStatementKind, Number, Pin,
+    PipName, Place, Reserve, Setting, SettingValue, Span, Version,
 };
 use crate::error::{ParseError, ValidationError};
 use crate::grammar::{self, NetLine};
@@ -804,10 +804,8 @@ fn parse_macro_item<'s>(
         MacroItem::Net(parse_new_net(source, line, grammar::net_line)?)
     } else if line.states(grammar::PORT) {
         MacroItem::Net(parse_new_net(source, line, grammar::port_line)?)
-    } else if line.states(grammar::CHAIN) {
-        MacroItem::Chain(parse_chain(line)?)
     } else {
-        let expected = "`inst`, `net`, `port`, `chain` or `}`, because a macro has nothing else";
+        let expected = "`inst`, `net`, `port` or `}`, because a macro has nothing else";
         let rest = line.content();
         return Err(unexpected(line.text, rest, line.number, expected.into()));
     })
@@ -862,15 +860,6 @@ fn parse_macro<'s>(source: &mut Source<'s>, opening: &SourceLine<'s>) -> Result<
     }
 }
 
-fn parse_chain(line: &SourceLine<'_>) -> Result<Chain, ParseError> {
-    let statement = line.statement(grammar::chain)?;
-    Ok(Chain {
-        comment: statement.comment,
-        span: Some(statement.span),
-        ..statement.value
-    })
-}
-
 /// The item of version 2 that starts on `line`, or `None` if it is plain FASM.
 fn parse_new_item<'s>(
     source: &mut Source<'s>,
@@ -889,8 +878,6 @@ fn parse_new_item<'s>(
         })
     } else if line.states(grammar::MACRO) {
         Item::Macro(parse_macro(source, line)?)
-    } else if line.states(grammar::CHAIN) {
-        Item::Chain(parse_chain(line)?)
     } else if line.states(grammar::RESERVE) {
         let statement = source.statement(line, grammar::reserve)?;
         Item::Reserve(Reserve {

@@ -3,8 +3,8 @@
 use crate::design::{Hop, Link, Place, RouteStart, Step, Version};
 use crate::design_parser::{name, reserved, setting_name, string, v1_instance_line};
 use crate::grammar::{
-    CHAIN, EVERY_COPY, INPIN, INSTANCE, NET, OUTPIN, PIP, PORT, RESERVE, design_name,
-    instance_line, link, plain, route_start, step,
+    EVERY_COPY, INPIN, INSTANCE, NET, OUTPIN, PIP, PORT, RESERVE, design_name, instance_line, link,
+    plain, route_start, step,
 };
 use crate::parser::is_word;
 use winnow::ascii::{digit1, multispace0, space0, space1};
@@ -171,18 +171,13 @@ fn path(input: &mut &str) -> ModalResult<Wanted> {
     }
 }
 
-/// Finds what a net, a chain or a reservation needs. A path has the statement for itself.
+/// Finds what a net or a reservation needs. A path has the statement for itself.
 fn reference(input: &mut &str) -> ModalResult<Wanted> {
     let named = (
         alt((reserved(NET), reserved(PORT))),
         space1,
         design_name,
         (space0, '=', space0),
-    );
-    let chained = (
-        reserved(CHAIN),
-        space1,
-        opt((take_till(1.., ['>', '\n']), '>', space0)),
     );
     let single = (
         alt((
@@ -193,10 +188,7 @@ fn reference(input: &mut &str) -> ModalResult<Wanted> {
         )),
         space1,
     );
-    if opt(alt((chained.void(), single.void())))
-        .parse_next(input)?
-        .is_some()
-    {
+    if opt(single).parse_next(input)?.is_some() {
         return part_of_reference(input);
     }
     opt(named).parse_next(input)?;

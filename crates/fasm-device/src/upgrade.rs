@@ -58,7 +58,7 @@ pub fn upgrade(design: &Design, device: &Device) -> Result<Design, DesignError> 
                 span: None,
                 ..import.clone()
             }),
-            Item::Macro(_) | Item::Chain(_) => {
+            Item::Macro(_) => {
                 unreachable!("macros are faults")
             }
         })
@@ -111,8 +111,7 @@ fn uses(design: &Design, device: &Device) -> FxHashMap<FeatureId, usize> {
                     count(&full(feature, site, device));
                 }
             }
-            Item::Net(_) | Item::Import(_) | Item::Macro(_) | Item::Chain(_) | Item::Reserve(_) => {
-            }
+            Item::Net(_) | Item::Import(_) | Item::Macro(_) | Item::Reserve(_) => {}
         }
     }
     uses

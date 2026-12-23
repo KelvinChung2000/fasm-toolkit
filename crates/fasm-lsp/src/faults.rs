@@ -19,7 +19,7 @@ pub(crate) struct Client<'a> {
 
 fn severity(code: &str) -> DiagnosticSeverity {
     match code {
-        "open-gap" | "open-chain" => DiagnosticSeverity::INFORMATION,
+        "open-gap" => DiagnosticSeverity::INFORMATION,
         _ => DiagnosticSeverity::ERROR,
     }
 }

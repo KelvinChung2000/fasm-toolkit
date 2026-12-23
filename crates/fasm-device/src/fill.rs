@@ -1,7 +1,7 @@
 use crate::compile::{Checked, check};
 use crate::elaborate::{
-    ByAddress, Elaborated, GapRoute, Joins, Library, OpenPair, expand, fan_out, gap_to, is_open,
-    pin_driver, write_out,
+    ByAddress, Elaborated, GapRoute, Library, expand, fan_out, gap_to, is_open, pin_driver,
+    write_out,
 };
 use crate::fault::{Faults, Location, Sources, settled, without_open};
 use crate::flat::{exit_name, start_name, step_name};
@@ -11,11 +11,10 @@ use crate::route_reader::{self, Position};
 use crate::route_writer::{End, Track, hops, through_step};
 use crate::{DesignError, Device, Diagnostic, Fault};
 use fasm::{
-    Chain, Design, Hop, Imported, Instance, Item, Link, MacroItem, Net, NetStatement,
-    NetStatementKind, Pin, Route, RouteStart, Step, Version, WireName,
+    Design, Hop, Imported, Instance, Item, Link, MacroItem, Net, NetStatement, NetStatementKind,
+    Route, RouteStart, Step, Version, WireName,
 };
 use std::collections::{HashMap, HashSet};
-use std::iter;
 
 /// What [`route`] fills.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -44,9 +43,9 @@ fn matches(pattern: &str, name: &str) -> bool {
         .any(|end| matches(rest, &name[end..]))
 }
 
-/// `design` with a path in the place of each gap, and with a net for the ports that a `chain`
-/// leaves open. Each path has the fewest PIPs that are free, in the order of the text. No net
-/// moves to make room. The rest of the design and the imported files stay as they are.
+/// `design` with a path in the place of each gap. Each path has the fewest PIPs that are free, in
+/// the order of the text. No net moves to make room. The rest of the design and the imported files
+/// stay as they are.
 ///
 /// The path of a gap in a macro holds in every copy. Fails with each gap that has no path or is
 /// in an imported file, and with the faults that [`compile`](crate::compile) finds.
@@ -55,9 +54,9 @@ pub fn route(
     device: &Device,
     options: &RouteOptions,
 ) -> Result<Design, DesignError> {
-    let elaborated = write_out(design, device).map_err(without_open)?;
-    check_imported(design, &elaborated, device, options)?;
-    let explicit = write_gaps(design, &elaborated, options);
+    let elaborated = write_out(design, device)?;
+    check_imported(design, &elaborated, device)?;
+    let explicit = write_gaps(design, &elaborated.open_pins, options);
     check_patterns(&explicit, options)?;
     let has_gap = nets(&explicit).any(|net| options.has(&net.name) && has_gap(net));
     if !has_gap {
@@ -65,24 +64,20 @@ pub fn route(
         return Ok(design.clone());
     }
     let filled = fill_gaps(&explicit, device, options)?;
-    let result = rewrite(
-        &explicit,
-        |net, _| Net {
-            statements: (net.statements.iter())
-                .map(|statement| match filled.get(&ByAddress(statement)) {
-                    Some(route) => with_route(statement, route.clone()),
-                    None => statement.clone(),
-                })
-                .collect(),
-            ..net.clone()
-        },
-        |_| Vec::new(),
-    );
+    let result = rewrite(&explicit, |net, _| Net {
+        statements: (net.statements.iter())
+            .map(|statement| match filled.get(&ByAddress(statement)) {
+                Some(route) => with_route(statement, route.clone()),
+                None => statement.clone(),
+            })
+            .collect(),
+        ..net.clone()
+    });
     check_closed(&expand(&result, device)?, device, result.version())?;
     Ok(result)
 }
 
-/// Checks everything but the gaps and the chains that are open.
+/// Checks everything but the gaps.
 fn check_closed<'a>(
     elaborated: &'a Elaborated<'a>,
     device: &'a Device,
@@ -91,57 +86,32 @@ fn check_closed<'a>(
     check(elaborated, device, version, drop).map_err(without_open)
 }
 
-/// Fails with each gap and each chain of an imported file that is open, and with each chain
-/// whose route belongs in a net of such a file.
+/// Fails with each gap of an imported file.
 fn check_imported(
     design: &Design,
     elaborated: &Elaborated<'_>,
     device: &Device,
-    options: &RouteOptions,
 ) -> Result<(), DesignError> {
     let imported = design.items.iter().filter_map(|item| match item {
         Item::Import(import) => import.imported.as_deref(),
         _ => None,
     });
-    let items: Vec<_> = imported.flat_map(Imported::all_items).collect();
-    let nets: HashSet<_> = nets_of(items.iter().copied()).map(ByAddress).collect();
-    let chains: HashSet<_> = chains_of(items.iter().copied()).map(ByAddress).collect();
-    let mut faults = Faults::new(Sources::of(design));
-    let pairs = &elaborated.pairs;
-    let open_chains =
-        (pairs.iter().map(|pair| pair.chain)).filter(|&chain| chains.contains(&ByAddress(chain)));
-    let mut open: HashSet<_> = (open_chains.map(|chain| chain.span.as_ref()))
-        .map(|span| span.map(|span| faults.sources.locate(span)))
-        .collect();
-    let may_be_open =
-        |statement| is_open(statement) || elaborated.open_pins.contains(&ByAddress(statement));
-    if (nets.iter().flat_map(|net| &net.0.statements)).any(may_be_open) {
-        open.extend(imported_gaps(elaborated, device, design.version()).map(Some));
+    let may_be_open = |statement: &NetStatement| {
+        is_open(statement) || elaborated.open_pins.contains(&ByAddress(statement))
+    };
+    let mut nets = nets_of(imported.flat_map(Imported::all_items));
+    if !nets.any(|net| net.statements.iter().any(may_be_open)) {
+        return Ok(());
     }
-    faults
-        .found
-        .extend(open.into_iter().map(|location| Diagnostic {
-            fault: Fault::OpenInImport,
-            location,
-        }));
-    for OpenPair { chain, ends, joins } in pairs {
-        if let Joins::Net(net) = joins
-            && nets.contains(net)
-            && !chains.contains(&ByAddress(*chain))
-            && options.has(&net.0.name)
-        {
-            let [from, to] = ends.clone();
-            let place = net.0.span.as_ref();
-            let fault = Fault::ChainIntoImport {
-                from,
-                to,
-                net: net.0.name.clone(),
-                place: place.map(|span| faults.sources.locate(span)),
-            };
-            faults.report(fault, chain.span.as_ref());
-        }
-    }
-    settled(faults.found)
+    let open: HashSet<_> = imported_gaps(elaborated, device, design.version()).collect();
+    settled(
+        open.into_iter()
+            .map(|location| Diagnostic {
+                fault: Fault::OpenInImport,
+                location: Some(location),
+            })
+            .collect(),
+    )
 }
 
 /// The statements of imported files that have a gap to fill.
@@ -209,39 +179,17 @@ fn nets_of<'a>(items: impl Iterator<Item = &'a Item>) -> impl Iterator<Item = &'
     })
 }
 
-fn chains_of<'a>(items: impl Iterator<Item = &'a Item>) -> impl Iterator<Item = &'a Chain> {
-    items.flat_map(|item| {
-        let (chain, parts) = match item {
-            Item::Chain(chain) => (Some(chain), [].as_slice()),
-            Item::Macro(source) => (None, source.items.as_slice()),
-            _ => (None, [].as_slice()),
-        };
-        let parts = parts.iter().filter_map(|part| match part {
-            MacroItem::Chain(chain) => Some(chain),
-            _ => None,
-        });
-        chain.into_iter().chain(parts)
-    })
-}
-
-/// `design` with each net as `net` gives it, and with the nets of `after` behind each chain.
-/// `net` also gets the instances beside the net. An imported file stays as it is.
-fn rewrite<'a>(
-    design: &'a Design,
-    net: impl Fn(&'a Net, &[&'a Instance]) -> Net,
-    after: impl Fn(&'a Chain) -> Vec<Net>,
-) -> Design {
+/// `design` with each net as `net` gives it, which also gets the instances beside the net. An
+/// imported file stays as it is.
+fn rewrite<'a>(design: &'a Design, net: impl Fn(&'a Net, &[&'a Instance]) -> Net) -> Design {
     let instances: Vec<_> = (design.all_items())
         .filter_map(|item| match item {
             Item::Instance(instance) => Some(instance),
             _ => None,
         })
         .collect();
-    let items = design.items.iter().flat_map(|item| match item {
-        Item::Net(source) => vec![Item::Net(net(source, &instances))],
-        Item::Chain(chain) => iter::once(item.clone())
-            .chain(after(chain).into_iter().map(Item::Net))
-            .collect(),
+    let items = design.items.iter().map(|item| match item {
+        Item::Net(source) => Item::Net(net(source, &instances)),
         Item::Macro(source) => {
             let instances: Vec<_> = (source.items.iter())
                 .filter_map(|item| match item {
@@ -249,19 +197,16 @@ fn rewrite<'a>(
                     _ => None,
                 })
                 .collect();
-            let items = source.items.iter().flat_map(|item| match item {
-                MacroItem::Net(source) => vec![MacroItem::Net(net(source, &instances))],
-                MacroItem::Chain(chain) => iter::once(item.clone())
-                    .chain(after(chain).into_iter().map(MacroItem::Net))
-                    .collect(),
-                _ => vec![item.clone()],
+            let items = source.items.iter().map(|item| match item {
+                MacroItem::Net(source) => MacroItem::Net(net(source, &instances)),
+                _ => item.clone(),
             });
-            vec![Item::Macro(fasm::Macro {
+            Item::Macro(fasm::Macro {
                 items: items.collect(),
                 ..source.clone()
-            })]
+            })
         }
-        _ => vec![item.clone()],
+        _ => item.clone(),
     });
     Design {
         items: items.collect(),
@@ -270,54 +215,13 @@ fn rewrite<'a>(
 }
 
 /// `design` with one route for each gap to fill. A gap to several ends becomes one route for
-/// each, and each open pair of a chain and each open pin gets a route.
-fn write_gaps(design: &Design, elaborated: &Elaborated<'_>, options: &RouteOptions) -> Design {
-    let Elaborated {
-        pairs, open_pins, ..
-    } = elaborated;
-    let mut seen = HashSet::new();
-    let mut routes: HashMap<ByAddress<'_, Net>, Vec<NetStatement>> = HashMap::new();
-    let mut groups: Vec<(usize, Net, &Chain)> = Vec::new();
-    let mut names: HashSet<_> = nets(design).map(|net| net.name.clone()).collect();
-    for pair in pairs {
-        let [from, to] = &pair.ends;
-        if !seen.insert((ByAddress(pair.chain), [from.min(to), from.max(to)])) {
-            continue;
-        }
-        let statement = NetStatement {
-            kind: Some(NetStatementKind::Route(Route {
-                start: RouteStart::Pin(from.clone()),
-                hops: vec![Hop {
-                    link: Link::Gap,
-                    step: Step::Pin(to.clone()),
-                }],
-            })),
-            comment: None,
-            span: pair.chain.span.clone(),
-        };
-        match pair.joins {
-            Joins::Net(net) => routes.entry(net).or_default().push(statement),
-            Joins::New(group) => {
-                let found = groups.iter_mut().find(|(known, ..)| *known == group);
-                if let Some((_, net, _)) = found {
-                    net.statements.push(statement);
-                    continue;
-                }
-                let net = Net {
-                    name: new_name(from, &mut names),
-                    constant: None,
-                    port: None,
-                    comment: None,
-                    statements: vec![statement],
-                    closing_comment: None,
-                    span: pair.chain.span.clone(),
-                };
-                groups.push((group, net, pair.chain));
-            }
-        }
-    }
-    let with_gaps = |net, instances: &[&Instance]| {
-        let added = routes.get(&ByAddress(net)).into_iter().flatten().cloned();
+/// each, and each of the `open_pins` gets a route.
+fn write_gaps(
+    design: &Design,
+    open_pins: &HashSet<ByAddress<'_, NetStatement>>,
+    options: &RouteOptions,
+) -> Design {
+    rewrite(design, |net, instances| {
         if !options.has(&net.name) {
             return net.clone();
         }
@@ -331,32 +235,10 @@ fn write_gaps(design: &Design, elaborated: &Elaborated<'_>, options: &RouteOptio
             _ => gap_routes(statement, instances),
         };
         Net {
-            statements: (net.statements.iter())
-                .flat_map(with_pin)
-                .chain(added)
-                .collect(),
+            statements: net.statements.iter().flat_map(with_pin).collect(),
             ..net.clone()
         }
-    };
-    let new_nets = |chain: &Chain| {
-        let nets = groups
-            .iter()
-            .filter(|(.., first)| std::ptr::eq(*first, chain));
-        nets.map(|(_, net, _)| net.clone())
-            .filter(|net| options.has(&net.name))
-            .collect()
-    };
-    rewrite(design, with_gaps, new_nets)
-}
-
-/// The name for a net that starts at `port`, such as `seg[0].count_out[1]`.
-fn new_name(port: &Pin, names: &mut HashSet<String>) -> String {
-    let name = format!("{}.{}", port.instance, port.name);
-    let numbered = (2..).map(|number| format!("{name}.{number}"));
-    let name = (iter::once(name.clone()).chain(numbered)).find(|name| !names.contains(name));
-    let name = name.expect("a design has fewer nets than numbers");
-    names.insert(name.clone());
-    name
+    })
 }
 
 /// One route to each end if `statement` has a gap before several of them. The comment stays with

@@ -1,11 +1,11 @@
 use crate::FasmValidationError;
 use crate::convert::{LineTypes, read_annotations, read_line};
 use fasm::{
-    Chain, Comment, Constant, Design, Direction, Expression, FileId, Header, Hop, Import, Imported,
+    Comment, Constant, Design, Direction, Expression, FileId, Header, Hop, Import, Imported,
     Instance, InstanceStatement, Item, LineStatement, Link, Lut, Macro, MacroItem, Net,
-    NetStatement, NetStatementKind, Number, Pin, PipName, Place, Port, PortPlace, PortSlice,
-    Reserve, ReserveKind, Route, RouteEnd, RouteStart, Setting, SettingValue, Span, Step, Steps,
-    Value, Version, WireName,
+    NetStatement, NetStatementKind, Number, Pin, PipName, Place, Port, PortPlace, Reserve,
+    ReserveKind, Route, RouteEnd, RouteStart, Setting, SettingValue, Span, Step, Steps, Value,
+    Version, WireName,
 };
 use pyo3::exceptions::PyTypeError;
 use pyo3::intern;
@@ -40,8 +40,6 @@ pub struct DesignTypes<'py> {
     comment: Bound<'py, PyAny>,
     steps: Bound<'py, PyAny>,
     directions: [(Direction, Bound<'py, PyAny>); 4],
-    chain: Bound<'py, PyAny>,
-    port_slice: Bound<'py, PyAny>,
     reserve: Bound<'py, PyAny>,
     region: Bound<'py, PyAny>,
     port: Bound<'py, PyAny>,
@@ -113,8 +111,6 @@ impl<'py> DesignTypes<'py> {
                 (Direction::Left, direction.getattr(intern!(py, "LEFT"))?),
                 (Direction::Right, direction.getattr(intern!(py, "RIGHT"))?),
             ],
-            chain: design.getattr(intern!(py, "Chain"))?,
-            port_slice: design.getattr(intern!(py, "PortSlice"))?,
             reserve: design.getattr(intern!(py, "Reserve"))?,
             region: design.getattr(intern!(py, "Region"))?,
             port: design.getattr(intern!(py, "Port"))?,
@@ -204,7 +200,6 @@ impl<'py> DesignTypes<'py> {
                     file,
                 ))
             }
-            Item::Chain(chain) => self.chain(chain),
             Item::Reserve(reserve) => {
                 let kind = match &reserve.kind {
                     ReserveKind::Site(site) => PyString::new(self.reserve.py(), site).into_any(),
@@ -224,7 +219,6 @@ impl<'py> DesignTypes<'py> {
         match item {
             MacroItem::Instance(instance) => self.instance(instance),
             MacroItem::Net(net) => self.net(net),
-            MacroItem::Chain(chain) => self.chain(chain),
             MacroItem::Comment(comment) => {
                 let (line, file) = place_of(&comment.span);
                 self.comment.call1((&comment.text, line, file))
@@ -250,13 +244,6 @@ impl<'py> DesignTypes<'py> {
         (self.directions.iter())
             .find_map(|(known, member)| (*known == direction).then_some(member))
             .expect("every direction has a member")
-    }
-
-    fn chain(&self, chain: &Chain) -> PyResult<Bound<'py, PyAny>> {
-        let slice = |ports: &PortSlice| self.port_slice.call1((&ports.name, ports.range));
-        let (from, to) = (slice(&chain.from)?, slice(&chain.to)?);
-        let (line, file) = place_of(&chain.span);
-        (self.chain).call1((&chain.array, from, to, &chain.comment, line, file))
     }
 
     fn wire_name(&self, wire: &WireName) -> PyResult<Bound<'py, PyAny>> {
@@ -478,9 +465,6 @@ impl<'py> DesignTypes<'py> {
         if source.is_instance(&self.macro_class)? {
             return Ok(Item::Macro(self.read_macro(source)?));
         }
-        if source.is_instance(&self.chain)? {
-            return Ok(Item::Chain(read_chain(source)?));
-        }
         if source.is_instance(&self.reserve)? {
             return Ok(Item::Reserve(self.read_reserve(source)?));
         }
@@ -508,16 +492,13 @@ impl<'py> DesignTypes<'py> {
         if source.is_instance(&self.net)? {
             return Ok(MacroItem::Net(self.read_net(source)?));
         }
-        if source.is_instance(&self.chain)? {
-            return Ok(MacroItem::Chain(read_chain(source)?));
-        }
         if source.is_instance(&self.comment)? {
             return Ok(MacroItem::Comment(Comment {
                 text: source.getattr(intern!(source.py(), "text"))?.extract()?,
                 span: read_span(source)?,
             }));
         }
-        Err(unexpected(source, "an Instance, Net, Chain or Comment"))
+        Err(unexpected(source, "an Instance, Net or Comment"))
     }
 
     fn read_reserve(&self, source: &Bound<'py, PyAny>) -> PyResult<Reserve> {
@@ -859,23 +840,6 @@ fn read_wire_name(source: &Bound<'_, PyAny>) -> PyResult<WireName> {
     Ok(WireName {
         tile: source.getattr(intern!(py, "tile"))?.extract()?,
         wire: source.getattr(intern!(py, "wire"))?.extract()?,
-    })
-}
-
-fn read_chain(source: &Bound<'_, PyAny>) -> PyResult<Chain> {
-    let py = source.py();
-    let read_slice = |ports: Bound<'_, PyAny>| -> PyResult<PortSlice> {
-        Ok(PortSlice {
-            name: ports.getattr(intern!(py, "name"))?.extract()?,
-            range: ports.getattr(intern!(py, "range"))?.extract()?,
-        })
-    };
-    Ok(Chain {
-        array: source.getattr(intern!(py, "array"))?.extract()?,
-        from: read_slice(source.getattr(intern!(py, "source"))?)?,
-        to: read_slice(source.getattr(intern!(py, "destination"))?)?,
-        comment: source.getattr(intern!(py, "comment"))?.extract()?,
-        span: read_span(source)?,
     })
 }
 

@@ -598,44 +598,27 @@ fn gap_to_every_copy_becomes_one_route_for_each(
     fabric.assert_routed(&before, &design(&routes.join("\n  ")));
 }
 
-/// The net to the first `ci` comes before the chain.
-fn chained(before_the_chain: &str, first: &str, chain: &str) -> String {
-    format!(
-        "{LINK}inst u = link([PAD1, PAD2, PAD3])\ninst in = PAD(PAD4) {{\n}}\n\
-         net first {{\n  in.Z {first} u[0].ci\n}}\n\
-         {before_the_chain}chain u.co -> u.ci # links\n{chain}"
-    )
-}
-
 #[rstest]
-#[case::new_nets(
-    "",
-    "",
-    "net u[0].co {\n  u[0].co -> TILE1/EAST -> u[1].ci\n}\n\
-     net u[1].co {\n  u[1].co -> TILE2/EAST -> u[2].ci\n}\n"
+#[case::net_on_one_line(
+    "net link = u[0].co ~> u[1].ci # link",
+    "net link = u[0].co -> TILE1/EAST -> u[1].ci # link"
 )]
-#[case::net_that_has_a_port(
-    "net mine {\n  u[0].co -> TILE1/TWIN0 # mine\n}\n",
-    "net mine {\n  u[0].co -> TILE1/TWIN0 # mine\n  \
-     TILE1/TWIN0 -> EAST -> u[1].ci\n}\n",
-    "net u[1].co {\n  u[1].co -> TILE2/EAST -> u[2].ci\n}\n"
+#[case::net_that_leaves_the_port_already(
+    "net link {\n  u[0].co -> TILE1/TWIN0 # mine\n  u[0].co ~> u[1].ci\n}",
+    "net link {\n  u[0].co -> TILE1/TWIN0 # mine\n  TILE1/TWIN0 -> EAST -> u[1].ci\n}"
 )]
-#[case::name_that_a_net_has(
-    "net u[1].co = 1'b0 {\n}\n",
-    "net u[1].co = 1'b0 {\n}\n",
-    "net u[0].co {\n  u[0].co -> TILE1/EAST -> u[1].ci\n}\n\
-     net u[1].co.2 {\n  u[1].co -> TILE2/EAST -> u[2].ci\n}\n"
-)]
-fn open_chain_gets_a_net_for_each_pair(
+fn gap_between_two_copies(
     #[values(COLUMN, ROW)] fabric: Names,
     #[case] before: &str,
     #[case] after: &str,
-    #[case] nets: &str,
 ) {
-    fabric.assert_routed(
-        &chained(before, "~>", ""),
-        &chained(after, "-> TILE4/RAIL ->", nets),
-    );
+    let design = |first: &str, link: &str| {
+        format!(
+            "{LINK}inst u = link([PAD1, PAD2])\ninst in = PAD(PAD4) {{\n}}\n\
+             net first {{\n  in.Z {first} u[0].ci\n}}\n{link}\n"
+        )
+    };
+    fabric.assert_routed(&design("~>", before), &design("-> TILE4/RAIL ->", after));
 }
 
 /// A net on one line has one path, so `route` writes a block with a path for each end.
@@ -668,45 +651,20 @@ fn net_on_one_line_gets_a_path_for_each_end(
 }
 
 #[rstest]
-fn two_chains_from_one_port_get_one_net(#[values(COLUMN, ROW)] fabric: Names) {
-    let maze = "  port cj = TILE1/MAZE as j {\n  }\n}\n";
-    let source = format!("{}{maze}", LINK.strip_suffix("}\n").unwrap());
-    let design = |net: &str, first: [&str; 2]| {
-        format!(
-            "{source}inst u = link([PAD2, PAD3])\ninst in = PAD(PAD1) {{\n}}\n\
-             net first {{\n  in.Z {} u[0].ci\n  \
-             {} u[0].cj\n}}\n\
-             chain u.co -> u.ci\n{net}chain u.co -> u.cj\n",
-            first[0], first[1]
-        )
-    };
-    fabric.assert_routed(
-        &design("", ["~>", "in.Z ~>"]),
-        &design(
-            "net u[0].co {\n  u[0].co -> TILE2/EAST -> u[1].ci\n  \
-             TILE2/TWIN0 -> LANE0 -> u[1].cj\n}\n",
-            ["-> TILE1/RAIL ->", "TILE1/TWIN0 -> LANE0 ->"],
-        ),
-    );
-}
-
-#[rstest]
-fn open_chain_in_a_macro_gets_its_net_there(#[values(COLUMN, ROW)] fabric: Names) {
-    let design = |net: &str, link: &str, first: &str| {
+fn gap_between_copies_in_a_macro_is_filled_there(#[values(COLUMN, ROW)] fabric: Names) {
+    let design = |between: &str, link: &str, first: &str| {
         format!(
             "{LINK}macro pair<b> {{\n  inst b = MIX(MIX1) {{\n  }}\n  \
-             inst u = link([PAD1, PAD2])\n  chain u.co -> u.ci\n{net}  \
+             inst u = link([PAD1, PAD2])\n  net link = u[0].co {between} u[1].ci\n  \
              port ci = TILE1/WEST {{\n    \
              TILE1/WEST {link} u[0].ci\n  }}\n}}\n\
              inst v = pair(MIX2)\ninst in = PAD(PAD1) {{\n}}\n\
              net first {{\n  in.Z {first} v.ci\n}}\n"
         )
     };
-    let net = "  net u[0].co {\n    \
-               u[0].co -> TILE1/RAIL -> u[1].ci\n  }\n";
     fabric.assert_routed(
-        &design("", "~>", "~>"),
-        &design(net, "->", "-> TILE1/EAST ->"),
+        &design("~>", "~>", "~>"),
+        &design("-> TILE1/RAIL ->", "->", "-> TILE1/EAST ->"),
     );
 }
 
@@ -774,20 +732,19 @@ fn route_changes_the_main_file_only(
     #[case] alias: &str,
     #[case] prefix: &str,
 ) {
-    let main = |import: &str, first: &str, net: &str| {
+    let main = |import: &str, first: &str, link: &str| {
         format!(
             "# top\n{import}{LINK}inst u = link([PAD1, PAD2]) # two\n\
              inst v = {prefix}m(PAD3)\ninst in = PAD(PAD4) {{\n}}\n\
              net first {{\n  # far\n  in.Z {first} u[0].ci # here\n}}\n\
-             chain u.co -> u.ci\n{net}"
+             net link = u[0].co {link} u[1].ci\n"
         )
     };
     let import = format!("import \"library.fasmpp\"{alias} # cells\n");
-    let net = "net u[0].co {\n  \
-               u[0].co -> TILE1/EAST -> u[1].ci\n}\n";
+    let link = "-> TILE1/EAST ->";
     let (before, after) = (
-        main(&import, "~>", ""),
-        main(&import, "-> TILE4/RAIL ->", net),
+        main(&import, "~>", "~>"),
+        main(&import, "-> TILE4/RAIL ->", link),
     );
     let folder = tempfile::tempdir().unwrap();
     let files = [
@@ -806,7 +763,7 @@ fn route_changes_the_main_file_only(
 
     let library = CLOSED_LIBRARY.replace("reserve PAD4\n", "");
     let library = library.replace("macro m", &format!("macro {prefix}m"));
-    let inlined = fabric.design(&main(&library, "-> TILE4/RAIL ->", net));
+    let inlined = fabric.design(&main(&library, "-> TILE4/RAIL ->", link));
     let [of_files, of_one_text] = [load_design(&path).unwrap(), inlined]
         .map(|design| compile(&design, &fabric.device()).unwrap_or_else(|error| panic!("{error}")));
     assert_eq!(
@@ -848,7 +805,6 @@ const OPEN_IN_LIBRARY: &str = "`route` changes the main file only, so what is op
 #[case::pin(&net("  outpin in.Z\n  inpin o.D"), "", 9)]
 #[case::macro_with_a_copy(&sender("~>", "TILE3/GOAL"), "inst u = m(PAD2)\n", 7)]
 #[case::macro_without_a_copy(&sender("~>", "TILE3/GOAL"), "", 7)]
-#[case::chain(&chained("", "-> TILE4/RAIL ->", ""), "", 17)]
 fn gap_in_an_imported_file_is_a_fault(
     #[values(COLUMN, ROW)] fabric: Names,
     #[values(every_net(), only(&["top"]))] options: RouteOptions,
@@ -877,32 +833,4 @@ fn gap_in_an_imported_file_is_a_fault(
             vec!["open-in-import"]
         )
     );
-}
-
-#[rstest]
-fn chain_that_needs_a_net_of_an_imported_file(#[values(COLUMN, ROW)] fabric: Names) {
-    let mine = "net mine {\n  u[0].co -> TILE1/TWIN0\n}\n";
-    let library = chained(mine, "-> TILE4/RAIL ->", "").replace("chain u.co -> u.ci # links\n", "");
-    let files = [
-        (
-            "top.fasmpp",
-            "import \"library.fasmpp\"\nchain u.co -> u.ci\n",
-        ),
-        ("library.fasmpp", library.as_str()),
-    ];
-    let folder = tempfile::tempdir().unwrap();
-    let main = fabric.write_files(folder.path(), &files);
-    let design = load_design(&main).unwrap();
-    let error = fabric.routed(&design, &every_net()).unwrap_err();
-    let error = (error.to_string(), codes(&error));
-    let path = folder.path().join("library.fasmpp");
-    let text = fs::read_to_string(&path).unwrap();
-    let line = 1 + text.lines().position(|line| line.contains("mine")).unwrap();
-    let fault = format!(
-        "line 6: the path from `u[0].co` to `u[1].ci` belongs in net \
-         'mine' on line {line} of {}, but `route` changes the main file only. Move the `chain` to \
-         that file",
-        path.display()
-    );
-    assert_eq!(error, (fault, vec!["chain-into-import"]));
 }

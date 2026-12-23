@@ -21,11 +21,11 @@ mod writer;
 
 pub use cursor::{Wanted, opened_instance, statement_start, wanted};
 pub use design::{
-    Chain, Comment, Constant, CopyId, Design, Direction, Expression, FileId, Header, Hop, Import,
+    Comment, Constant, CopyId, Design, Direction, Expression, FileId, Header, Hop, Import,
     Imported, Instance, InstanceStatement, Item, LineStatement, Link, Lut, Macro, MacroItem, Net,
     NetStatement, NetStatementKind, Number, Pin, PipName, Place, PlacedCopy, Port, PortPlace,
-    PortSlice, Reserve, ReserveKind, Route, RouteEnd, RouteStart, Setting, SettingValue, Span,
-    Step, Steps, Version, WireName,
+    Reserve, ReserveKind, Route, RouteEnd, RouteStart, Setting, SettingValue, Span, Step, Steps,
+    Version, WireName,
 };
 pub use design_loader::{
     Disk, Files, ImportPlace, LoadError, LoadFault, load_design, load_design_from, with_line_feeds,

@@ -72,8 +72,6 @@ fn assert_wanted(
 #[case::port_of_every_copy("a.O ~> b[*].", "I", pin("b"))]
 #[case::port_in_a_list("net n = a.O ~> [b.I, c[*].I, d.", "I", pin("d"))]
 #[case::port_in_a_list_on_the_next_line("net n = a.O ~> [\n  b.I,\n  c.", "", pin("c"))]
-#[case::port_of_a_chain("chain u.a -> u.", "b", pin("u"))]
-#[case::first_port_of_a_chain("chain u.", "", pin("u"))]
 #[case::wire("T/", "W", wire("T"))]
 #[case::wire_after_a_gap("a.O ~> T/", "", wire("T"))]
 #[case::wire_of_a_pip("pip T/", "W", wire("T"))]
@@ -234,10 +232,6 @@ fn assert_roles(version: Version, line: &str, expected: &[(Role, &str)]) {
 #[case::macro_without_an_anchor(
     "macro \"m n\" {",
     &[(Role::Keyword, "macro"), (Role::Macro, "\"m n\"")]
-)]
-#[case::chain(
-    "chain u.o[3:1] -> u.i",
-    &[(Role::Keyword, "chain"), (Role::Instance, "u"), (Role::Pin, "o"), (Role::Number, "3"), (Role::Number, "1"), (Role::Operator, "->"), (Role::Instance, "u"), (Role::Pin, "i")]
 )]
 #[case::reserve_a_site(
     "reserve X.A",

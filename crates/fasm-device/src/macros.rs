@@ -3,8 +3,8 @@ use crate::fault::{Faults, Named};
 use crate::layout::{Layout, Sites, copy_names, is_array};
 use crate::{Device, Fault};
 use fasm::{
-    Chain, Design, Imported, Instance, Item, Macro, MacroItem, Net, NetStatementKind, Place, Port,
-    Span, Step, Version,
+    Design, Imported, Instance, Item, Macro, MacroItem, Net, NetStatementKind, Place, Port, Span,
+    Step, Version,
 };
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
@@ -38,7 +38,6 @@ pub(crate) fn macro_statement<'a>(
         Item::Net(_) => return None,
         Item::Import(import) => ("import", &import.span),
         Item::Macro(source) => ("macro", &source.span),
-        Item::Chain(chain) => ("chain", &chain.span),
     };
     Some((statement, span.as_ref()))
 }
@@ -71,7 +70,6 @@ impl Placed<'_> {
 pub(crate) enum Part<'a> {
     Instance(Placed<'a>),
     Net(&'a Net),
-    Chain(&'a Chain),
     /// One that stays as it is.
     Kept(&'a Item),
 }
@@ -258,7 +256,6 @@ impl<'a> Macros<'a> {
                     Some(self.placed(instance, prefix_of(file), layout, device))
                 }
                 Item::Net(net) => Some(Part::Net(net)),
-                Item::Chain(chain) => Some(Part::Chain(chain)),
                 Item::Macro(_) | Item::Import(_) => None,
             });
         parts.collect()
@@ -272,7 +269,6 @@ impl<'a> Macros<'a> {
                 Some(self.placed(instance, prefix, &mut layout, device))
             }
             MacroItem::Net(net) => Some(Part::Net(net)),
-            MacroItem::Chain(chain) => Some(Part::Chain(chain)),
             MacroItem::Comment(_) => None,
         });
         parts.collect()

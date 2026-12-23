@@ -38,7 +38,7 @@ impl Names {
             !flat
                 .items
                 .iter()
-                .any(|item| matches!(item, Item::Macro(_) | Item::Chain(_) | Item::Import(_)))
+                .any(|item| matches!(item, Item::Macro(_) | Item::Import(_)))
         );
         flat.to_string()
     }
@@ -66,12 +66,7 @@ impl Names {
     fn assert_every_command_fails(&self, design: &Design, error: &DesignError) {
         let device = self.device();
         assert_eq!(&compile(design, &device).unwrap_err(), error);
-        let found = occupy(design, &device).err();
-        if codes(error) == ["open-chain"] {
-            assert!(found.is_none_or(|found| !codes(&found).contains(&"open-chain")));
-        } else {
-            assert_eq!(found.as_ref(), Some(error));
-        }
+        assert_eq!(occupy(design, &device).err().as_ref(), Some(error));
     }
 
     /// The faults that only `compile` finds, because they are in the parts themselves.
@@ -99,12 +94,11 @@ fn design_without_the_new_items_passes_through(
     assert!(matches!(flat, Cow::Borrowed(same) if std::ptr::eq(same, &design)));
 }
 
-/// The parts of `CELL` as `copy`, in the inner tile with the number `tile`.
-fn cell_parts(copy: &str, tile: u32, co: &str) -> String {
+/// The instances of `CELL` as `copy`, in the inner tile with the number `tile`.
+fn cell_instances(copy: &str, tile: u32) -> String {
     format!(
         "inst {copy}/mix = MIX(MIX{tile}) {{\n  CLOCK: RISING\n}}\n\
-         inst {copy}/pad = PAD(PAD{tile}) {{\n}}\n\
-         net {copy}/co {{\n  {copy}/pad.Z -> TILE{tile}/TWIN0 -> MEET\n{co}}}\n"
+         inst {copy}/pad = PAD(PAD{tile}) {{\n}}\n"
     )
 }
 
@@ -141,18 +135,21 @@ fn pin_of_a_net_without_a_path_stays(#[values(COLUMN, ROW)] fabric: Names) {
 }
 
 #[rstest]
-fn chain_joins_each_copy_to_the_next(#[values(COLUMN, ROW)] fabric: Names) {
+fn nets_join_each_copy_to_the_next(#[values(COLUMN, ROW)] fabric: Names) {
     let place = "inst u = cell([MIX2, MIX3, MIX4])\n";
-    let chain = "chain u.co -> u.ci\n";
-    let items = [CELL, SOURCE, place, &inputs("u[0]", "u[*]"), chain].concat();
+    let links = "net c0 = u[0].co -> u[1].ci\nnet c1 = u[1].co -> u[2].ci\n";
+    let items = [CELL, SOURCE, place, &inputs("u[0]", "u[*]"), links].concat();
     let parts = [
         SOURCE,
-        &cell_parts("u[0]", 2, "  TILE2/MEET -> u[1]/mix.I0\n"),
-        &cell_parts("u[1]", 3, "  TILE3/MEET -> u[2]/mix.I0\n"),
-        &cell_parts("u[2]", 4, ""),
-        "net carry {\n  in.Z -> TILE1/TWIN0 -> MEET -> u[0]/mix.I0\n}\n\
+        &cell_instances("u[0]", 2),
+        &cell_instances("u[1]", 3),
+        &cell_instances("u[2]", 4),
+        "net u[2]/co {\n  u[2]/pad.Z -> TILE4/TWIN0 -> MEET\n}\n\
+         net carry {\n  in.Z -> TILE1/TWIN0 -> MEET -> u[0]/mix.I0\n}\n\
          net on {\n  src.O -> TILE1/TAP_OUT -> u[0]/mix.I1\n  \
-         TILE1/TAP_OUT -> u[1]/mix.I1\n  TILE1/TAP_OUT -> u[2]/mix.I1\n}\n",
+         TILE1/TAP_OUT -> u[1]/mix.I1\n  TILE1/TAP_OUT -> u[2]/mix.I1\n}\n\
+         net c0 {\n  TILE2/MEET -> u[1]/mix.I0\n  u[0]/pad.Z -> TILE2/TWIN0 -> MEET\n}\n\
+         net c1 {\n  TILE3/MEET -> u[2]/mix.I0\n  u[1]/pad.Z -> TILE3/TWIN0 -> MEET\n}\n",
     ];
     fabric.assert_parts(&items, &parts.concat());
 }
@@ -291,14 +288,22 @@ fn nested_copy_moves_with_the_macro_around_it(#[values(COLUMN, ROW)] fabric: Nam
 }
 
 #[rstest]
-fn net_outside_joins_a_chain_that_is_not_on_one_node(#[values(COLUMN, ROW)] fabric: Names) {
+fn net_outside_joins_two_copies_over_its_pips(#[values(COLUMN, ROW)] fabric: Names) {
     let nets = "net n {\nu[0].z -> TILE2/TWIN0 -> MEET -> u[1].i\n}\n\
                 net m {\nin.Z -> TILE1/TWIN0 -> MEET -> u[0].i\n}\n";
-    let place = "inst u = pins([MIX2, MIX3])\n";
-    let open = [PINS, IN, place, nets].concat();
-    let joined = open.clone() + "chain u.z -> u.i\n";
-    assert_eq!(fabric.elaborated(&joined), fabric.elaborated(&open));
-    assert_eq!(fabric.features(&joined), fabric.features(&open));
+    let items = [PINS, IN, "inst u = pins([MIX2, MIX3])\n", nets];
+    let copy = |name: &str, tile: &str| PINS_PARTS.replace("u/", name).replace('2', tile);
+    let parts = [
+        IN,
+        &copy("u[0]/", "2"),
+        &UNUSED_W.replace("u/", "u[0]/"),
+        &copy("u[1]/", "3"),
+        &UNUSED_Z.replace("u/", "u[1]/"),
+        &UNUSED_W.replace("u/", "u[1]/").replace("TILE2", "TILE3"),
+        "net n {\nu[0]/pad.Z -> TILE2/TWIN0 -> MEET -> u[1]/mix.I0\n}\n",
+        &IN_TO_PIN.replace("u/", "u[0]/"),
+    ];
+    fabric.assert_parts(&items.concat(), &parts.concat());
 }
 
 /// A macro with an output pin `z` in one tile and the wire `w` that it always drives in another.
@@ -311,24 +316,23 @@ fn always(pin_tile: u32, wire_tile: u32) -> String {
 }
 
 #[rstest]
-#[case::from_the_pin(always(2, 1), "PAD1", "u[0].w", "u.z -> u.w", "MIX1, MIX2, MIX3", [2, 3])]
-#[case::to_the_pin(always(1, 2), "PAD4", "u[2].w", "u.w -> u.z", "MIX1, MIX2, MIX3", [2, 3])]
-fn chain_joins_ports_that_pips_without_bits_join(
+#[case::to_the_next_copy(always(2, 1), "PAD1", "u[0].w", ["u[0].z -> u[1].w", "u[1].z -> u[2].w"])]
+#[case::to_the_copy_before(always(1, 2), "PAD4", "u[2].w", ["u[1].z -> u[0].w", "u[2].z -> u[1].w"])]
+fn net_joins_ports_that_pips_without_bits_join(
     #[values(COLUMN, ROW)] fabric: Names,
     #[case] source: String,
     #[case] driver: &str,
     #[case] open: &str,
-    #[case] chain: &str,
-    #[case] sites: &str,
-    #[case] tiles: [u32; 2],
+    #[case] links: [&str; 2],
 ) {
     let items = format!(
-        "{source}inst u = m([{sites}])\ninst in = PAD({driver}) {{\n}}\n\
-         net n {{\nin.Z -> {open}\n}}\n"
+        "{source}inst u = m([MIX1, MIX2, MIX3])\ninst in = PAD({driver}) {{\n}}\n\
+         net n {{\nin.Z -> {open}\n}}\nnet c0 = {}\nnet c1 = {}\n",
+        links[0], links[1]
     );
-    let joined = fabric.features(&format!("{items}chain {chain}\n"));
-    let flat = fabric.elaborated(&format!("{items}chain {chain}\n"));
-    for tile in tiles {
+    let joined = fabric.features(&items);
+    let flat = fabric.elaborated(&items);
+    for tile in [2, 3] {
         assert!(joined.contains(&fabric.fill(&format!("TILE{tile}.TWIN0>MEET"))));
         let route = format!(".Z -> TILE{tile}/TWIN0\n");
         assert!(flat.contains(&fabric.fill(&route)), "{flat}");
@@ -336,7 +340,7 @@ fn chain_joins_ports_that_pips_without_bits_join(
 }
 
 #[rstest]
-fn chain_joins_a_slice_of_ports(#[values(COLUMN, ROW)] fabric: Names) {
+fn nets_join_ports_with_an_index(#[values(COLUMN, ROW)] fabric: Names) {
     let bits = anchored(
         "inst p = PAD(PAD1) {\n}\n\
          port o[1] = TILE1/MEET as o1 {\np.Z -> TILE1/TWIN0 -> MEET\n}\n\
@@ -346,7 +350,8 @@ fn chain_joins_a_slice_of_ports(#[values(COLUMN, ROW)] fabric: Names) {
     );
     let place = "inst u = m([MIX1, MIX2])\n\
                  net z {\n1'b0 -> u[0].i[0]\n1'b0 -> u[0].i[1]\n}\n";
-    let flat = fabric.elaborated(&[&bits, place, "chain u.o[1:0] -> u.i[0:1]\n"].concat());
+    let links = "net a = u[0].o[1] -> u[1].i[0]\nnet b = u[0].o[0] -> u[1].i[1]\n";
+    let flat = fabric.elaborated(&[&bits, place, links].concat());
     for joined in [
         "  TILE1/MEET -> u[1]/a.I0\n",
         "  TILE1/TAP_OUT -> u[1]/a.I1\n",
@@ -423,7 +428,7 @@ fn macro_that_places_itself(
     "line 10: no copy is called 'u'. The copies are u[0] to u[1]",
     "unknown-copy"
 )]
-#[case::unknown_array(anchored("") + "chain u.a -> u.b", "line 8: no copy is called 'u'. There are no copies", "unknown-copy")]
+#[case::unknown_array(anchored("") + "net n = 1'b0 -> u[*].a", "line 8: no copy is called 'u'. There are no copies", "unknown-copy")]
 #[case::unknown_port(
     anchored("port p = a.O as x {\n}") + "inst u = m(MIX1)\nnet n {\nu.q -> TILE1/TAP\n}",
     "line 11: copy 'u' has no port 'q'. The ports are p",
@@ -547,20 +552,10 @@ fn places_that_do_not_fit(
 }
 
 #[rstest]
-#[case::nets_of_a_chain(
-    [CELL, "inst u = cell([MIX2, MIX3])\nnet g {\n\
-      1'b0 -> u[*].en\n1'b0 -> u[0].ci\n}\n\
-      net a {\nu[0].co -> TILE2/TWIN1\n}\n\
-      net b {\n1'b0 -> u[1].ci\n}\n\
-      chain u.co -> u.ci"].concat(),
-    "line 28: port 'ci' of copy 'u[1]' is in net 'a' and in net 'b'. Join it in one of them",
+#[case::port_in_two_nets(
+    [PORTS, "net n {\n1'b0 -> u[0].i\n}"].concat(),
+    "line 16: port 'i' of copy 'u[0]' is in net 'n' and in net 'g'. Join it in one of them",
     "port-in-two-nets"
-)]
-#[case::open_chain_with_an_input_that_nothing_else_reaches(
-    [PINS, IN, "inst u = pins([MIX2, MIX3])\n", "net m {\n\
-      in.Z -> TILE1/TWIN0 -> MEET -> u[0].i\n}\nchain u.z -> u.i"].concat(),
-    "line 22: neither a net nor PIPs without bits join `u[0].z` and `u[1].i`. Run `route` to add a net, or write one",
-    "open-chain"
 )]
 #[case::two_constants(
     anchored("port t = TILE1/TAP 1'b0 {\n}")
@@ -593,40 +588,10 @@ net g {
 ";
 
 #[rstest]
-#[case::two_nets(
-    "net n {\n1'b0 -> u[0].i\n}",
-    "line 16: port 'i' of copy 'u[0]' is in net 'n' and in net 'g'. Join it in one of them",
-    "port-in-two-nets"
-)]
-#[case::open_chain(
-    "chain u.o -> u.o",
-    "line 15: neither a net nor PIPs without bits join `u[0].o` and `u[1].o`. Run `route` to add a net, or write one",
-    "open-chain"
-)]
-#[case::chain_of_one_copy(
-    "inst v = m(MIX1)\nnet n {\n1'b0 -> v.i\n}\nchain v.o -> v.i",
-    "line 19: `chain` joins each copy to the next one, but 'v' is one copy. Remove the line",
-    "short-chain"
-)]
-fn ports_that_do_not_join(
-    #[values(COLUMN, ROW)] fabric: Names,
-    #[case] items: &str,
-    #[case] fault: &str,
-    #[case] code: &'static str,
-) {
-    fabric.assert_fault(&[PORTS, items].concat(), fault, &[code]);
-}
-
-#[rstest]
 #[case::port_outside_a_macro(
     "net n {\n}",
     "line 15: net 'n' has the port 'i', but only a net in a macro can have one",
     "port-outside-macro"
-)]
-#[case::uneven_chain(
-    "chain u.o -> u.i",
-    "line 15: `chain` joins 1 ports to 3. Give both sides the same number",
-    "uneven-chain"
 )]
 #[case::ends_before_the_last_step(
     "net n {\nTILE2/TAP -> u[*].i\n}",
@@ -652,7 +617,6 @@ fn item_that_no_text_can_state(
             route.hops.push(route.hops[0].clone());
         }
         Item::Net(net) => net.port = ports_of(source).next().cloned(),
-        Item::Chain(chain) => chain.to.range = Some((0, 2)),
         _ => panic!("{design}"),
     }
     let error = elaborate(&design, &fabric.device()).unwrap_err();
@@ -871,9 +835,9 @@ fn every_new_item_needs_version_2(#[values(COLUMN, ROW)] fabric: Names) {
 
 #[rstest]
 #[case::macros(CELL, &[(3, "macro")])]
-#[case::array_and_chain(
-    "inst u = m([MIX2, MIX3])\nchain u.a -> u.b",
-    &[(3, "inst NAME = MACRO([SITE])"), (4, "chain")]
+#[case::array_and_several_ends(
+    "inst u = m([MIX2, MIX3])\nnet n = 1'b0 ~> [a.I0, a.I1]",
+    &[(3, "inst NAME = MACRO([SITE])"), (4, "~> [END, END]")]
 )]
 fn upgrade_does_not_write_out_macros(
     #[values(COLUMN, ROW)] fabric: Names,

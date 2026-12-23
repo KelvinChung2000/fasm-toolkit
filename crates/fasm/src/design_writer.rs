@@ -1,8 +1,8 @@
 use crate::design::{
-    Chain, Constant, Design, Direction, Expression, Hop, Import, Instance, InstanceStatement, Item,
+    Constant, Design, Direction, Expression, Hop, Import, Instance, InstanceStatement, Item,
     LineStatement, Link, Lut, Macro, MacroItem, Net, NetStatement, NetStatementKind, Pin, PipName,
-    Place, Port, PortPlace, PortSlice, ReserveKind, Route, RouteEnd, RouteStart, Setting,
-    SettingValue, Step, Steps, Version, WireName,
+    Place, Port, PortPlace, ReserveKind, Route, RouteEnd, RouteStart, Setting, SettingValue, Step,
+    Steps, Version, WireName,
 };
 use crate::design_parser::is_name;
 use crate::grammar::{EVERY_COPY, is_plain, is_plain_pin};
@@ -237,20 +237,6 @@ impl Display for Port {
     }
 }
 
-impl Display for PortSlice {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        match self.name.contains('[') {
-            true => Quoted(&self.name).fmt(f)?,
-            false => PinName(&self.name).fmt(f)?,
-        }
-        match self.range {
-            None => Ok(()),
-            Some((first, last)) if first == last => write!(f, "[{first}]"),
-            Some((first, last)) => write!(f, "[{first}:{last}]"),
-        }
-    }
-}
-
 impl Display for Import {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         write!(f, "import {}", Quoted(&self.path))?;
@@ -258,13 +244,6 @@ impl Display for Import {
             Some(prefix) => write!(f, " as {}", ChosenName(prefix)),
             None => Ok(()),
         }
-    }
-}
-
-impl Display for Chain {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        let array = ChosenName(&self.array);
-        write!(f, "chain {array}.{} -> {array}.{}", self.from, self.to)
     }
 }
 
@@ -576,7 +555,6 @@ fn write_macro(f: &mut Formatter<'_>, source: &Macro) -> fmt::Result {
         match item {
             MacroItem::Instance(instance) => write_instance(f, instance, "  ")?,
             MacroItem::Net(net) => write_net(f, net, "  ")?,
-            MacroItem::Chain(chain) => writeln!(f, "  {chain}{}", after(&chain.comment))?,
             MacroItem::Comment(comment) => writeln!(f, "  #{}", comment.text)?,
         }
     }
@@ -590,7 +568,6 @@ fn write_item(f: &mut Formatter<'_>, item: &Item) -> fmt::Result {
         Item::Net(net) => write_net(f, net, ""),
         Item::Import(import) => writeln!(f, "{import}{}", after(&import.comment)),
         Item::Macro(source) => write_macro(f, source),
-        Item::Chain(chain) => writeln!(f, "{chain}{}", after(&chain.comment)),
         Item::Reserve(reserve) => {
             write_reserve(f, &reserve.kind, Some(""))?;
             writeln!(f, "{}", after(&reserve.comment))

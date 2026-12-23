@@ -15,10 +15,11 @@ net n {
 }
 ";
 
-/// A chain of three cells whose first `ci` and all `en` are driven from the first tile.
+/// Three cells in a row, whose first `ci` and all `en` are driven from the first tile.
 const COPIES: &str = "\
 inst u = cell([MIX2, MIX3, MIX4])
-chain u.co -> u.ci
+net c0 = u[0].co -> u[1].ci
+net c1 = u[1].co -> u[2].ci
 inst src = MIX(MIX1) {
 }
 inst in = PAD(PAD1) {

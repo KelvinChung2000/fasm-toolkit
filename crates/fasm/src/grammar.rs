@@ -1,8 +1,8 @@
 //! The statements of version 2 that are not plain FASM.
 
 use crate::design::{
-    Chain, Constant, Direction, Hop, Import, Link, NetStatementKind, Pin, PipName, Place, Port,
-    PortPlace, PortSlice, ReserveKind, Route, RouteEnd, RouteStart, Step, Steps, WireName,
+    Constant, Direction, Hop, Import, Link, NetStatementKind, Pin, PipName, Place, Port, PortPlace,
+    ReserveKind, Route, RouteEnd, RouteStart, Step, Steps, WireName,
 };
 use crate::design_parser::{is_name, name, site_name, spaces, string};
 use crate::parser::{expected, identifier, is_word};
@@ -20,7 +20,6 @@ pub(crate) const MACRO: &str = "macro";
 pub(crate) const INSTANCE: &str = "inst";
 pub(crate) const NET: &str = "net";
 pub(crate) const PORT: &str = "port";
-pub(crate) const CHAIN: &str = "chain";
 pub(crate) const RESERVE: &str = "reserve";
 pub(crate) const OUTPIN: &str = "outpin";
 pub(crate) const INPIN: &str = "inpin";
@@ -575,74 +574,6 @@ pub(crate) fn import(input: &mut &str) -> ModalResult<Import> {
         prefix,
         comment: None,
         imported: None,
-        span: None,
-    })
-}
-
-pub(crate) fn port_range(input: &mut &str) -> ModalResult<(u32, u32)> {
-    let index = |input: &mut &str| {
-        delimited(space0, digit1.parse_to::<u32>(), space0)
-            .context(expected("the number of a port, up to 4294967295"))
-            .parse_next(input)
-    };
-    let range = (index, opt(preceded(':', cut_err(index))))
-        .map(|(first, last)| (first, last.unwrap_or(first)));
-    let closing = ']'.context(expected("`:` or `]`"));
-    delimited('[', cut_err(range), cut_err(closing)).parse_next(input)
-}
-
-/// The array and the ports of `ARRAY.PORT[3:1]`.
-fn array_ports(input: &mut &str) -> ModalResult<(String, PortSlice)> {
-    let start = *input;
-    let Reference::Pin(Pin {
-        instance: array,
-        name,
-    }) = reference.parse_next(input)?
-    else {
-        return fail_at(
-            input,
-            start,
-            "ports of an array, as in `ARRAY.PORT` or `ARRAY.PORT[3:1]`",
-        );
-    };
-    let read = &start[..start.len() - input.len()];
-    let bracket = name.find('[').filter(|_| !read.ends_with('"'));
-    let name = match bracket {
-        Some(bracket) => {
-            let after_name = read.len() - name.len() + bracket;
-            *input = &start[after_name..];
-            name[..bracket].to_owned()
-        }
-        None => name,
-    };
-    let range = opt(port_range).parse_next(input)?;
-    Ok((array, PortSlice { name, range }))
-}
-
-pub(crate) fn chain(input: &mut &str) -> ModalResult<Chain> {
-    let (array, from) = preceded((CHAIN, space1), array_ports).parse_next(input)?;
-    (space0, symbol("->"), space0).parse_next(input)?;
-    let right_side = *input;
-    let (other, to) = array_ports.parse_next(input)?;
-    if other != array {
-        return fail_at(
-            input,
-            right_side,
-            "the array from before the `->`, because a chain joins the copies of one array",
-        );
-    }
-    if to.port_count() != from.port_count() {
-        return fail_at(
-            input,
-            right_side,
-            "as many ports as there are before the `->`",
-        );
-    }
-    Ok(Chain {
-        array,
-        from,
-        to,
-        comment: None,
         span: None,
     })
 }

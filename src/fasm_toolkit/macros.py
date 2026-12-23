@@ -19,9 +19,9 @@ class Hdl(Enum):
 def anchors(name: str, design: Design, *, device: Device) -> tuple[SiteId, ...]:
     """Return the sites where the anchor of macro ``name`` can be, sorted.
 
-    Everything that the macro states holds there, its routes included. A gap or an open
-    chain does not leave a site out. Raises :class:`~fasm_toolkit.DesignError` if the
-    macro is faulty where it is written.
+    Everything that the macro states holds there, its routes included. A gap does not
+    leave a site out. Raises :class:`~fasm_toolkit.DesignError` if the macro is faulty
+    where it is written.
     """
     return _native.anchors(name, design, device=device)
 

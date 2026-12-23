@@ -3,7 +3,7 @@ use fasm_device::{Routing, diagnose};
 use rstest::rstest;
 
 mod common;
-use common::names::{COLUMN, Names, ROW, SOURCE_FIRST, TWO_TILE, anchored, mix, net};
+use common::names::{Names, SOURCE_FIRST, TWO_TILE, mix, net};
 
 #[rstest]
 #[case::nothing(mix("CLOCK: RISING"), &[])]
@@ -24,19 +24,6 @@ fn every_fault_is_found(
     let found = diagnose(&fabric.design(&statements), &fabric.device());
     let found: Vec<_> = found.iter().map(|found| found.fault.code()).collect();
     assert_eq!(found, codes);
-}
-
-/// `compile` has to close the chain first, so it does not get to the other fault.
-#[rstest]
-fn a_fault_behind_an_open_chain_is_found(#[values(COLUMN, ROW)] fabric: Names) {
-    let ends = "port i = a.I0 {\n}\nport o = a.O {\n}";
-    let statements = anchored(ends)
-        + "inst u = m([MIX2, MIX4])\nchain u.o -> u.i\n\
-           inst p = PAD(PAD1) {\nCLOCK: BLUE\n}\n\
-           net in {\np.Z ~> u[0].i\n}\n";
-    let found = diagnose(&fabric.design(&statements), &fabric.device());
-    let codes: Vec<_> = found.iter().map(|found| found.fault.code()).collect();
-    assert_eq!(codes, ["open-chain", "unknown-option", "open-gap"]);
 }
 
 #[rstest]

@@ -39,7 +39,6 @@ from fasm_toolkit import (
 from fasm_toolkit.cli import app
 from fasm_toolkit.design import (
     And,
-    Chain,
     Comment,
     Direction,
     EveryCopy,
@@ -58,7 +57,6 @@ from fasm_toolkit.design import (
     Or,
     Outpin,
     Port,
-    PortSlice,
     Region,
     Reserve,
     Route,
@@ -286,13 +284,9 @@ macro m<i> { # logic
   port a[0] = T/W as a
   port q = i.Q
   inst p = o(Y)
-  chain p.co -> p.ci
 } # end
 
 inst u = m([X, Y]) # two
-
-chain u.a[3:1] -> u.b[2:0]
-
 inst s = m<4, up: 1>(X)
 inst r = m<right: 2>(s[3])
 
@@ -322,7 +316,6 @@ def _macro_items() -> tuple[Item, ...]:
             Net("a", None, statements=(), port=Port("a[0]", WireName("T", "W"))),
             Net("q", None, statements=(), port=Port("q", Pin("i", "Q"))),
             Instance(name="p", kind="o", place="Y"),
-            Chain("p", source=PortSlice("co"), destination=PortSlice("ci")),
         ),
         comment=" logic",
         closing_comment=" end",
@@ -332,7 +325,6 @@ def _macro_items() -> tuple[Item, ...]:
         Import("cpu.fasmpp", prefix="cpu"),
         source,
         Instance("u", "m", place=("X", "Y"), comment=" two"),
-        Chain("u", source=PortSlice("a", (3, 1)), destination=PortSlice("b", (2, 0))),
         Instance("s", "m", place=Steps("X", Direction.UP, distance=1, count=4)),
         Instance("r", "m", place=Steps("s[3]", Direction.RIGHT, distance=2)),
         Reserve("X", comment=" site"),
@@ -352,13 +344,13 @@ def test_macro_statements_become_typed_items() -> None:
 def test_macro_statements_keep_their_lines() -> None:
     _, _, source, *items = parse_design(_MACROS).items
     assert isinstance(source, Macro)
-    assert [item.line for item in source.items] == [8, 9, 10, 11, 12, 13]
+    assert [item.line for item in source.items] == [8, 9, 10, 11, 12]
     assert [
         source.line,
         *(item.line for item in items if not isinstance(item, FasmLine)),
     ] == [
         7,
-        *(16, 18, 20, 21, 23, 24, 25, 27),
+        *(15, 16, 17, 19, 20, 21, 23),
     ]
 
 
@@ -368,7 +360,7 @@ def test_macro_statements_keep_their_lines() -> None:
         (Reserve(3), "is not a str, WireName or Region"),
         (
             Macro("m", "i", items=(Reserve("X"),)),
-            "is not an Instance, Net, Chain or Comment",
+            "is not an Instance, Net or Comment",
         ),
         (
             Net("n", None, statements=(), port=Port("a", "T")),

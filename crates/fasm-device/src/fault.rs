@@ -380,18 +380,6 @@ pub enum Fault {
          this file first"
     )]
     OpenInImport,
-    #[error(
-        "the path from `{from}` to `{to}` belongs in net {}{}, but `route` changes the main \
-         file only. Move the `chain` to that file",
-        Repr(.net),
-        located(.place)
-    )]
-    ChainIntoImport {
-        from: Pin,
-        to: Pin,
-        net: String,
-        place: Option<Location>,
-    },
     #[error("the file {} is not read. Read the design with `load_design`", Repr(.path))]
     UnreadImport { path: String },
     #[error("{kind} {} is there twice. The other one is{}. Rename one of them", Repr(.name), located(.other))]
@@ -554,15 +542,6 @@ pub enum Fault {
     EndsInsidePath(Step),
     #[error("`{0}` is a port of a copy, not a pin of an instance. Write a path that has it")]
     PortAsPin(Pin),
-    #[error(
-        "neither a net nor PIPs without bits join `{from}` and `{to}`. Run `route` to add a net, \
-         or write one"
-    )]
-    OpenChain { from: Pin, to: Pin },
-    #[error("`chain` joins each copy to the next one, but {} is one copy. Remove the line", Repr(.0))]
-    ShortChain(String),
-    #[error("`chain` joins {from} ports to {to}. Give both sides the same number")]
-    UnevenChain { from: u64, to: u64 },
     #[error("the design has no macros, so it has no black boxes. Add a `macro`")]
     NoMacros,
     #[error(
@@ -838,7 +817,6 @@ impl Fault {
             Self::NeedsElaboration { .. } => "needs-elaboration",
             Self::OpenGap { .. } => "open-gap",
             Self::OpenInImport => "open-in-import",
-            Self::ChainIntoImport { .. } => "chain-into-import",
             Self::UnreadImport { .. } => "unread-import",
             Self::DeclaredTwice { .. } => "declared-twice",
             Self::UnknownMacro { .. } => "unknown-macro",
@@ -863,9 +841,6 @@ impl Fault {
             Self::UnconnectedPort { .. } => "unconnected-port",
             Self::EndsInsidePath(_) => "ends-inside-path",
             Self::PortAsPin(_) => "port-as-pin",
-            Self::OpenChain { .. } => "open-chain",
-            Self::ShortChain(_) => "short-chain",
-            Self::UnevenChain { .. } => "uneven-chain",
             Self::NoMacros => "no-macros",
             Self::ScalarAndBus { .. } => "scalar-and-bus",
             Self::BusGap { .. } => "bus-gap",
@@ -949,7 +924,7 @@ impl Diagnostic {
 
     /// Whether `route` can add what is missing.
     fn is_open(&self) -> bool {
-        matches!(self.fault, Fault::OpenGap { .. } | Fault::OpenChain { .. })
+        matches!(self.fault, Fault::OpenGap { .. })
     }
 }
 
@@ -1049,7 +1024,7 @@ pub(crate) fn settled(found: Vec<Diagnostic>) -> Result<(), DesignError> {
     Err(sorted(found))
 }
 
-/// Fails if there is a fault other than a gap or a chain that is open. Returns the open ones.
+/// Fails if there is a fault other than a gap. Returns the gaps.
 pub(crate) fn settled_but_open(found: Vec<Diagnostic>) -> Result<Vec<Diagnostic>, DesignError> {
     if found.iter().all(Diagnostic::is_open) {
         return Ok(found);
@@ -1057,7 +1032,7 @@ pub(crate) fn settled_but_open(found: Vec<Diagnostic>) -> Result<Vec<Diagnostic>
     Err(sorted(found))
 }
 
-/// `error` without the gaps and the chains that are open.
+/// `error` without the gaps.
 pub(crate) fn without_open(DesignError { diagnostics }: DesignError) -> DesignError {
     let others = diagnostics.into_iter().filter(|found| !found.is_open());
     DesignError {

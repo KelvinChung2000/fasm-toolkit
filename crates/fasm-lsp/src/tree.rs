@@ -1,6 +1,6 @@
 use crate::files::Source;
 use fasm::{
-    Chain, Design, FileId, Import, Instance, InstanceStatement, Item, Macro, MacroItem, Net,
+    Design, FileId, Import, Instance, InstanceStatement, Item, Macro, MacroItem, Net,
     NetStatementKind, PipName, Role, Route, RouteEnd, Setting, Span, Step, Token, Tokenizer,
     unquoted,
 };
@@ -49,7 +49,6 @@ enum Statement<'t> {
     /// A net or a port on one line has its path in its first line.
     Path(&'t Route),
     Import(&'t Import),
-    Chain(&'t Chain),
     /// Its words say everything.
     Words,
     /// Nothing is known about its words.
@@ -63,7 +62,6 @@ fn item_span(item: &Item) -> &Option<Span> {
         Item::Net(net) => &net.span,
         Item::Import(import) => &import.span,
         Item::Macro(source) => &source.span,
-        Item::Chain(chain) => &chain.span,
         Item::Reserve(reserve) => &reserve.span,
     }
 }
@@ -72,7 +70,6 @@ fn macro_item_span(item: &MacroItem) -> &Option<Span> {
     match item {
         MacroItem::Instance(instance) => &instance.span,
         MacroItem::Net(net) => &net.span,
-        MacroItem::Chain(chain) => &chain.span,
         MacroItem::Comment(comment) => &comment.span,
     }
 }
@@ -262,12 +259,10 @@ impl Tree {
             Item::Instance(instance) => self.in_instance(instance, byte),
             Item::Net(net) => self.in_net(net, byte),
             Item::Import(import) => (Statement::Import(import), &import.span),
-            Item::Chain(chain) => (Statement::Chain(chain), &chain.span),
             Item::Reserve(reserve) => (Statement::Words, &reserve.span),
             Item::Macro(source) => match find(&source.items, macro_item_span, byte) {
                 Some(MacroItem::Instance(instance)) => self.in_instance(instance, byte),
                 Some(MacroItem::Net(net)) => self.in_net(net, byte),
-                Some(MacroItem::Chain(chain)) => (Statement::Chain(chain), &chain.span),
                 Some(MacroItem::Comment(_)) => return None,
                 None => (Statement::Words, &source.span),
             },
@@ -311,7 +306,7 @@ impl Tree {
                 return whole(Name::Setting { instance, setting });
             }
             Statement::Pip(pip) => return whole(Name::Pip(pip)),
-            Statement::Path(_) | Statement::Import(_) | Statement::Chain(_) | Statement::Words => {}
+            Statement::Path(_) | Statement::Import(_) | Statement::Words => {}
         }
         let (source, words) = self.words(span);
         let text = source.text.as_ref();
@@ -332,14 +327,7 @@ impl Tree {
             (Role::Site | Role::Start, _) => Name::Site(own()),
             (Role::Pin, Some(Role::Instance)) => Name::Pin {
                 owner: written(&words[at - 1]),
-                name: match statement {
-                    Statement::Chain(chain) => {
-                        let is_first = before.iter().all(|word| word.role != Role::Operator);
-                        let slice = if is_first { &chain.from } else { &chain.to };
-                        slice.ports().next().expect("a slice has a port")
-                    }
-                    _ => own(),
-                },
+                name: own(),
             },
             (Role::String, Some(Role::Keyword)) => match statement {
                 Statement::Import(import) if at == 1 => Name::File(import),

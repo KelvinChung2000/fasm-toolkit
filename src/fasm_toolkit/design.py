@@ -338,32 +338,6 @@ class Import:
 
 
 @dataclass(frozen=True, slots=True)
-class PortSlice:
-    """``NAME``, or ``NAME[3:1]`` for the ports ``NAME[3]``, ``NAME[2]``, ``NAME[1]``.
-
-    ``range`` has the first and the last index, and may count up or down.
-    """
-
-    name: str
-    range: tuple[int, int] | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class Chain:
-    """``chain ARRAY.SOURCE -> ARRAY.DESTINATION``.
-
-    Joins the ports ``source`` of each copy to the ports ``destination`` of the next.
-    """
-
-    array: str
-    source: PortSlice
-    destination: PortSlice
-    comment: str | None = None
-    line: int | None = field(default=None, compare=False)
-    file: int = field(default=0, compare=False)
-
-
-@dataclass(frozen=True, slots=True)
 class Region:
     """The tiles from ``first`` to ``last``, two corners.
 
@@ -407,14 +381,14 @@ class Macro:
 
     name: str
     anchor: str
-    items: tuple[Instance | Net | Chain | Comment, ...]
+    items: tuple[Instance | Net | Comment, ...]
     comment: str | None = None
     closing_comment: str | None = None
     line: int | None = field(default=None, compare=False)
     file: int = field(default=0, compare=False)
 
 
-Item: TypeAlias = FasmLine | Instance | Net | Import | Macro | Chain | Reserve
+Item: TypeAlias = FasmLine | Instance | Net | Import | Macro | Reserve
 
 
 @dataclass(frozen=True, slots=True)

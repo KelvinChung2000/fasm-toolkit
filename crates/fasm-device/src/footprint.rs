@@ -63,7 +63,7 @@ impl Need {
 }
 
 /// The sites where the macro `name` can be placed, sorted. Everything that its text states
-/// holds when its anchor is at one of them, but a gap or an open chain may have no path.
+/// holds when its anchor is at one of them, but a gap may have no path.
 ///
 /// Fails if the macro has a fault where it is written.
 pub fn anchors(name: &str, design: &Design, device: &Device) -> Result<Vec<SiteId>, DesignError> {
@@ -104,12 +104,11 @@ pub fn footprint(
 ) -> Result<Footprint, DesignError> {
     let library = Library::read(design, device)?;
     let Alone { parts, ports, .. } = library.write(library.get(name)?, Some(anchor))?;
-    let elaborated = parts.closed()?;
-    let checked = check(&elaborated, device, Version::V2, drop)?.closed()?;
+    let checked = check(&parts, device, Version::V2, drop)?.closed()?;
     let pips: Vec<_> = (checked.nets.iter())
         .flat_map(|net| net.arcs.iter().map(|arc| arc.pip.part))
         .collect();
-    let instances = (elaborated.design.items.iter()).filter_map(|item| match item {
+    let instances = (parts.design.items.iter()).filter_map(|item| match item {
         Item::Instance(instance) => checked.placement.site(&instance.name),
         _ => None,
     });

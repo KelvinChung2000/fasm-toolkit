@@ -295,7 +295,7 @@ impl<'a> Flattener<'a, '_> {
                 self.has("reserve", reserve.span.as_ref());
                 None
             }
-            Item::Import(_) | Item::Macro(_) | Item::Chain(_) => {
+            Item::Import(_) | Item::Macro(_) => {
                 unreachable!("{ELABORATED}")
             }
         }
