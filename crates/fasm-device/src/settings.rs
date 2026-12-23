@@ -1,13 +1,13 @@
 use crate::device::FeatureId;
 use crate::evaluate::addressed;
 use crate::flat::same_value;
-use crate::{Device, SettingKind, SiteId};
+use crate::{Device, PhysicalCell, SettingKind, SiteId};
 use fasm::{
     Address, InstanceStatement, Line, Number, SetFeature, Setting, SettingValue, Value, ValueFormat,
 };
 use num_bigint::BigUint;
 use rustc_hash::FxHashMap;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::iter;
 
 /// Turns each line of a cell into a setting, if exactly one says the same.
@@ -29,12 +29,8 @@ fn sets_whole_word(feature: &SetFeature, width: u32) -> bool {
 }
 
 impl<'d> Settings<'d> {
-    /// For a design without faults that has `plain` and the lines of each site in `cells`.
-    pub(crate) fn new(
-        device: &'d Device,
-        plain: &[Line],
-        cells: &BTreeMap<SiteId, Vec<Line>>,
-    ) -> Self {
+    /// For a design without faults that has `plain` and `cells`.
+    pub(crate) fn new(device: &'d Device, plain: &[Line], cells: &[PhysicalCell]) -> Self {
         let mut uses = FxHashMap::default();
         let mut count = |feature: &SetFeature| {
             let feature = device.find_feature(feature).expect(CHECKED);
@@ -43,9 +39,9 @@ impl<'d> Settings<'d> {
         for feature in plain.iter().filter_map(|line| line.set_feature.as_ref()) {
             count(feature);
         }
-        for (&site, lines) in cells {
-            for feature in lines.iter().filter_map(|line| line.set_feature.as_ref()) {
-                count(&full(feature, site, device));
+        for cell in cells {
+            for feature in (cell.lines.iter()).filter_map(|line| line.set_feature.as_ref()) {
+                count(&full(feature, cell.site, device));
             }
         }
         Self { device, uses }

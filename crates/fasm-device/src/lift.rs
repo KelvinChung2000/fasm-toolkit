@@ -1,17 +1,10 @@
-use crate::compile::{PART_ANNOTATION, check_nets};
-use crate::flat::{Driver, FlatNet};
-use crate::placement::Placed;
+use crate::compile::PART_ANNOTATION;
 use crate::repr::Repr;
-use crate::route_writer::routes;
-use crate::settings::Settings;
 use crate::{
-    DesignError, Device, DeviceError, NodeId, PinDirection, PipId, SiteId, SitePin, Target,
-    Unsupported, WireId,
+    DesignError, Device, DeviceError, NetDriver, NodeId, PhysicalCell, PhysicalNet,
+    PhysicalNetlist, PinDirection, PipId, SiteId, SitePin, Target, Unsupported, assemble,
 };
-use fasm::{
-    Annotation, Constant, Design, Header, Instance, InstanceStatement, Item, Line, Net,
-    NetStatement, NetStatementKind, Pin, SetFeature,
-};
+use fasm::{Annotation, Constant, Design, Header, Line, Pin, SetFeature};
 use indexmap::IndexMap;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use thiserror::Error;
@@ -57,11 +50,7 @@ pub struct Lifted {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum Source {
-    Pin {
-        site: SiteId,
-        wire: WireId,
-        pin: Pin,
-    },
+    Pin { site: SiteId, pin: Pin },
     Constant(Constant),
 }
 
@@ -81,43 +70,12 @@ struct Piece {
     pips: Vec<PipId>,
 }
 
-/// A net that lists its PIPs.
-struct LiftedNet {
-    name: String,
-    source: Source,
-    sinks: Vec<Pin>,
-    pips: Vec<PipId>,
-}
-
-impl LiftedNet {
-    fn flat(&self) -> FlatNet<'_> {
-        fn unplaced<T>(part: T) -> Placed<'static, T> {
-            Placed { part, span: None }
-        }
-        let driver = match &self.source {
-            Source::Pin { wire, pin, .. } => Driver::Pin {
-                pin,
-                wire: Some(*wire),
-            },
-            Source::Constant(constant) => Driver::Constant(*constant),
-        };
-        FlatNet {
-            name: &self.name,
-            driver: unplaced(driver),
-            sinks: self.sinks.iter().map(unplaced).collect(),
-            pips: self.pips.iter().copied().map(unplaced).collect(),
-            loose_wires: Vec::new(),
-            incomplete: false,
-        }
-    }
-}
-
 struct Lifter<'d> {
     device: &'d Device,
     /// The features of each site that the design uses, by their names in the site.
     cells: BTreeMap<SiteId, Vec<Line>>,
     plain: Vec<Line>,
-    nets: Vec<LiftedNet>,
+    nets: Vec<PhysicalNet>,
     warnings: Vec<LiftWarning>,
 }
 
@@ -194,7 +152,6 @@ impl Lifter<'_> {
             Some(constant) => Source::Constant(constant),
             None => Source::Pin {
                 site: pin.site,
-                wire,
                 pin: self.pin(&pin),
             },
         }))
@@ -325,7 +282,7 @@ impl Lifter<'_> {
         source: Source,
         pieces: &[Piece],
         through: &HashSet<SiteId>,
-    ) -> LiftedNet {
+    ) -> PhysicalNet {
         let device = self.device;
         let is_sink =
             |pin: &SitePin| pin.direction == PinDirection::Input && !through.contains(&pin.site);
@@ -333,62 +290,25 @@ impl Lifter<'_> {
             .flat_map(|&node| device.pins(node))
             .filter(is_sink)
             .collect();
-        let driver = match source {
-            Source::Pin { site, .. } => Some(site),
-            Source::Constant(_) => None,
+        let (driver, driver_site) = match source {
+            Source::Pin { site, pin } => (NetDriver::Pin(pin), Some(site)),
+            Source::Constant(constant) => (NetDriver::Constant(constant), None),
         };
-        for site in driver.into_iter().chain(sinks.iter().map(|pin| pin.site)) {
+        for site in driver_site
+            .into_iter()
+            .chain(sinks.iter().map(|pin| pin.site))
+        {
             self.cells.entry(site).or_default();
         }
-        LiftedNet {
+        PhysicalNet {
             name,
-            source,
+            driver,
             sinks: sinks.iter().map(|pin| self.pin(pin)).collect(),
             pips: (pieces.iter().flat_map(|piece| &piece.pips))
                 .copied()
                 .collect(),
         }
     }
-}
-
-fn cell(device: &Device, site: SiteId, statements: Vec<InstanceStatement>) -> Item {
-    let name = device.site_name(site).to_owned();
-    Item::Instance(Instance {
-        kind: device.site_type(site).to_owned(),
-        site: name.clone(),
-        name,
-        statements,
-        span: None,
-    })
-}
-
-fn plain_items(lines: Vec<Line>) -> impl Iterator<Item = Item> {
-    lines.into_iter().map(|line| Item::Line(line.into()))
-}
-
-/// The nets of `lifted` as routes. Fails if they, or the lines in `design`, have a fault.
-fn routed_nets(
-    lifted: &[LiftedNet],
-    design: &Design,
-    device: &Device,
-) -> Result<Vec<Net>, DesignError> {
-    let nets = lifted.iter().map(LiftedNet::flat).collect();
-    let checked = check_nets(design, nets, device, drop)?;
-    let net = |routed| {
-        let routes = routes(device, routed, &checked.placement).into_iter();
-        Net {
-            name: routed.net.to_owned(),
-            constant: None,
-            statements: routes
-                .map(|route| NetStatement {
-                    kind: NetStatementKind::Route(route),
-                    span: None,
-                })
-                .collect(),
-            span: None,
-        }
-    };
-    Ok(checked.nets.iter().map(net).collect())
 }
 
 fn set_feature(line: &Line) -> &SetFeature {
@@ -476,30 +396,23 @@ pub fn lift(
         warnings,
         ..
     } = lifter;
-    let as_lines = |lines: &Vec<Line>| {
-        let lines = lines.iter().cloned();
-        lines
-            .map(|line| InstanceStatement::Line(line.into()))
-            .collect()
-    };
-    let mut design = Design {
-        header: Some(Header {
+    let cells = cells.into_iter().map(|(site, lines)| PhysicalCell {
+        name: device.site_name(site).to_owned(),
+        site,
+        lines,
+    });
+    let netlist = PhysicalNetlist {
+        header: Header {
             name: name.to_owned(),
             part,
             span: None,
-        }),
-        items: (cells.iter())
-            .map(|(&site, lines)| cell(device, site, as_lines(lines)))
-            .chain(plain_items(plain.clone()))
-            .collect(),
-        ..Design::default()
+        },
+        cells: cells.collect(),
+        nets,
+        lines: plain,
     };
-    let nets = routed_nets(&nets, &design, device)?;
-    let settings = Settings::new(device, &plain, &cells);
-    design.items = (cells.into_iter())
-        .map(|(site, lines)| cell(device, site, settings.statements(site, lines)))
-        .chain(plain_items(plain))
-        .chain(nets.into_iter().map(Item::Net))
-        .collect();
-    Ok(Lifted { design, warnings })
+    Ok(Lifted {
+        design: assemble(netlist, device)?,
+        warnings,
+    })
 }

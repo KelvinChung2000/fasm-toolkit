@@ -10,8 +10,8 @@ use crate::prepare::prepared;
 use crate::prohibit::Prohibited;
 use crate::words::{Claim, Words};
 use crate::{
-    Constant, DesignError, Device, DeviceError, Diagnostic, Fault, NodeId, PipId, SiteId,
-    WireDriver, WireId,
+    Constant, DesignError, Device, DeviceError, Diagnostic, Fault, NetDriver, NodeId, PhysicalNet,
+    PipId, SiteId, WireDriver, WireId,
 };
 use fasm::{Annotation, Design, Instance, Item, Line, Pin, PipName, SetFeature, Span};
 use num_bigint::BigUint;
@@ -298,6 +298,29 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
         }
     }
 
+    /// `net` with the wire of its driver. Reports a driver without one.
+    fn flat_net(&mut self, net: &'a PhysicalNet) -> FlatNet<'a> {
+        fn unplaced<T>(part: T) -> Placed<'static, T> {
+            Placed { part, span: None }
+        }
+        let driver = match &net.driver {
+            NetDriver::Constant(constant) => Driver::Constant(*constant),
+            NetDriver::Pin(pin) => {
+                let wire = self.placement.pin(pin, self.device);
+                let wire = self.faults.reporting(None, wire);
+                Driver::Pin { pin, wire }
+            }
+        };
+        FlatNet {
+            name: &net.name,
+            driver: unplaced(driver),
+            sinks: net.sinks.iter().map(unplaced).collect(),
+            pips: net.pips.iter().copied().map(unplaced).collect(),
+            loose_wires: Vec::new(),
+            incomplete: matches!(driver, Driver::Pin { wire: None, .. }),
+        }
+    }
+
     fn net(&mut self, net: FlatNet<'a>) -> Vec<Line> {
         if !self.occupancy.prohibited.is_empty() {
             self.check_prohibited(&net);
@@ -453,7 +476,7 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
     /// the FASM to `write`.
     fn start(
         design: &'a Design,
-        nets: Vec<FlatNet<'a>>,
+        nets: &'a [PhysicalNet],
         device: &'d Device,
         write: impl FnMut(Line),
     ) -> Self {
@@ -474,7 +497,9 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
                 compiler.place(instance);
             }
         }
-        let nets = nets.into_iter().map(FlatItem::Net);
+        let nets: Vec<_> = (nets.iter())
+            .map(|net| FlatItem::Net(compiler.flat_net(net)))
+            .collect();
         let flat = flatten(design, device, &compiler.placement, &mut compiler.faults);
         compiler.words = flat.words;
         compiler.annotations = flat.annotations;
@@ -562,13 +587,13 @@ pub(crate) fn check<'a>(
     device: &'a Device,
     write: impl FnMut(Line),
 ) -> Result<Checked<'a>, DesignError> {
-    check_nets(design, Vec::new(), device, write)
+    check_nets(design, &[], device, write)
 }
 
 /// [`check`] for a `design` that has `nets` too.
 pub(crate) fn check_nets<'a>(
     design: &'a Design,
-    nets: Vec<FlatNet<'a>>,
+    nets: &'a [PhysicalNet],
     device: &'a Device,
     write: impl FnMut(Line),
 ) -> Result<Checked<'a>, DesignError> {
@@ -598,7 +623,7 @@ pub(crate) fn check_nets<'a>(
 /// fails as [`compile`] fails.
 pub fn occupy<'d>(design: &Design, device: &'d Device) -> Result<Occupancy<'d>, DesignError> {
     let design = prepared(design, device)?;
-    let compiler = Compiler::start(&design, Vec::new(), device, drop);
+    let compiler = Compiler::start(&design, &[], device, drop);
     settled_but_open(compiler.faults.found)?;
     let mut occupancy = compiler.occupancy;
     for net in &compiler.nets {
