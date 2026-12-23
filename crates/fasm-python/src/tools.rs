@@ -402,27 +402,8 @@ pub fn lift_lines<'py>(
 /// ``device``, designs are not checked against one.
 #[pyfunction]
 #[pyo3(signature = (*, device))]
-fn serve_editor(py: Python<'_>, device: Option<&Bound<'_, PyDevice>>) -> PyResult<()> {
+pub fn serve_editor(py: Python<'_>, device: Option<&Bound<'_, PyDevice>>) -> PyResult<()> {
     let device = device.map(|device| Arc::clone(&device.get().device));
     py.detach(|| fasm_lsp::serve(device))
         .map_err(|error| LanguageServerError::new_err(error.to_string()))
-}
-
-pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
-    module.add_class::<PyDevice>()?;
-    module.add_class::<PyOccupancy>()?;
-    module.add_class::<PyRoutes>()?;
-    module.add_function(wrap_pyfunction!(compile_design, module)?)?;
-    module.add_function(wrap_pyfunction!(compile_file, module)?)?;
-    module.add_function(wrap_pyfunction!(load_flat_design, module)?)?;
-    module.add_function(wrap_pyfunction!(write_flat_design, module)?)?;
-    module.add_function(wrap_pyfunction!(route_design, module)?)?;
-    module.add_function(wrap_pyfunction!(find_anchors, module)?)?;
-    module.add_function(wrap_pyfunction!(find_footprint, module)?)?;
-    module.add_function(wrap_pyfunction!(write_stub, module)?)?;
-    module.add_function(wrap_pyfunction!(occupy_design, module)?)?;
-    module.add_function(wrap_pyfunction!(find_routes, module)?)?;
-    module.add_function(wrap_pyfunction!(lift_lines, module)?)?;
-    module.add_function(wrap_pyfunction!(serve_editor, module)?)?;
-    Ok(())
 }

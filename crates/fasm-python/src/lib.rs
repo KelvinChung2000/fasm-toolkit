@@ -110,15 +110,20 @@ fn format_text(py: Python<'_>, text: &str) -> PyResult<String> {
 }
 
 #[pymodule]
-fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
-    module.add_function(wrap_pyfunction!(parse, module)?)?;
-    module.add_function(wrap_pyfunction!(value_to_str, module)?)?;
-    module.add_function(wrap_pyfunction!(feature_to_str, module)?)?;
-    module.add_function(wrap_pyfunction!(annotation_to_str, module)?)?;
-    module.add_function(wrap_pyfunction!(line_to_str, module)?)?;
-    module.add_function(wrap_pyfunction!(lines_to_str, module)?)?;
-    module.add_function(wrap_pyfunction!(format_text, module)?)?;
-    module.add_function(wrap_pyfunction!(chipdb::add_fasm_names, module)?)?;
-    tools::register(module)?;
-    Ok(())
+mod _native {
+    #[pymodule_export]
+    use super::chipdb::add_fasm_names;
+    #[pymodule_export]
+    use super::device::PyDevice;
+    #[pymodule_export]
+    use super::tools::{
+        PyOccupancy, PyRoutes, compile_design, compile_file, find_anchors, find_footprint,
+        find_routes, lift_lines, load_flat_design, occupy_design, route_design, serve_editor,
+        write_flat_design, write_stub,
+    };
+    #[pymodule_export]
+    use super::{
+        annotation_to_str, feature_to_str, format_text, line_to_str, lines_to_str, parse,
+        value_to_str,
+    };
 }
