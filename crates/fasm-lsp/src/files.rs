@@ -80,7 +80,7 @@ impl<'a> Reader<'a> {
             imported_by: None,
         };
         let text = self.text(path).map_err(|error| failed(error.into()))?;
-        if is_program(text.as_ref()) {
+        if fasm::is_program(text.as_ref()) {
             return load_program_from(path, self).map(Syntax::Program);
         }
         let design = fasm::parse_design(text.as_ref());
@@ -88,12 +88,6 @@ impl<'a> Reader<'a> {
             .map(Syntax::Lines)
             .map_err(|error| failed(error.into()))
     }
-}
-
-/// Whether the first line of `text` says that it is version 2.
-pub(crate) fn is_program(text: &str) -> bool {
-    let mut words = text.lines().next().unwrap_or_default().split_whitespace();
-    words.next() == Some("fasmpp") && words.next() == Some("2")
 }
 
 impl Reader<'_> {

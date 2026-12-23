@@ -1,4 +1,4 @@
-use crate::files::{Documents, Source, is_program, uri};
+use crate::files::{Documents, Source, uri};
 use crate::outline::{Definition, Outline, Role, Word, last_value, plain};
 use crate::text::{Difference, Encoding, Text};
 use crate::tree::Tree;
@@ -182,7 +182,7 @@ impl Place {
     }
 
     pub(crate) fn is_program(&self) -> bool {
-        is_program(self.text.as_ref())
+        fasm::is_program(self.text.as_ref())
     }
 
     pub(crate) fn last_program(&self) -> Option<LastProgram<'_>> {

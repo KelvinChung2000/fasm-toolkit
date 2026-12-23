@@ -185,6 +185,7 @@ fn codes(diagnostics: &[Value]) -> Vec<&str> {
 #[case::text(format!("{HEAD}§TILE.CLOCK[1:3]§\n"), "invalid-text", 1)]
 #[case::first_line_of_a_statement(format!("{HEAD}macro m(a: Int) {{\n}}\n§m(§\n  1,\n)\n"), "unnamed-instance", 1)]
 #[case::header("fasmpp 2\ndesign d for §\"other\"§\n".to_owned(), "wrong-part", 1)]
+#[case::comment_after_the_version("fasmpp 2# note\ndesign d for §\"other\"§\n".to_owned(), "wrong-part", 1)]
 #[case::option(format!("{HEAD}MIX_SITE {{ CLOCK = §BLUE§ }} # é\n"), "unknown-option", 1)]
 #[case::missing_file(format!("{HEAD}§import \"none.fasmpp\"§\n"), "load", 1)]
 #[case::file_that_imports_itself(format!("{HEAD}§import \"main.fasmpp\"§\n"), "load", 1)]

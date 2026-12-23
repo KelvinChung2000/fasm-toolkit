@@ -1,4 +1,3 @@
-use crate::files::is_program;
 use crate::outline::{Outline, Role};
 use crate::text::{Encoding, Text};
 use crate::version1;
@@ -85,7 +84,7 @@ pub(crate) fn highlight(
     device: Option<&Device>,
 ) -> SemanticTokens {
     let written = text.as_ref();
-    let words = match is_program(written) {
+    let words = match fasm::is_program(written) {
         true => Outline::of(written, device).words,
         false => version1::words(written),
     };

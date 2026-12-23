@@ -1,12 +1,10 @@
-use crate::files::{Document, Documents, is_program, new_path};
+use crate::files::{Document, Documents, new_path};
 use crate::highlight::{highlight, options};
 use crate::look_up::Place;
 use crate::text::{Difference, Encoding, Text};
 use crate::tree::Tree;
 use crate::worker::{Checker, Event, Loader};
 use crossbeam_channel::{Sender, select_biased, unbounded};
-use fasm::FileId;
-use fasm::language::parse_program;
 use fasm_device::Device;
 use ls_types::notification::{
     Cancel, DidChangeTextDocument, DidCloseTextDocument, DidOpenTextDocument, Exit, LogMessage,
@@ -80,10 +78,7 @@ struct Server<'c> {
 /// The one edit that gives `text` the form that `format` writes, unless it has that form or has
 /// a fault.
 fn format(text: &Text, encoding: Encoding) -> Option<TextEdit> {
-    let new = match is_program(text.as_ref()) {
-        true => parse_program(text.as_ref(), FileId::MAIN).ok()?.to_string(),
-        false => fasm::parse_design(text.as_ref()).ok()?.to_string(),
-    };
+    let new = fasm::format(text.as_ref()).ok()?;
     let difference = Difference::between(text.as_ref(), &new);
     (!difference.is_empty()).then(|| TextEdit {
         range: text.range(&difference.old, encoding),
