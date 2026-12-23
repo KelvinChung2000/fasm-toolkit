@@ -19,7 +19,7 @@ pub(crate) struct Router<'a> {
     device: &'a Device,
     placement: Placement<'a>,
     occupancy: Occupancy<'a>,
-    bits: Option<Bits<'a>>,
+    bits: Bits<'a>,
     nets: Vec<RoutedNet<'a>>,
     /// The net that drives each node, or that needs it to route to one of its ends.
     users: FxHashMap<NodeId, usize>,
@@ -136,7 +136,7 @@ impl<'a> Router<'a> {
             device,
             placement,
             occupancy,
-            bits,
+            bits: bits.expect("only version 2 has gaps"),
             nets,
             users,
         }
@@ -151,7 +151,7 @@ impl<'a> Router<'a> {
         let node = device.node(device.endpoints(pip).1);
         self.occupancy.is_free(pip)
             && self.users.get(&node).is_none_or(|&user| user == net)
-            && (self.bits.as_ref()).is_none_or(|bits| bits.agrees(pip, device))
+            && self.bits.agrees(pip, device)
     }
 
     /// Why `net` cannot have `pip`.
@@ -226,10 +226,8 @@ impl<'a> Router<'a> {
         };
         self.occupancy.drivers.insert(destination, driver);
         self.users.insert(destination, net);
-        if let Some(bits) = &mut self.bits {
-            for part in device.pip_features(pip) {
-                bits.set(Placed { part, span: None }, &BigUint::from(1u8), device);
-            }
+        for part in device.pip_features(pip) {
+            (self.bits).set(Placed { part, span: None }, &BigUint::from(1u8), device);
         }
         self.nets[net].arcs.push(Arc {
             pip: Placed {
