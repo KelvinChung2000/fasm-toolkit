@@ -41,16 +41,24 @@ impl Display for Number {
     }
 }
 
+impl SetFeature {
+    /// The text after the name, such as `[3:0] = 4'b1010`.
+    pub(crate) fn assignment(&self) -> impl Display {
+        fmt::from_fn(move |f| {
+            if let Some(address) = self.address() {
+                write!(f, "{address}")?;
+            }
+            if let Some(value) = self.value() {
+                write!(f, " = {}", value.sized(self.width()))?;
+            }
+            Ok(())
+        })
+    }
+}
+
 impl Display for SetFeature {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        f.write_str(self.feature())?;
-        if let Some(address) = self.address() {
-            write!(f, "{address}")?;
-        }
-        if let Some(value) = self.value() {
-            write!(f, " = {}", value.sized(self.width()))?;
-        }
-        Ok(())
+        write!(f, "{}{}", self.feature(), self.assignment())
     }
 }
 
@@ -68,25 +76,15 @@ impl Display for Annotation {
     }
 }
 
-/// Writes the annotations and the comment of a line, with `gap` before the first of them.
-pub(crate) fn write_end(
-    f: &mut Formatter<'_>,
-    mut gap: &str,
-    annotations: &[Annotation],
-    comment: &Option<String>,
-) -> fmt::Result {
-    if let Some((first, rest)) = annotations.split_first() {
-        write!(f, "{gap}{{ {first}")?;
-        for annotation in rest {
-            write!(f, ", {annotation}")?;
+/// `{ A, B }`, for one or more annotations.
+pub(crate) fn braced(annotations: &[Annotation]) -> impl Display {
+    fmt::from_fn(move |f| {
+        for (index, annotation) in annotations.iter().enumerate() {
+            let before = if index == 0 { "{ " } else { ", " };
+            write!(f, "{before}{annotation}")?;
         }
-        f.write_str(" }")?;
-        gap = " ";
-    }
-    if let Some(comment) = comment {
-        write!(f, "{gap}#{comment}")?;
-    }
-    Ok(())
+        f.write_str(" }")
+    })
 }
 
 impl Display for Line {
@@ -96,7 +94,14 @@ impl Display for Line {
             write!(f, "{set_feature}")?;
             gap = " ";
         }
-        write_end(f, gap, &self.annotations, &self.comment)
+        if !self.annotations.is_empty() {
+            write!(f, "{gap}{}", braced(&self.annotations))?;
+            gap = " ";
+        }
+        if let Some(comment) = &self.comment {
+            write!(f, "{gap}#{comment}")?;
+        }
+        Ok(())
     }
 }
 

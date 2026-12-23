@@ -8,7 +8,7 @@ use super::tree::{
 use crate::design::Link;
 use crate::model::Annotation;
 use crate::parser::is_word;
-use crate::writer::Quoted;
+use crate::writer::{Quoted, braced};
 use std::fmt::{self, Display, Formatter, Write};
 
 /// The most columns of a line with a list. A longer list has one item on each line.
@@ -458,24 +458,15 @@ impl Writer {
                 false => write!(self, "{dot}{name}")?,
             }
         }
-        if let Some(address) = set_feature.address() {
-            write!(self, "{address}")?;
-        }
-        if let Some(value) = set_feature.value() {
-            write!(self, " = {}", value.sized(set_feature.width()))?;
-        }
+        write!(self, "{}", set_feature.assignment())?;
         self.annotations(&feature.annotations)
     }
 
     fn annotations(&mut self, annotations: &[Annotation]) -> fmt::Result {
-        let Some((first, rest)) = annotations.split_first() else {
-            return Ok(());
-        };
-        write!(self, " {{ {first}")?;
-        for annotation in rest {
-            write!(self, ", {annotation}")?;
+        match annotations {
+            [] => Ok(()),
+            _ => write!(self, " {}", braced(annotations)),
         }
-        self.write_str(" }")
     }
 
     fn expression(&mut self, expression: &Expression) -> fmt::Result {
