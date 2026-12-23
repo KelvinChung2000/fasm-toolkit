@@ -2,9 +2,10 @@ use fasm::language::{LoadedProgram, parse_expression, parse_program};
 use fasm::{
     Constant, Design, FileId, Item, Net, NetStatement, NetStatementKind, Pin, RouteStart, Step,
 };
-use fasm_device::{
-    DesignError, FlatProgram, Hardware, LIBRARY, NameMeaning, NamedValue, Reachable, RouteOptions,
-    Subject, compile, evaluate, flat_program, load_design, name_at, names_at, route,
+use fasm_assemble::{RouteOptions, compile, route};
+use fasm_elaborate::{
+    DesignError, FlatProgram, Hardware, LIBRARY, NameMeaning, NamedValue, Reachable, Subject,
+    evaluate, flat_program, load_design, name_at, names_at,
 };
 use rstest::rstest;
 use std::fs;

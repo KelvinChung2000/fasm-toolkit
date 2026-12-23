@@ -1,5 +1,6 @@
 use super::{source_first, two_tile};
-use fasm_device::{DesignError, Device};
+use fasm_device::Device;
+use fasm_elaborate::DesignError;
 use himbaechel_chipdb::chipdb::FormatVersion;
 
 /// The names that differ between the two fabrics. A text calls them `PART`, `TILE`,

@@ -1,0 +1,593 @@
+use crate::placement::{Placed, Placement};
+use crate::route_reader::{
+    Blocked, Position, exit_name, find_step, find_wire, hidden_through, read_step, start_name,
+    step_name,
+};
+use crate::words::{Claim, Words, table};
+use fasm::{
+    Annotation, Design, Hop, Instance, InstanceStatement, Item, Line, Link, Lut, Net, NetStatement,
+    NetStatementKind, Pin, Route, RouteStart, Setting, SettingValue, Span, Step, WireName,
+};
+use fasm_device::{Constant, Device, DeviceError, FeatureId, PipId, SettingKind, SiteId, WireId};
+use fasm_elaborate::Fault;
+use fasm_elaborate::fault::{Faults, Sources};
+use fasm_elaborate::unknown::{unknown_lut_input, unknown_lut_output, unknown_option};
+use num_bigint::BigUint;
+use rustc_hash::FxHashMap;
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
+use std::iter;
+
+/// A design where each net lists its PIPs, and each instance its features.
+pub(crate) struct FlatDesign<'a> {
+    pub(crate) items: Vec<FlatItem<'a>>,
+    pub(crate) words: Words<'a>,
+    pub(crate) high_inputs: Vec<HighInput<'a>>,
+    pub(crate) annotations: Annotations,
+}
+
+/// The annotations of all settings and equations that give each feature.
+pub(crate) type Annotations = FxHashMap<FeatureId, Vec<Annotation>>;
+
+/// An input of a LUT that must be high for one of its equations to hold.
+pub(crate) struct HighInput<'a> {
+    pub(crate) lut: &'a Lut,
+    pub(crate) site: SiteId,
+    pub(crate) input: &'a str,
+}
+
+pub(crate) enum FlatItem<'a> {
+    Line(Placed<'a, &'a Line>),
+    Instance(Vec<Placed<'a, InstancePart<'a>>>),
+    Net(FlatNet<'a>),
+}
+
+/// What an instance sets.
+pub(crate) enum InstancePart<'a> {
+    /// A line of FASM that names its feature in full.
+    Line(Cow<'a, Line>),
+    Feature(FeatureId),
+    /// A feature whose value is in [`FlatDesign::words`].
+    Word(FeatureId),
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Driver<'a> {
+    /// `wire` is `None` for a pin that is already a fault.
+    Pin {
+        pin: &'a Pin,
+        wire: Option<WireId>,
+    },
+    Constant(Constant),
+}
+
+impl Driver<'_> {
+    /// Whether `wire` is a tie-off that starts the net.
+    pub(crate) fn ties(self, wire: WireId, device: &Device) -> bool {
+        matches!(self, Self::Constant(constant) if device.tie_off(wire) == Some(constant))
+    }
+}
+
+pub(crate) struct FlatNet<'a> {
+    pub(crate) name: &'a str,
+    pub(crate) driver: Placed<'a, Driver<'a>>,
+    pub(crate) sinks: Vec<Placed<'a, &'a Pin>>,
+    pub(crate) pips: Vec<Placed<'a, PipId>>,
+    /// The start wires of routes that have neither a PIP nor a sink.
+    pub(crate) loose_wires: Vec<StartWire<'a>>,
+    /// Whether a gap or a fault left out a part, so that no check of the paths helps.
+    pub(crate) incomplete: bool,
+}
+
+/// The wire that starts a route, and its name in the text.
+pub(crate) type StartWire<'a> = Placed<'a, (WireId, &'a WireName)>;
+
+/// Turns routes into PIPs, and settings and LUT equations into features. A statement with a
+/// fault is reported and left out.
+pub(crate) fn flatten<'a>(
+    design: &'a Design,
+    device: &'a Device,
+    placement: &Placement<'a>,
+    faults: &mut Faults<'a>,
+) -> FlatDesign<'a> {
+    let sources = Sources::of(design);
+    let mut flattener = Flattener {
+        device,
+        placement,
+        faults,
+        sources,
+        words: Words::new(sources),
+        features: HashSet::new(),
+        high_inputs: Vec::new(),
+        annotations: Annotations::default(),
+    };
+    let items = (design.items.iter())
+        .filter_map(|item| flattener.item(item))
+        .collect();
+    FlatDesign {
+        items,
+        words: flattener.words,
+        high_inputs: flattener.high_inputs,
+        annotations: flattener.annotations,
+    }
+}
+
+struct Flattener<'a, 'f> {
+    device: &'a Device,
+    placement: &'f Placement<'a>,
+    faults: &'f mut Faults<'a>,
+    sources: Sources<'a>,
+    words: Words<'a>,
+    /// The features that a setting gives. One that two instances share is written once.
+    features: HashSet<FeatureId>,
+    high_inputs: Vec<HighInput<'a>>,
+    annotations: Annotations,
+}
+
+/// What a LUT equation gives to the word of its LUT.
+struct Equation<'a> {
+    lut: &'a Lut,
+    feature: FeatureId,
+    claim: Claim<'a>,
+}
+
+/// The PIPs and sinks that the statements of a net give.
+struct NetParts<'a> {
+    sinks: Vec<Placed<'a, &'a Pin>>,
+    pips: Vec<Placed<'a, PipId>>,
+    known: HashSet<PipId>,
+    starts: Vec<StartWire<'a>>,
+    loose_wires: Vec<StartWire<'a>>,
+    /// Whether a gap or a fault left out a part.
+    incomplete: bool,
+}
+
+impl<'a> NetParts<'a> {
+    /// Adds `pip` unless another statement gave it.
+    fn add(&mut self, pip: PipId, span: Option<&'a Span>) {
+        if self.known.insert(pip) {
+            self.pips.push(Placed { part: pip, span });
+        }
+    }
+}
+
+impl<'a> Flattener<'a, '_> {
+    fn item(&mut self, item: &'a Item) -> Option<FlatItem<'a>> {
+        match item {
+            Item::Line(statement) => Some(FlatItem::Line(Placed {
+                part: &statement.line,
+                span: statement.span.as_ref(),
+            })),
+            Item::Instance(instance) => self.instance(instance).map(FlatItem::Instance),
+            Item::Net(net) => self.net(net).map(FlatItem::Net),
+            Item::Prohibit(_) => None,
+        }
+    }
+
+    fn instance(&mut self, instance: &'a Instance) -> Option<Vec<Placed<'a, InstancePart<'a>>>> {
+        let site = self.placement.site(&instance.name)?;
+        let mut parts = Vec::with_capacity(instance.statements.len());
+        let mut settings: HashMap<&str, &Setting> = HashMap::new();
+        let mut equations = self.equations(instance, site).into_iter().peekable();
+        for statement in &instance.statements {
+            match statement {
+                InstanceStatement::Line(statement) => {
+                    let span = statement.span.as_ref().or(instance.span.as_ref());
+                    let line = self.full_line(&statement.line, site);
+                    if let Some(line) = self.faults.reporting(span, line) {
+                        let part = InstancePart::Line(line);
+                        parts.push(Placed { part, span });
+                    }
+                }
+                InstanceStatement::Setting(setting) => {
+                    let span = setting.span.as_ref();
+                    let other = settings.entry(&setting.name).or_insert(setting);
+                    if !same_value(&setting.value, &other.value) {
+                        let fault = Fault::SettingTwice {
+                            instance: instance.name.clone(),
+                            setting: setting.name.clone(),
+                            value: setting.value.clone(),
+                            other: other.value.clone(),
+                            other_place: self.sources.place(other.span.as_ref()),
+                        };
+                        self.faults.report(fault, span);
+                        continue;
+                    }
+                    let found = self.setting(setting, site);
+                    let found = self.faults.reporting(span, found).unwrap_or_default();
+                    parts.extend(found.into_iter().map(|part| Placed { part, span }));
+                }
+                InstanceStatement::Lut(lut) => {
+                    let is_equation = |equation: &Equation<'_>| std::ptr::eq(equation.lut, lut);
+                    let Some(Equation { feature, claim, .. }) = equations.next_if(is_equation)
+                    else {
+                        continue;
+                    };
+                    let span = lut.span.as_ref();
+                    let is_first = self.words.add(feature, claim, None, self.device);
+                    if self.faults.reporting(span, is_first) == Some(true) {
+                        let part = InstancePart::Word(feature);
+                        parts.push(Placed { part, span });
+                    }
+                    self.annotate(feature, &lut.annotations);
+                }
+            }
+        }
+        Some(parts)
+    }
+
+    /// `line` with the full name of its feature, which it calls by its name in `site`.
+    fn full_line(&self, line: &'a Line, site: SiteId) -> Result<Cow<'a, Line>, DeviceError> {
+        let Some(feature) = &line.set_feature else {
+            return Ok(Cow::Borrowed(line));
+        };
+        let name = self.device.site_feature(site, feature.feature())?;
+        Ok(Cow::Owned(Line {
+            set_feature: Some(feature.renamed(name)),
+            ..line.clone()
+        }))
+    }
+
+    fn setting(
+        &mut self,
+        setting: &'a Setting,
+        site: SiteId,
+    ) -> Result<Vec<InstancePart<'a>>, Box<Fault>> {
+        match &self.device.setting(site, &setting.name)?.value {
+            SettingKind::Options(options) => self.options(setting, site, options),
+            &SettingKind::Word(index) => {
+                let part = self.word(setting, site, index)?;
+                Ok(part.into_iter().collect())
+            }
+        }
+    }
+
+    /// The features of the option that `setting` names, except those that a setting gave before.
+    fn options(
+        &mut self,
+        setting: &Setting,
+        site: SiteId,
+        options: &[(String, Vec<u32>)],
+    ) -> Result<Vec<InstancePart<'a>>, Box<Fault>> {
+        let device = self.device;
+        let named = match &setting.value {
+            SettingValue::Option(option) => options.iter().find(|(name, _)| name == option),
+            SettingValue::Number(_) => None,
+        };
+        let Some((_, features)) = named else {
+            let option = setting.value.clone();
+            return Err((unknown_option(device, site, &setting.name, options, option)).into());
+        };
+        let mut parts = Vec::with_capacity(features.len());
+        for &index in features {
+            let feature = device.site_feature_id(site, index);
+            self.annotate(feature, &setting.annotations);
+            if self.features.insert(feature) {
+                parts.push(InstancePart::Feature(feature));
+            }
+        }
+        Ok(parts)
+    }
+
+    /// The feature at `index` with the number of `setting`, unless its word has a part already.
+    fn word(
+        &mut self,
+        setting: &'a Setting,
+        site: SiteId,
+        index: u32,
+    ) -> Result<Option<InstancePart<'a>>, Box<Fault>> {
+        let device = self.device;
+        let feature = device.site_feature_id(site, index);
+        let width = device.feature_data(feature).width;
+        let SettingValue::Number(number) = &setting.value else {
+            return Err(Fault::OptionForNumber {
+                site: device.site_name(site).to_owned(),
+                setting: setting.name.clone(),
+                option: setting.value.clone(),
+                width,
+            }
+            .into());
+        };
+        let bits = number.value().bits.bits();
+        if bits.max(number.width().unwrap_or(0)) > width.into() {
+            return Err(Fault::NumberTooWide {
+                site: device.site_name(site).to_owned(),
+                setting: setting.name.clone(),
+                value: setting.value.clone(),
+                width,
+            }
+            .into());
+        }
+        let number = number.value();
+        let claim = Claim::setting(&setting.name, number, width, setting.span.as_ref());
+        let is_first = (self.words).add(feature, claim, Some(number.format), device)?;
+        self.annotate(feature, &setting.annotations);
+        Ok(is_first.then_some(InstancePart::Word(feature)))
+    }
+
+    /// Adds `annotations` to those of `feature`, each once.
+    fn annotate(&mut self, feature: FeatureId, annotations: &[Annotation]) {
+        for annotation in annotations {
+            let known = self.annotations.entry(feature).or_default();
+            if !known.contains(annotation) {
+                known.push(annotation.clone());
+            }
+        }
+    }
+
+    /// The equations of `instance` that have no fault. One that does not depend on an input
+    /// leaves the entries where it is low to the output that has only those.
+    fn equations(&mut self, instance: &'a Instance, site: SiteId) -> Vec<Equation<'a>> {
+        let luts = (instance.statements.iter()).filter_map(|statement| match statement {
+            InstanceStatement::Lut(lut) => Some(lut),
+            InstanceStatement::Line(_) | InstanceStatement::Setting(_) => None,
+        });
+        let mut equations: Vec<_> = luts.filter_map(|lut| self.equation(lut, site)).collect();
+        let mut left = vec![BigUint::ZERO; equations.len()];
+        for (Equation { lut, claim, .. }, left) in iter::zip(&equations, &mut left) {
+            let mut high = Vec::new();
+            for Equation { claim: other, .. } in &equations {
+                let Some(inputs) = claim.inputs_above(other) else {
+                    continue;
+                };
+                *left |= &other.given;
+                if claim.first_difference(other).is_some() {
+                    high.extend(inputs);
+                }
+            }
+            high.sort_unstable();
+            high.dedup();
+            let high = high.into_iter().map(|input| HighInput { lut, site, input });
+            self.high_inputs.extend(high);
+        }
+        for (Equation { claim, .. }, left) in iter::zip(&mut equations, &left) {
+            claim.leave(left);
+        }
+        equations
+    }
+
+    fn equation(&mut self, lut: &'a Lut, site: SiteId) -> Option<Equation<'a>> {
+        let device = self.device;
+        let span = lut.span.as_ref();
+        let found = self.faults.reporting(span, device.lut(site, &lut.name))?;
+        let output = (found.outputs.iter()).find(|output| output.name == lut.output);
+        let output = output.ok_or_else(|| unknown_lut_output(device, site, found, &lut.output));
+        let output = self.faults.reporting(span, output)?;
+        let table = match table(&lut.function, &output.inputs) {
+            Ok(table) => table,
+            Err(unknown) => {
+                for input in unknown {
+                    let fault = unknown_lut_input(device, site, found, output, input);
+                    self.faults.report(fault, span);
+                }
+                return None;
+            }
+        };
+        Some(Equation {
+            lut,
+            feature: device.site_feature_id(site, found.init),
+            claim: Claim::equation(&lut.name, output, table, span),
+        })
+    }
+
+    fn net(&mut self, net: &'a Net) -> Option<FlatNet<'a>> {
+        let driver = self.driver(net)?;
+        let start = match driver.part {
+            Driver::Pin { wire, .. } => wire.map(Position::Wire),
+            Driver::Constant(constant) => Some(Position::Constant(constant)),
+        };
+        let mut parts = NetParts {
+            sinks: Vec::new(),
+            pips: Vec::with_capacity(net.statements.len()),
+            known: HashSet::new(),
+            starts: Vec::new(),
+            loose_wires: Vec::new(),
+            incomplete: start.is_none(),
+        };
+        for statement in &net.statements {
+            let span = statement.span.as_ref();
+            match &statement.kind {
+                NetStatementKind::Outpin(_) => {}
+                NetStatementKind::Inpin(pin) => parts.sinks.push(Placed { part: pin, span }),
+                NetStatementKind::Route(route) => {
+                    let read = self.route(route, start, span, &mut parts);
+                    parts.incomplete |= self.faults.reporting(span, read).is_none();
+                }
+            }
+        }
+        self.join_starts(&mut parts, driver.part);
+        Some(FlatNet {
+            name: &net.name,
+            driver,
+            loose_wires: parts.loose_wires,
+            sinks: parts.sinks,
+            pips: parts.pips,
+            incomplete: parts.incomplete,
+        })
+    }
+
+    /// The one driver of `net`. The start of a route names it too, but its place is that
+    /// of an outpin if there is one.
+    fn driver(&mut self, net: &'a Net) -> Option<Placed<'a, Driver<'a>>> {
+        let span = net.span.as_ref();
+        let constant = net
+            .constant
+            .map(|constant| (DriverName::Constant(constant), span));
+        let is_outpin =
+            |statement: &&NetStatement| matches!(statement.kind, NetStatementKind::Outpin(_));
+        let outpins = net.statements.iter().filter(is_outpin);
+        let others = (net.statements.iter()).filter(|statement| !is_outpin(statement));
+        let named = outpins.chain(others).filter_map(|statement| {
+            let name = match &statement.kind {
+                NetStatementKind::Outpin(pin) => DriverName::Pin(pin),
+                NetStatementKind::Route(route) => match &route.start {
+                    RouteStart::Pin(pin) => DriverName::Pin(pin),
+                    RouteStart::Constant(constant) => DriverName::Constant(*constant),
+                    RouteStart::Wire(_) => return None,
+                },
+                NetStatementKind::Inpin(_) => return None,
+            };
+            Some((name, statement.span.as_ref()))
+        });
+        let mut drivers: Vec<(DriverName<'a>, _)> = Vec::new();
+        for (name, span) in constant.into_iter().chain(named) {
+            if drivers.iter().all(|(other, _)| *other != name) {
+                drivers.push((name, span));
+            }
+        }
+        let &[(name, driver_span)] = drivers.as_slice() else {
+            let has = |constant| {
+                (drivers.iter()).any(|(name, _)| *name == DriverName::Constant(constant))
+            };
+            let fault = match has(Constant::Gnd) && has(Constant::Vcc) {
+                true => Fault::TwoConstants(net.name.clone()),
+                false => Fault::NotOneDriver {
+                    net: net.name.clone(),
+                    drivers: drivers.len(),
+                },
+            };
+            self.faults.report(fault, span);
+            return None;
+        };
+        let part = match name {
+            DriverName::Constant(constant) => Driver::Constant(constant),
+            DriverName::Pin(pin) => {
+                let wire = self.placement.pin(pin, self.device);
+                let wire = self.faults.reporting(driver_span, wire);
+                Driver::Pin { pin, wire }
+            }
+        };
+        Some(Placed {
+            part,
+            span: driver_span,
+        })
+    }
+
+    fn hidden_through(&self, pip: PipId) -> Fault {
+        Fault::HiddenThrough {
+            pip: self.device.pip_name(pip),
+            through: (self.device.path_through(pip)).expect("the PIP passes through a Bel"),
+        }
+    }
+
+    fn reject_hidden_through(&mut self, pips: &[PipId], span: Option<&Span>) {
+        if let Some(pip) = hidden_through(self.device, pips) {
+            let fault = self.hidden_through(pip);
+            self.faults.report(fault, span);
+        }
+    }
+
+    /// Adds the PIPs and sinks of `route` up to its first fault, and reports its gaps. A pin or
+    /// a constant at its start is the driver of the net, which is at `driver`.
+    fn route(
+        &mut self,
+        route: &'a Route,
+        driver: Option<Position>,
+        span: Option<&'a Span>,
+        net: &mut NetParts<'a>,
+    ) -> Result<(), Box<Fault>> {
+        let start = match &route.start {
+            RouteStart::Pin(_) | RouteStart::Constant(_) => None,
+            RouteStart::Wire(name) => {
+                let part = (find_wire(self.device, &name.tile, &name.wire)?, name);
+                Some(Placed { part, span })
+            }
+        };
+        let mut tile = route.start.tile();
+        net.starts.extend(start);
+        let position = start.map(|start| Position::Wire(start.part.0));
+        let Some(mut position) = position.or(driver) else {
+            return Ok(());
+        };
+        let mut is_loose = true;
+        let mut from = None;
+        for Hop { link, step } in &route.hops {
+            let found = find_step(self.device, self.placement, step, &mut tile)?;
+            let before = from.replace((step, tile));
+            if *link == Link::Gap && !position.is_at(found.entry(self.device), self.device) {
+                let from = before.map_or_else(
+                    || start_name(&route.start),
+                    |(step, tile)| exit_name(step, tile),
+                );
+                let to = step_name(step, tile);
+                self.faults.report(Fault::OpenGap { from, to }, span);
+                net.incomplete = true;
+                position = Position::Wire(found.entry(self.device));
+            }
+            let reached = read_step(self.device, position, found)
+                .map_err(|blocked| self.blocked(blocked, position, step_name(step, tile)))?;
+            is_loose &= reached.pips.is_empty();
+            for pip in reached.pips {
+                net.add(pip, span);
+            }
+            if let Step::Pin(pin) = step {
+                is_loose = false;
+                net.sinks.push(Placed { part: pin, span });
+            }
+            position = reached.position;
+        }
+        net.loose_wires.extend(start.filter(|_| is_loose));
+        Ok(())
+    }
+
+    fn blocked(&self, blocked: Blocked, from: Position, to: String) -> Fault {
+        let from = match from {
+            Position::Wire(wire) => self.device.wire_name(wire).to_string(),
+            Position::Constant(constant) => constant.to_string(),
+        };
+        let names = |pips: Vec<PipId>| {
+            (pips.into_iter())
+                .map(|pip| self.device.pip_name(pip))
+                .collect()
+        };
+        match blocked {
+            Blocked::NoPip { drivers } => Fault::NoPipForStep {
+                from,
+                to,
+                drivers: names(drivers),
+            },
+            Blocked::SeveralPips(pips) => Fault::SeveralPipsForStep {
+                from,
+                to,
+                candidates: names(pips),
+            },
+            Blocked::HiddenThrough(pip) => self.hidden_through(pip),
+        }
+    }
+
+    /// Joins each start that no PIP of the net drives to the rest of the net.
+    fn join_starts(&mut self, net: &mut NetParts<'a>, driver: Driver<'a>) {
+        let device = self.device;
+        let mut driven: HashSet<_> = (net.pips.iter())
+            .map(|pip| device.destination_node(pip.part))
+            .collect();
+        if let Driver::Pin { wire, .. } = driver {
+            driven.extend(wire.map(|wire| device.node(wire)));
+        }
+        for Placed { part, span } in std::mem::take(&mut net.starts) {
+            let is_reached =
+                |wire| driver.ties(wire, device) || driven.contains(&device.node(wire));
+            for pip in device.way_in(part.0, is_reached).into_iter().flatten() {
+                driven.insert(device.destination_node(pip));
+                self.reject_hidden_through(&[pip], span);
+                net.add(pip, span);
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DriverName<'a> {
+    Pin(&'a Pin),
+    Constant(Constant),
+}
+
+/// `8'h0F` and `15` are the same value.
+pub(crate) fn same_value(left: &SettingValue, right: &SettingValue) -> bool {
+    match (left, right) {
+        (SettingValue::Number(left), SettingValue::Number(right)) => {
+            left.value().bits == right.value().bits
+        }
+        _ => left == right,
+    }
+}

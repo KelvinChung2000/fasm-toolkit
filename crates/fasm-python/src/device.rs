@@ -1,8 +1,9 @@
 use crate::convert::{LineTypes, Members, read_feature, tuple};
 use crate::design::DesignTypes;
+use fasm_assemble::Footprint;
 use fasm_device::{
-    ChipDbError, Device, DeviceError, Footprint, LoadError, Lut, NodeId, PinDirection, PipId,
-    PipKind, Setting, SettingKind, SiteId, Target, TileId, Unsupported, WireId,
+    ChipDbError, Device, DeviceError, LoadError, Lut, NodeId, PinDirection, PipId, PipKind,
+    Setting, SettingKind, SiteId, Target, TileId, Unsupported, WireId,
 };
 use pyo3::intern;
 use pyo3::prelude::*;

@@ -1,7 +1,7 @@
 use fasm::{Constant, Header, Pin};
-use fasm_device::{
-    Device, NetDriver, PhysicalCell, PhysicalNet, PhysicalNetlist, assemble, compile, write_design,
-};
+use fasm_assemble::{NetDriver, PhysicalCell, PhysicalNet, PhysicalNetlist, assemble, compile};
+use fasm_device::Device;
+use fasm_elaborate::write_design;
 use himbaechel_chipdb::chipdb::FormatVersion;
 use rstest::rstest;
 

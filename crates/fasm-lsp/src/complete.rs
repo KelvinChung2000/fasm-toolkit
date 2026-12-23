@@ -3,10 +3,8 @@ use crate::look_up::{LastProgram, Place, Words, bel_name};
 use crate::outline::{BlockKind, Outline, Role, last_value};
 use fasm::Link;
 use fasm::language::{Name, Token, TokenKind, parse_expression};
-use fasm_device::{
-    Device, LIBRARY, NamedValue, PinDirection, Reachable, SettingKind, SiteId, Subject, TileId,
-    WireId,
-};
+use fasm_device::{Device, PinDirection, SettingKind, SiteId, TileId, WireId};
+use fasm_elaborate::{LIBRARY, NamedValue, Reachable, Subject};
 use ls_types::{
     CompletionItem, CompletionItemKind, CompletionList, CompletionTextEdit, Documentation, TextEdit,
 };

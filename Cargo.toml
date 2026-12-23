@@ -2,7 +2,9 @@
 resolver = "3"
 members = [
     "crates/fasm",
+    "crates/fasm-assemble",
     "crates/fasm-device",
+    "crates/fasm-elaborate",
     "crates/fasm-lsp",
     "crates/fasm-python",
     "crates/himbaechel-chipdb",
@@ -20,7 +22,9 @@ crossbeam-channel = "0.5.17"
 derive_more = { version = "2.1.1", features = ["add", "debug", "display", "eq"] }
 dunce = "1.0.5"
 fasm = { package = "fasm-toolkit", path = "crates/fasm" }
+fasm-assemble = { path = "crates/fasm-assemble" }
 fasm-device = { path = "crates/fasm-device" }
+fasm-elaborate = { path = "crates/fasm-elaborate" }
 fasm-lsp = { path = "crates/fasm-lsp" }
 hashbrown = { version = "0.17.2", default-features = false }
 himbaechel-chipdb = { path = "crates/himbaechel-chipdb" }

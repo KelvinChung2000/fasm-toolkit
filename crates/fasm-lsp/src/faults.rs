@@ -2,7 +2,7 @@ use crate::files::{Documents, Reader, Source, uri};
 use crate::text::{Encoding, Text};
 use crate::tree::Tree;
 use fasm::{LoadError, LoadFault, ParseError};
-use fasm_device::Via;
+use fasm_elaborate::Via;
 use ls_types::{Diagnostic, DiagnosticRelatedInformation, DiagnosticSeverity, NumberOrString};
 use std::ops::Range;
 use std::path::PathBuf;
@@ -79,7 +79,7 @@ impl Client<'_> {
         }
     }
 
-    pub(crate) fn design_fault(self, tree: &Tree, found: &fasm_device::Diagnostic) -> Found {
+    pub(crate) fn design_fault(self, tree: &Tree, found: &fasm_elaborate::Diagnostic) -> Found {
         let location = found.location.as_ref();
         let file = location.and_then(|location| location.file.as_deref());
         let Source { path, text } = tree.source(file);

@@ -1,4 +1,4 @@
-use fasm_device::{RouteSearch, Unroutable, compile, occupy};
+use fasm_assemble::{RouteSearch, Unroutable, compile, occupy};
 use rstest::rstest;
 
 use crate::support::names::{COLUMN, Names, ROW, TWO_TILE, codes};

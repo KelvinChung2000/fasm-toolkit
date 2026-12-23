@@ -1,9 +1,7 @@
 use crate::look_up::{LastProgram, Place, Words};
 use crate::outline::Role;
-use fasm_device::{
-    Device, LIBRARY, NameMeaning, NameUse, NamedValue, PinDirection, PipId, PipKind, Setting,
-    SettingKind, SiteId, Subject,
-};
+use fasm_device::{Device, PinDirection, PipId, PipKind, Setting, SettingKind, SiteId};
+use fasm_elaborate::{LIBRARY, NameMeaning, NameUse, NamedValue, Subject};
 use itertools::Itertools;
 use ls_types::{Hover, HoverContents, MarkupContent, MarkupKind};
 use std::ops::Range;

@@ -4,11 +4,12 @@ use crate::device::{DeviceTypes, PyDevice, UnknownNameError, device_error, node_
 use crate::{FasmSyntaxError, FasmValidationError, load_error};
 use fasm::Design;
 use fasm::language::{Expression, LoadedProgram, parse_expression};
-use fasm_device::{
-    DesignError, Device, Hdl, LiftError, LiftWarning, Occupancy, PipId, ReadError, Renamed,
-    RouteOptions, RouteSearch, SiteId, Unroutable, anchors, compile, footprint, lift, load_design,
-    occupy, route, stub, write_design,
+use fasm_assemble::{
+    Hdl, LiftError, LiftWarning, Occupancy, RouteOptions, RouteSearch, Unroutable, anchors,
+    compile, footprint, lift, occupy, route, stub,
 };
+use fasm_device::{Device, PipId, SiteId};
+use fasm_elaborate::{DesignError, ReadError, Renamed, load_design, write_design};
 use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyTuple};

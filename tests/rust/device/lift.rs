@@ -1,4 +1,6 @@
-use fasm_device::{Device, LiftError, LiftWarning, compile, lift, write_design};
+use fasm_assemble::{LiftError, LiftWarning, compile, lift};
+use fasm_device::Device;
+use fasm_elaborate::write_design;
 use himbaechel_chipdb::chipdb::FormatVersion;
 use himbaechel_chipdb::chipdb::fabric::{Fabric, FabricPip, FabricTileType, FabricWire};
 use himbaechel_chipdb::fasm_section::{

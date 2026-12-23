@@ -1,7 +1,8 @@
 use super::names::Names;
 use fasm::language::{LoadedProgram, parse_program};
 use fasm::{Design, FileId};
-use fasm_device::{DesignError, compile, evaluate, write_design};
+use fasm_assemble::compile;
+use fasm_elaborate::{DesignError, evaluate, write_design};
 
 pub const HEADER: &str = "design d for \"PART\"\n";
 

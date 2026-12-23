@@ -18,7 +18,9 @@ test = false
 
 [dependencies]
 fasm.workspace = true
+fasm-assemble.workspace = true
 fasm-device.workspace = true
+fasm-elaborate.workspace = true
 himbaechel-chipdb = { workspace = true, features = ["test-utils"] }
 rstest.workspace = true
 

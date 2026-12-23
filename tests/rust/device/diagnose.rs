@@ -1,4 +1,4 @@
-use fasm_device::diagnose;
+use fasm_assemble::diagnose;
 use rstest::rstest;
 
 use crate::support::names::{Names, SOURCE_FIRST, TWO_TILE};

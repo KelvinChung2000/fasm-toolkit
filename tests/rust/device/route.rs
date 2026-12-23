@@ -1,5 +1,7 @@
 use fasm::{Design, Item, NetStatementKind, Step};
-use fasm_device::{DesignError, Device, RouteSearch, Unroutable, occupy};
+use fasm_assemble::{RouteSearch, Unroutable, occupy};
+use fasm_device::Device;
+use fasm_elaborate::DesignError;
 use himbaechel_chipdb::chipdb::FormatVersion;
 use rstest::rstest;
 

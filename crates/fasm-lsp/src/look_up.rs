@@ -4,7 +4,8 @@ use crate::text::{Difference, Encoding, Text};
 use crate::tree::Tree;
 use fasm::FileId;
 use fasm::language::{Expression, LoadedProgram, TextRange, Token};
-use fasm_device::{Device, Reachable, SiteId, SitePin, Subject, name_at, names_at};
+use fasm_device::{Device, SiteId, SitePin};
+use fasm_elaborate::{Reachable, Subject, name_at, names_at};
 use ls_types::{Location, Position};
 use std::ops::Range;
 use std::path::PathBuf;
@@ -37,7 +38,7 @@ fn bytes(range: TextRange) -> Range<usize> {
 
 impl LastProgram<'_> {
     /// What the name at `byte` of the new text stands for, and its place in that text.
-    pub(crate) fn name(&self, device: &Device, byte: usize) -> Option<fasm_device::NameUse> {
+    pub(crate) fn name(&self, device: &Device, byte: usize) -> Option<fasm_elaborate::NameUse> {
         let byte = self.difference.to_old(byte)?;
         name_at(self.program, device, FileId::MAIN, byte as u32)
     }

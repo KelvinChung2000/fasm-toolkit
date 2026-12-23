@@ -1,6 +1,7 @@
 use fasm::language::parse_expression;
-use fasm_device::Hdl::{self, Verilog, Vhdl};
-use fasm_device::{DesignError, stub};
+use fasm_assemble::Hdl::{self, Verilog, Vhdl};
+use fasm_assemble::stub;
+use fasm_elaborate::DesignError;
 use rstest::rstest;
 
 use crate::support::names::{COLUMN, Names, ROW, codes};

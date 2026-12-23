@@ -1,5 +1,7 @@
 use fasm::language::parse_expression;
-use fasm_device::{DesignError, Footprint, PinDirection, anchors, compile, footprint};
+use fasm_assemble::{Footprint, anchors, compile, footprint};
+use fasm_device::PinDirection;
+use fasm_elaborate::DesignError;
 use rstest::rstest;
 
 use crate::support::names::{COLUMN, Names, ROW, codes};

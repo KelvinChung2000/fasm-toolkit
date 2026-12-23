@@ -1,7 +1,9 @@
 use crate::files::Source;
 use fasm::language::LoadedProgram;
 use fasm::{FileId, Source as Syntax};
-use fasm_device::{DesignError, Device, Diagnostic, diagnose, evaluate};
+use fasm_assemble::diagnose;
+use fasm_device::Device;
+use fasm_elaborate::{DesignError, Diagnostic, evaluate};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
