@@ -135,15 +135,17 @@ impl Editor {
     fn ask_at(&mut self, name: &str, marked: &str, method: &str) -> Value {
         let (text, position) = cursor(marked);
         self.open(name, 1, &text);
-        let document = json!({ "uri": self.uri(name) });
-        let params = json!({ "textDocument": document, "position": position });
-        self.ask(method, params).unwrap()
+        self.ask_about(name, position, method)
     }
 
     /// Asks about the place of the `§` after a change of an open file to this text.
     fn ask_after_change(&mut self, name: &str, marked: &str, method: &str) -> Value {
         let (text, position) = cursor(marked);
         self.change(name, 2, json!([{ "text": text }]));
+        self.ask_about(name, position, method)
+    }
+
+    fn ask_about(&mut self, name: &str, position: Value, method: &str) -> Value {
         let document = json!({ "uri": self.uri(name) });
         let params = json!({ "textDocument": document, "position": position });
         self.ask(method, params).unwrap()
@@ -178,6 +180,13 @@ fn range(marked: &str) -> (String, Value) {
 fn codes(diagnostics: &[Value]) -> Vec<&str> {
     let codes = diagnostics.iter().map(|found| found["code"].as_str());
     codes.map(Option::unwrap).collect()
+}
+
+/// The labels of a completion. A place without one gives a null.
+fn labels(found: &Value) -> Vec<&str> {
+    let items = found["items"].as_array().map_or(&[][..], Vec::as_slice);
+    let labels = items.iter().map(|item| item["label"].as_str());
+    labels.map(Option::unwrap).collect()
 }
 
 #[rstest]
@@ -447,14 +456,14 @@ fn a_name_leads_to_its_definition(
 /// A word that no definition is for.
 #[rstest]
 #[case::library("loc§(MIX1")]
-#[case::tile("X = §TILE1")]
+#[case::tile("§TILE1")]
 #[case::pin("PAD1.Z§")]
 fn a_name_of_the_device_or_the_library_has_no_definition(
     #[values(COLUMN, ROW)] fabric: Names,
     #[case] marked: &str,
 ) {
     let mut editor = Editor::on(&fabric);
-    let marked = fabric.fill(&format!("{HEAD}x = {}", marked.replace("X = ", "")));
+    let marked = fabric.fill(&format!("{HEAD}x = {marked}"));
     let found = editor.ask_at("main.fasmpp", &marked, "textDocument/definition");
     assert_eq!(found, Value::Null);
     editor.stop();
@@ -571,7 +580,7 @@ fn hover_tells_the_type_and_the_value(
     "PIP `TILE/PAD_OUT -> TWIN0` has no features, because it is a permanent connection"
 )]
 #[case::version_1_site(
-    "inst \"m\" MIX at MIX_SIT§E {\n}\n",
+    "inst \"m\" MIX at §MIX_SITE {\n}\n",
     "Site `MIX_SITE` of type `MIX`, in tile `TILE` of type `KIND`"
 )]
 #[case::version_1_pip(
@@ -588,11 +597,7 @@ fn hover_tells_what_the_device_has(
         false => HEAD,
     };
     let mut editor = Editor::on(&fabric);
-    let marked = match marked.contains("MIX_SIT§E") {
-        true => fabric.fill(&marked.replace("MIX_SIT§E", "§MIX_SITE")),
-        false => fabric.fill(marked),
-    };
-    let marked = format!("{}{marked}", fabric.fill(head));
+    let marked = fabric.fill(&format!("{head}{marked}"));
     let found = editor.ask_at("main.fasmpp", &marked, "textDocument/hover");
     let value = found["contents"]["value"].as_str().unwrap();
     let expected = fabric.fill(expected);
@@ -651,9 +656,7 @@ fn completion_offers_what_fits(
     editor.diagnostics("main.fasmpp", Some(1));
     let marked = format!("{before}{}\n", fabric.fill(marked));
     let found = editor.ask_after_change("main.fasmpp", &marked, "textDocument/completion");
-    let items = found["items"].as_array().map_or(&[][..], Vec::as_slice);
-    let labels = items.iter().map(|item| item["label"].as_str().unwrap());
-    let mut labels = labels.collect::<Vec<_>>();
+    let mut labels = labels(&found);
     let expected = fabric.fill(expected);
     let names = match expected.strip_suffix(" ...") {
         Some(names) => {
@@ -678,14 +681,12 @@ fn completion_offers_what_fits(
 #[case::after_its_tile(ROW, "x = TILE2.§", "A `A.FF` M P")]
 fn completion_offers_the_bels(#[case] fabric: Names, #[case] marked: &str, #[case] expected: &str) {
     let mut editor = Editor::on(&fabric);
-    let marked = fabric.fill(&format!(
-        "{HEAD}{marked}
-"
-    ));
+    let marked = fabric.fill(&format!("{HEAD}{marked}\n"));
     let found = editor.ask_at("main.fasmpp", &marked, "textDocument/completion");
-    let items = found["items"].as_array().unwrap().iter();
-    let labels: Vec<_> = items.map(|item| item["label"].as_str().unwrap()).collect();
-    assert_eq!(labels, fabric.fill(expected).split(' ').collect::<Vec<_>>());
+    assert_eq!(
+        labels(&found),
+        fabric.fill(expected).split(' ').collect::<Vec<_>>()
+    );
     editor.stop();
 }
 
@@ -740,11 +741,8 @@ fn completion_knows_version_1(
     let mut editor = Editor::on(&fabric);
     let marked = fabric.fill(&format!("{HEAD_1}{marked}\n"));
     let found = editor.ask_at("main.fasmpp", &marked, "textDocument/completion");
-    let items = found["items"].as_array().map_or(&[][..], Vec::as_slice);
-    let labels = items.iter().map(|item| item["label"].as_str().unwrap());
-    let labels: Vec<_> = labels.collect();
     assert_eq!(
-        labels,
+        labels(&found),
         fabric.fill(expected).split_whitespace().collect::<Vec<_>>()
     );
     editor.stop();
