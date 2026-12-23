@@ -1,4 +1,4 @@
-use crate::convert::{Members, read_line};
+use crate::convert::{Members, read_line, tuple};
 use crate::design::DesignTypes;
 use crate::device::{DeviceTypes, PyDevice, UnknownNameError, device_error};
 use crate::{FasmSyntaxError, FasmValidationError, load_error};
@@ -43,29 +43,22 @@ fn design_error(py: Python<'_>, error: &DesignError) -> PyResult<PyErr> {
     let via_type = compiler.getattr(intern!(py, "Via"))?;
     let types = DeviceTypes::load(py)?;
     let designs = DesignTypes::load(py)?;
-    let diagnostics: Vec<_> = (error.diagnostics.iter())
-        .map(|found| {
-            let suggestions: Vec<_> = (found.fault.suggestions().iter())
-                .map(|name| types.pip_name(name))
-                .collect::<PyResult<_>>()?;
-            let suggestions = PyTuple::new(py, suggestions)?;
-            let message = found.fault.to_string();
-            let (file, via) = (found.location.as_ref())
-                .map(|location| (location.file.as_ref(), location.via.as_slice()))
-                .unwrap_or_default();
-            let via: Vec<_> = (via.iter())
-                .map(|via| via_type.call1((&via.call, via.line, &via.file)))
-                .collect::<PyResult<_>>()?;
-            let via = PyTuple::new(py, via)?;
-            let code = found.fault.code();
-            let version = designs.versions.member(py, found.fault.version());
-            diagnostic.call1((message, found.line(), code, suggestions, file, via, version))
-        })
-        .collect::<PyResult<_>>()?;
+    let diagnostics = tuple(py, &error.diagnostics, |found| {
+        let suggestions = found.fault.suggestions();
+        let suggestions = tuple(py, suggestions, |name| types.pip_name(name))?;
+        let message = found.fault.to_string();
+        let (file, via) = (found.location.as_ref())
+            .map(|location| (location.file.as_ref(), location.via.as_slice()))
+            .unwrap_or_default();
+        let via = tuple(py, via, |via| {
+            via_type.call1((&via.call, via.line, &via.file))
+        })?;
+        let code = found.fault.code();
+        let version = designs.versions.member(py, found.fault.version());
+        diagnostic.call1((message, found.line(), code, suggestions, file, via, version))
+    })?;
     let error = compiler.getattr(intern!(py, "DesignError"))?;
-    Ok(PyErr::from_value(
-        error.call1((PyTuple::new(py, diagnostics)?,))?,
-    ))
+    Ok(PyErr::from_value(error.call1((diagnostics,))?))
 }
 
 fn compiled(py: Python<'_>, design: &Design, device: &Device) -> PyResult<Vec<fasm::Line>> {
@@ -123,10 +116,7 @@ pub fn compile_design<'py>(
     let py = design.py();
     let types = DesignTypes::load(py)?;
     let lines = compiled(py, &types.read_design(design)?, &device.get().device)?;
-    let lines: Vec<_> = (lines.iter())
-        .map(|line| types.lines.line(py, line))
-        .collect::<PyResult<_>>()?;
-    PyTuple::new(py, lines)
+    tuple(py, &lines, |line| types.lines.line(py, line))
 }
 
 /// Compile a FASM++ file, whose header names a part, to FASM text.

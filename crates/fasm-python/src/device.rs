@@ -1,9 +1,8 @@
-use crate::convert::{Members, read_feature};
+use crate::convert::{LineTypes, Members, read_feature, tuple};
 use crate::design::DesignTypes;
 use fasm_device::{
     ChipDbError, Device, DeviceError, Footprint, LoadError, Lut, NodeId, PinDirection, PipId,
-    PipKind, PipName, SetFeature, Setting, SettingKind, SiteId, Target, TileId, Unsupported,
-    WireId,
+    PipKind, PipName, Setting, SettingKind, SiteId, Target, TileId, Unsupported, WireId,
 };
 use pyo3::intern;
 use pyo3::prelude::*;
@@ -104,23 +103,13 @@ impl<'py> DeviceTypes<'py> {
 
     pub fn footprint(&self, footprint: &Footprint) -> PyResult<Bound<'py, PyAny>> {
         let py = self.footprint.py();
-        let ports: Vec<_> = (footprint.ports.iter())
-            .map(|port| {
-                let direction = self.directions.member(py, port.direction);
-                (self.port_wire).call1((&port.name, port.wire.raw(), direction))
-            })
-            .collect::<PyResult<_>>()?;
+        let ports = tuple(py, &footprint.ports, |port| {
+            let direction = self.directions.member(py, port.direction);
+            (self.port_wire).call1((&port.name, port.wire.raw(), direction))
+        })?;
         let sites = PyTuple::new(py, footprint.sites.iter().map(|site| site.0))?;
         let pips = PyTuple::new(py, footprint.pips.iter().map(|pip| pip.raw()))?;
-        (self.footprint).call1((sites, pips, PyTuple::new(py, ports)?))
-    }
-
-    fn features(&self, features: &[SetFeature]) -> PyResult<Bound<'py, PyTuple>> {
-        let py = self.pip_name.py();
-        let features: Vec<_> = (features.iter())
-            .map(|feature| self.design.lines.set_feature(py, feature))
-            .collect::<PyResult<_>>()?;
-        PyTuple::new(py, features)
+        (self.footprint).call1((sites, pips, ports))
     }
 }
 
@@ -147,18 +136,17 @@ impl<'py, 'd> SiteRecords<'py, 'd> {
     fn lut(&self, lut: &Lut) -> PyResult<Bound<'py, PyAny>> {
         let py = self.module.py();
         let output_type = self.module.getattr(intern!(py, "LutOutput"))?;
-        let outputs = lut.outputs.iter().map(|output| {
+        let outputs = tuple(py, &lut.outputs, |output| {
             let fields = PyDict::new(py);
             fields.set_item(intern!(py, "name"), &output.name)?;
             fields.set_item(intern!(py, "inputs"), PyTuple::new(py, &output.inputs)?)?;
             fields.set_item(intern!(py, "first_bit"), output.first_bit)?;
             output_type.call((), Some(&fields))
-        });
-        let outputs: Vec<_> = outputs.collect::<PyResult<_>>()?;
+        })?;
         let fields = PyDict::new(py);
         fields.set_item(intern!(py, "name"), &lut.name)?;
         fields.set_item(intern!(py, "init"), self.feature(lut.init))?;
-        fields.set_item(intern!(py, "outputs"), PyTuple::new(py, outputs)?)?;
+        fields.set_item(intern!(py, "outputs"), outputs)?;
         self.module
             .getattr(intern!(py, "Lut"))?
             .call((), Some(&fields))
@@ -294,13 +282,10 @@ impl PyDevice {
     /// Return the site pins on ``node``.
     fn pins<'py>(&self, py: Python<'py>, node: u64) -> PyResult<Bound<'py, PyTuple>> {
         let types = DeviceTypes::load(py)?;
-        let pins: Vec<_> = (self.device.pins(node_id(node)).into_iter())
-            .map(|pin| {
-                let direction = types.directions.member(py, pin.direction);
-                (types.site_pin).call1((pin.site.0, pin.name, direction))
-            })
-            .collect::<PyResult<_>>()?;
-        PyTuple::new(py, pins)
+        tuple(py, self.device.pins(node_id(node)), |pin| {
+            let direction = types.directions.member(py, pin.direction);
+            (types.site_pin).call1((pin.site.0, pin.name, direction))
+        })
     }
 
     /// Return the constant that a tie-off site drives onto ``wire``, if any.
@@ -335,9 +320,7 @@ impl PyDevice {
     /// Return the LUTs of ``site``. A feature has its full name.
     fn luts<'py>(&self, py: Python<'py>, site: u32) -> PyResult<Bound<'py, PyTuple>> {
         let records = SiteRecords::load(py, &self.device, SiteId(site))?;
-        let luts = self.device.luts(SiteId(site)).iter();
-        let luts: Vec<_> = luts.map(|lut| records.lut(lut)).collect::<PyResult<_>>()?;
-        PyTuple::new(py, luts)
+        tuple(py, self.device.luts(SiteId(site)), |lut| records.lut(lut))
     }
 
     /// Return the LUT called ``name`` of ``site``. A feature has its full name.
@@ -350,11 +333,8 @@ impl PyDevice {
     /// Return the settings of ``site``. A feature has its full name.
     fn settings<'py>(&self, py: Python<'py>, site: u32) -> PyResult<Bound<'py, PyTuple>> {
         let records = SiteRecords::load(py, &self.device, SiteId(site))?;
-        let settings = self.device.settings(SiteId(site)).iter();
-        let settings: Vec<_> = settings
-            .map(|setting| records.setting(setting))
-            .collect::<PyResult<_>>()?;
-        PyTuple::new(py, settings)
+        let settings = self.device.settings(SiteId(site));
+        tuple(py, settings, |setting| records.setting(setting))
     }
 
     /// Return the setting called ``name`` of ``site``. A feature has its full name.
@@ -405,6 +385,8 @@ impl PyDevice {
     /// way whose features are not known.
     fn configuration<'py>(&self, py: Python<'py>, pip: u64) -> PyResult<Bound<'py, PyTuple>> {
         let features = self.device.configuration(PipId::from_raw(pip));
-        DeviceTypes::load(py)?.features(&features.map_err(unsupported_error)?)
+        let features = features.map_err(unsupported_error)?;
+        let types = LineTypes::load(py)?;
+        tuple(py, &features, |feature| types.set_feature(py, feature))
     }
 }

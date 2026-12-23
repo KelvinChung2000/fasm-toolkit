@@ -11,6 +11,15 @@ pub fn unexpected(source: &Bound<'_, PyAny>, wanted: &str) -> PyErr {
     PyTypeError::new_err(format!("{source:?} is not {wanted}"))
 }
 
+pub fn tuple<'py, T>(
+    py: Python<'py>,
+    items: impl IntoIterator<Item = T>,
+    convert: impl FnMut(T) -> PyResult<Bound<'py, PyAny>>,
+) -> PyResult<Bound<'py, PyTuple>> {
+    let items: Vec<_> = items.into_iter().map(convert).collect::<PyResult<_>>()?;
+    PyTuple::new(py, items)
+}
+
 /// The members of a Python enum, each with the Rust value for it.
 pub struct Members<T>(Vec<(T, Py<PyAny>)>);
 
@@ -102,13 +111,10 @@ impl LineTypes {
         py: Python<'py>,
         annotations: &[Annotation],
     ) -> PyResult<Bound<'py, PyTuple>> {
-        let annotations: Vec<_> = (annotations.iter())
-            .map(|annotation| {
-                let fields = (annotation.name(), annotation.escaped());
-                self.new_tuple.bind(py).call1((&self.annotation, fields))
-            })
-            .collect::<PyResult<_>>()?;
-        PyTuple::new(py, annotations)
+        tuple(py, annotations, |annotation| {
+            let fields = (annotation.name(), annotation.escaped());
+            self.new_tuple.bind(py).call1((&self.annotation, fields))
+        })
     }
 
     pub fn line<'py>(&self, py: Python<'py>, line: &Line) -> PyResult<Bound<'py, PyAny>> {

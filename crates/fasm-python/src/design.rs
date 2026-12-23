@@ -1,5 +1,5 @@
 use crate::FasmValidationError;
-use crate::convert::{LineTypes, Members, read_annotations, read_line, unexpected};
+use crate::convert::{LineTypes, Members, read_annotations, read_line, tuple, unexpected};
 use fasm::{
     Call, CallId, Constant, Design, Expression, FileId, Header, Hop, Instance, InstanceStatement,
     Item, LineStatement, Link, Lut, Net, NetStatement, NetStatementKind, Number, Pin, PipName,
@@ -119,21 +119,12 @@ impl<'py> DesignTypes<'py> {
         })
     }
 
-    fn tuple<T>(
-        &self,
-        parts: &[T],
-        convert: impl Fn(&T) -> PyResult<Bound<'py, PyAny>>,
-    ) -> PyResult<Bound<'py, PyTuple>> {
-        let parts: Vec<_> = parts.iter().map(convert).collect::<PyResult<_>>()?;
-        PyTuple::new(self.py, parts)
-    }
-
     pub fn design(&self, design: &Design) -> PyResult<Bound<'py, PyAny>> {
         let header = design.header.as_ref();
         let header = header.map(|header| self.header(header)).transpose()?;
-        let items = self.tuple(&design.items, |item| self.item(item))?;
+        let items = tuple(self.py, &design.items, |item| self.item(item))?;
         let files = PyTuple::new(self.py, &design.files)?;
-        let calls = self.tuple(&design.calls, |Call { text, span }| {
+        let calls = tuple(self.py, &design.calls, |Call { text, span }| {
             let (line, file, call) = place_of(span);
             self.call.call1((text, line, file, call))
         })?;
@@ -177,7 +168,7 @@ impl<'py> DesignTypes<'py> {
     }
 
     fn instance(&self, instance: &Instance) -> PyResult<Bound<'py, PyAny>> {
-        let statements = self.tuple(&instance.statements, |statement| match statement {
+        let statements = tuple(self.py, &instance.statements, |statement| match statement {
             InstanceStatement::Line(statement) => self.lines.line(self.py, &statement.line),
             InstanceStatement::Setting(setting) => self.setting(setting),
             InstanceStatement::Lut(lut) => {
@@ -254,7 +245,7 @@ impl<'py> DesignTypes<'py> {
     }
 
     fn net(&self, net: &Net) -> PyResult<Bound<'py, PyAny>> {
-        let statements = self.tuple(&net.statements, |statement| {
+        let statements = tuple(self.py, &net.statements, |statement| {
             let kind = (statement.kind.as_ref())
                 .map(|kind| self.net_statement_kind(kind))
                 .transpose()?;
@@ -287,7 +278,7 @@ impl<'py> DesignTypes<'py> {
                         self.constants.member(self.py, *constant).clone()
                     }
                 };
-                let hops = self.tuple(&route.hops, |Hop { link, step }| {
+                let hops = tuple(self.py, &route.hops, |Hop { link, step }| {
                     let step = match step {
                         Step::Pin(pin) => self.pin(pin)?,
                         Step::Wire { tile, wire } => self.wire_step.call1((tile, wire))?,

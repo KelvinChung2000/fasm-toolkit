@@ -6,7 +6,7 @@ mod design;
 mod device;
 mod tools;
 
-use convert::{LineTypes, read_annotation, read_feature, read_line};
+use convert::{LineTypes, read_annotation, read_feature, read_line, tuple};
 use design::DesignTypes;
 use fasm::{Line, LoadError, LoadFault, ParseError, Value, Version};
 use fasm_device::Fault;
@@ -46,11 +46,7 @@ fn load_error(error: LoadError) -> PyErr {
 fn parse<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyTuple>> {
     let lines = py.detach(|| fasm::parse(text)).map_err(parse_error)?;
     let types = LineTypes::load(py)?;
-    let lines: Vec<_> = lines
-        .iter()
-        .map(|line| types.line(py, line))
-        .collect::<PyResult<_>>()?;
-    PyTuple::new(py, lines)
+    tuple(py, &lines, |line| types.line(py, line))
 }
 
 /// Write one value, such as ``8'h2A``.
