@@ -3,6 +3,7 @@ use crate::fault::{Code, Location, located};
 use derive_more::Display;
 use fasm::language::BinaryOperator;
 use fasm::{ValidationError, WireName};
+use itertools::Itertools;
 use strum::IntoStaticStr;
 use thiserror::Error;
 
@@ -107,10 +108,7 @@ fn closest(similar: &Option<String>, otherwise: &str) -> String {
 }
 
 fn names(known: &[String], none: &str) -> String {
-    let quoted = |names: &[String]| {
-        let names: Vec<_> = names.iter().map(|name| format!("`{name}`")).collect();
-        names.join(", ")
-    };
+    let quoted = |names: &[String]| names.iter().map(|name| format!("`{name}`")).join(", ");
     match known {
         [] => none.to_owned(),
         [only] => format!("It has only `{only}`"),

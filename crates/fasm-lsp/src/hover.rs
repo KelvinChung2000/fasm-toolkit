@@ -4,6 +4,7 @@ use fasm_device::{
     Device, LIBRARY, NameMeaning, NameUse, NamedValue, PinDirection, PipId, PipKind, Setting,
     SettingKind, SiteId, Subject,
 };
+use itertools::Itertools;
 use ls_types::{Hover, HoverContents, MarkupContent, MarkupKind};
 use std::ops::Range;
 
@@ -29,8 +30,7 @@ fn pip_text(device: &Device, pip: PipId) -> String {
     if let Some(reason) = without_bits.filter(|_| features.is_empty()) {
         return format!("{name} has no features, because {reason}");
     }
-    let features: Vec<_> = features.iter().map(|feature| feature.to_string()).collect();
-    format!("{name}\n\n{}", code("fasm", &features.join("\n")))
+    format!("{name}\n\n{}", code("fasm", &features.iter().join("\n")))
 }
 
 fn site_text(device: &Device, site: SiteId) -> String {
@@ -78,8 +78,7 @@ fn bel_text(device: &Device, bel: SiteId) -> String {
         names_text("LUT outputs", outputs),
         names_text("Settings", settings),
     ];
-    let parts: Vec<_> = parts.into_iter().flatten().collect();
-    parts.join("\n\n")
+    parts.into_iter().flatten().join("\n\n")
 }
 
 /// The option as a design writes it, with quotes if it needs them.
@@ -94,10 +93,10 @@ pub(crate) fn setting_values(device: &Device, bel: SiteId, setting: &Setting) ->
             format!("a number of {} bits", device.feature_width(bel, *feature))
         }
         SettingKind::Options(options) => {
-            let options = options
+            let mut options = options
                 .iter()
                 .map(|(option, _)| format!("`{}`", option_text(option)));
-            options.collect::<Vec<_>>().join(", ")
+            options.join(", ")
         }
     }
 }
@@ -113,7 +112,7 @@ fn subject_text(device: &Device, subject: &Subject) -> Option<String> {
                 Some(format!("Tile `{name}` of type `{kind}`")),
                 names_text("Bels", bels),
             ];
-            Some(parts.into_iter().flatten().collect::<Vec<_>>().join("\n\n"))
+            Some(parts.into_iter().flatten().join("\n\n"))
         }
         Subject::Bel(bel) => Some(bel_text(device, *bel)),
         Subject::Pip(pip) => Some(pip_text(device, *pip)),
@@ -162,9 +161,9 @@ fn setting_text(device: &Device, meaning: &NameMeaning) -> Option<String> {
 /// `name: TYPE = VALUE`, or the first values if the name `written` has several.
 fn values_text(written: &str, values: &[&NamedValue], calls: usize) -> Option<String> {
     let first = values.first()?;
-    let mut kinds: Vec<_> = values.iter().map(|value| value.kind.as_str()).collect();
-    kinds.dedup();
-    let kinds = kinds.join(" | ");
+    let kinds = (values.iter().map(|value| value.kind.as_str()))
+        .dedup()
+        .join(" | ");
     if let [value] = values {
         let value = match value.text.is_empty() || value.text == value.name {
             true => format!("{}: {kinds}", value.name),
@@ -183,15 +182,11 @@ fn values_text(written: &str, values: &[&NamedValue], calls: usize) -> Option<St
         1 => " in 1 call".to_owned(),
         calls => format!(" in {calls} calls"),
     };
-    let mut texts: Vec<_> = values
-        .iter()
-        .map(|value| format!("`{}`", value.text))
-        .collect();
-    texts.dedup();
+    let texts = values.iter().map(|value| format!("`{}`", value.text));
     let typed = code("fasmpp", &format!("{name}: {kinds}"));
     Some(format!(
         "{typed}\n\nFirst values{calls}: {}",
-        texts.join(", ")
+        texts.dedup().join(", ")
     ))
 }
 
@@ -225,13 +220,8 @@ fn name_text(
     if let [value] = values[..] {
         parts.extend(subject_text(device, &value.subject));
     }
-    let settings = name
-        .meanings
-        .iter()
-        .filter_map(|meaning| setting_text(device, meaning));
-    let mut settings: Vec<_> = settings.collect();
-    settings.dedup();
-    parts.append(&mut settings);
+    let settings = (name.meanings.iter()).filter_map(|meaning| setting_text(device, meaning));
+    parts.extend(settings.dedup());
     (!parts.is_empty()).then(|| parts.join("\n\n"))
 }
 

@@ -3,6 +3,7 @@ use crate::evaluate::ProgramFault;
 use crate::repr::Repr;
 use derive_more::with_trait::Display;
 use fasm::{Call, Design, FileId, Pin, PipName, SettingValue, Span, WireName};
+use itertools::Itertools;
 use std::fmt::{self, Formatter};
 use std::ops::Range;
 use std::path::PathBuf;
@@ -92,8 +93,7 @@ fn served(parts: &[String]) -> String {
 }
 
 fn listed<T: Display>(parts: &[T]) -> String {
-    let parts: Vec<_> = parts.iter().map(ToString::to_string).collect();
-    parts.join(", ")
+    parts.iter().join(", ")
 }
 
 fn no_way(to: &str, drivers: &[PipName]) -> String {
@@ -107,10 +107,10 @@ fn no_way(to: &str, drivers: &[PipName]) -> String {
 fn paths(known: &[Through]) -> String {
     match known {
         [] => "It has no paths. Choose another Bel".to_owned(),
-        _ => {
-            let paths: Vec<_> = known.iter().map(|path| format!("`{path}`")).collect();
-            format!("Its paths are {}", listed(&paths))
-        }
+        _ => format!(
+            "Its paths are {}",
+            known.iter().map(|path| format!("`{path}`")).join(", ")
+        ),
     }
 }
 
@@ -155,10 +155,10 @@ pub struct Location {
 impl Display for Location {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         write_place(f, &self.file, self.line)?;
-        for (index, via) in self.via.iter().enumerate() {
-            write!(f, "{}{via}", if index == 0 { " (via " } else { ", " })?;
+        match self.via.as_slice() {
+            [] => Ok(()),
+            via => write!(f, " (via {})", listed(via)),
         }
-        f.write_str(if self.via.is_empty() { "" } else { ")" })
     }
 }
 
@@ -240,10 +240,9 @@ impl Display for TableEntry {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         write!(f, "entry {} of {}", self.index, self.output)?;
         let value = |place: usize| self.index >> place & 1;
-        let inputs: Vec<_> = (self.inputs.iter().enumerate())
-            .map(|(place, input)| format!("{input}={}", value(place)))
-            .collect();
-        write!(f, " ({})", inputs.join(", "))
+        let inputs = (self.inputs.iter().enumerate())
+            .map(|(place, input)| format!("{input}={}", value(place)));
+        write!(f, " ({})", inputs.format(", "))
     }
 }
 
@@ -533,13 +532,6 @@ impl Fault {
             _ => &[],
         }
     }
-
-    /// The statements for [`suggestions`](Self::suggestions).
-    fn missing_statements(&self) -> Vec<String> {
-        (self.suggestions().iter())
-            .map(|pip| format!("`{pip}`"))
-            .collect()
-    }
 }
 
 /// A fault and the place of the statement it is about. `location` is `None` when only a
@@ -565,9 +557,12 @@ impl Diagnostic {
 impl Display for Diagnostic {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.fault)?;
-        match self.fault.missing_statements().as_slice() {
+        match self.fault.suggestions() {
             [] => Ok(()),
-            pips => write!(f, ". To connect it, add {}", pips.join(" or ")),
+            pips => {
+                let mut statements = pips.iter().map(|pip| format!("`{pip}`"));
+                write!(f, ". To connect it, add {}", statements.join(" or "))
+            }
         }
     }
 }
@@ -580,16 +575,11 @@ pub struct DesignError {
 
 impl Display for DesignError {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        for (index, diagnostic) in self.diagnostics.iter().enumerate() {
-            if index > 0 {
-                f.write_str("\n")?;
-            }
-            match &diagnostic.location {
-                Some(location) => write!(f, "{location}: {diagnostic}")?,
-                None => write!(f, "{diagnostic}")?,
-            }
-        }
-        Ok(())
+        let mut lines = (self.diagnostics.iter()).map(|found| match &found.location {
+            Some(location) => format!("{location}: {found}"),
+            None => found.to_string(),
+        });
+        f.write_str(&lines.join("\n"))
     }
 }
 

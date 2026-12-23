@@ -1,5 +1,6 @@
 use crate::design::Number;
 use crate::model::{Address, Annotation, Line, SetFeature, Value, ValueFormat, escaped};
+use itertools::Itertools;
 use std::borrow::Borrow;
 use std::fmt::{self, Display, Formatter, Write};
 
@@ -78,13 +79,7 @@ impl Display for Annotation {
 
 /// `{ A, B }`, for one or more annotations.
 pub(crate) fn braced(annotations: &[Annotation]) -> impl Display {
-    fmt::from_fn(move |f| {
-        for (index, annotation) in annotations.iter().enumerate() {
-            let before = if index == 0 { "{ " } else { ", " };
-            write!(f, "{before}{annotation}")?;
-        }
-        f.write_str(" }")
-    })
+    fmt::from_fn(move |f| write!(f, "{{ {} }}", annotations.iter().format(", ")))
 }
 
 impl Display for Line {

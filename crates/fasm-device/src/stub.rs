@@ -2,6 +2,7 @@ use crate::macros::{places, ports};
 use crate::{DesignError, Device, Fault, PinDirection, hdl_words};
 use fasm::language::{Expression, LoadedProgram};
 use indexmap::IndexMap;
+use itertools::Itertools;
 use std::iter;
 
 /// A language that a stub can be in.
@@ -97,8 +98,8 @@ fn check_name(name: &str) -> Result<(), DesignError> {
 /// The name of the black box for a macro. `column<stage, 4>` gives `column_stage_4`.
 fn black_box_name(expression: &str) -> String {
     let is_other = |letter: char| !letter.is_ascii_alphanumeric() && letter != '_';
-    let parts = expression.split(is_other).filter(|part| !part.is_empty());
-    parts.collect::<Vec<_>>().join("_")
+    let mut parts = expression.split(is_other).filter(|part| !part.is_empty());
+    parts.join("_")
 }
 
 impl Hdl {

@@ -1,6 +1,7 @@
 use super::fault::{ProgramFault, closest_name};
 use super::values::{AnyOf, Kind, List, PARTS, Region, Value};
 use crate::{Device, Fault, SiteId, TileId};
+use itertools::Itertools;
 use std::fmt::{self, Display, Formatter};
 use std::rc::Rc;
 
@@ -45,10 +46,9 @@ impl Display for LibraryFunction {
 impl LibraryFunction {
     pub(super) fn parameter_list(&self) -> String {
         let parameters = self.parameters.iter();
-        let texts: Vec<_> = parameters
+        parameters
             .map(|LibraryParameter { name, kinds }| format!("{name}: {}", AnyOf(kinds)))
-            .collect();
-        texts.join(", ")
+            .join(", ")
     }
 
     pub(super) fn find(name: &str) -> Option<&'static Self> {

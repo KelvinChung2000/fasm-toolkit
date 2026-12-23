@@ -25,6 +25,7 @@ fasm-lsp = { path = "crates/fasm-lsp" }
 hashbrown = { version = "0.17.2", default-features = false }
 himbaechel-chipdb = { path = "crates/himbaechel-chipdb" }
 indexmap = "2.15.0"
+itertools = "0.16.0"
 ls-types = "0.0.6"
 lsp-server = "0.10.0"
 memmap2 = "0.9.11"

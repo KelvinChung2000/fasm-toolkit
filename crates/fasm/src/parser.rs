@@ -1,6 +1,7 @@
 use crate::design::{FileId, LineStatement, Number, Span};
 use crate::error::{ParseError, ValidationError};
 use crate::model::{Address, Annotation, Line, SetFeature, Value, ValueFormat, unescaped};
+use itertools::Itertools;
 use num_bigint::BigUint;
 use std::ops::Range;
 use winnow::ascii::{line_ending, space0};
@@ -309,7 +310,6 @@ pub(crate) fn syntax_error(
             StrContext::Expected(value) => Some(value.to_string()),
             _ => None,
         })
-        .collect::<Vec<_>>()
         .join(" or ");
     unexpected(start, rest, line, expected)
 }

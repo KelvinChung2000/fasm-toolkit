@@ -1,4 +1,5 @@
 use crate::error::ParseError;
+use itertools::Itertools;
 use std::fmt::{self, Display, Formatter};
 use std::io;
 use std::ops::Range;
@@ -51,10 +52,7 @@ pub struct ImportPlace {
 }
 
 fn chained(files: &[PathBuf]) -> String {
-    let files: Vec<_> = (files.iter())
-        .map(|file| file.display().to_string())
-        .collect();
-    files.join(" -> ")
+    files.iter().map(|file| file.display()).join(" -> ")
 }
 
 impl Display for LoadError {

@@ -8,6 +8,7 @@ use fasm::language::{
     Block, Entry, Expression, ExpressionKind, If, Item, LoadedProgram, Name, Postfix, Statement,
     Step, TextRange,
 };
+use itertools::Itertools;
 use rustc_hash::FxHashSet;
 
 /// The most different values of one name in an answer.
@@ -386,8 +387,7 @@ impl<'a> Evaluator<'a> {
         bel: SiteId,
         output: Option<(&Lut, &LutOutput)>,
     ) {
-        let names: Vec<_> = entry.name.iter().map(|name| name.value.as_str()).collect();
-        let name = names.join(".");
+        let name = entry.name.iter().map(|name| name.value.as_str()).join(".");
         let meaning = match output {
             Some((lut, output)) => NameMeaning::LutOutput {
                 bel,

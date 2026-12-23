@@ -3,10 +3,10 @@ use super::offset::Offset;
 use super::scopes::{Group, Scope};
 use crate::device::PinId;
 use crate::{Device, PipId, SiteId, TileId, WireId};
-use derive_more::with_trait::Display;
+use derive_more::Display;
 use fasm::language::{Function, Macro, Spelled, Type};
 use fasm::{Number, SettingValue};
-use std::fmt::{self, Formatter};
+use itertools::Itertools;
 use std::ops::{Range, RangeInclusive};
 use std::rc::Rc;
 
@@ -109,19 +109,9 @@ pub enum Kind {
 pub(super) const PARTS: &[Kind] = &[Kind::Bel, Kind::Wire, Kind::Pip];
 
 /// `Loc | Bel`, for types that a parameter of the library accepts.
+#[derive(Display)]
+#[display("{}", _0.iter().format(" | "))]
 pub(super) struct AnyOf(pub(super) &'static [Kind]);
-
-impl Display for AnyOf {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        for (index, kind) in self.0.iter().enumerate() {
-            if index > 0 {
-                f.write_str(" | ")?;
-            }
-            kind.fmt(f)?;
-        }
-        Ok(())
-    }
-}
 
 /// The depth of a value that has `parts`.
 pub(super) fn depth_of(parts: &[Value<'_>]) -> u32 {
@@ -282,11 +272,8 @@ impl<'a> Value<'a> {
 
 /// A list of the first of `texts`, which has `count` items in the program.
 fn list_text(count: usize, texts: impl Iterator<Item = String>) -> String {
-    let mut texts: Vec<_> = texts.take(MOST_ITEMS).collect();
-    if count > MOST_ITEMS {
-        texts.push(format!("... {count} items"));
-    }
-    format!("[{}]", texts.join(", "))
+    let more = (count > MOST_ITEMS).then(|| format!("... {count} items"));
+    format!("[{}]", texts.take(MOST_ITEMS).chain(more).join(", "))
 }
 
 impl<'a> MacroValue<'a> {
@@ -295,7 +282,7 @@ impl<'a> MacroValue<'a> {
         match self.generics.as_slice() {
             [] => name.to_string(),
             values => {
-                let values: Vec<_> = values.iter().map(|value| value.text(device)).collect();
+                let mut values = values.iter().map(|value| value.text(device));
                 format!("{name}<{}>", values.join(", "))
             }
         }

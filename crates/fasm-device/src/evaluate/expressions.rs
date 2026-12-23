@@ -10,6 +10,7 @@ use fasm::language::{
     Argument, Block, Expression, ExpressionKind, Function, Located, Name, NonEmpty, Parameter,
     Postfix, Spelled, Step, TextRange,
 };
+use itertools::Itertools;
 use std::rc::Rc;
 
 /// A value for a parameter and its place in the text.
@@ -30,10 +31,9 @@ pub(super) fn with_article(kind: &str) -> String {
 }
 
 fn parameter_list<'p>(parameters: impl Iterator<Item = &'p Parameter>) -> String {
-    let texts: Vec<_> = parameters
+    parameters
         .map(|Parameter { name, kind }| format!("{}: {}", name.value, kind.value))
-        .collect();
-    texts.join(", ")
+        .join(", ")
 }
 
 /// The part of `postfix` before its step `count`, for a fault.
