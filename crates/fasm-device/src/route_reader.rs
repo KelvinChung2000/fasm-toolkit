@@ -1,4 +1,7 @@
-use crate::{Constant, Device, PipId, WireId};
+use crate::fault::pin_text;
+use crate::placement::Placement;
+use crate::{Constant, Device, DeviceError, Fault, PipId, WireId};
+use fasm::{Route, RouteStart, Step, Version};
 
 /// Where a route is before its next step.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,6 +48,92 @@ impl Hop {
             Self::Wire(wire) | Self::Pin(wire) => wire,
             Self::Through(pip) => device.endpoints(pip).0,
         }
+    }
+}
+
+const CHECKED: &str = "the names of a route without faults are known";
+
+pub(crate) fn wire(device: &Device, tile: &str, wire: &str) -> Result<WireId, DeviceError> {
+    device.wire(device.tile(tile)?, wire)
+}
+
+/// The step of a route with its names found in the device. A wire step moves `tile`.
+pub(crate) fn read_hop<'a>(
+    device: &Device,
+    placement: &Placement<'_>,
+    step: &'a Step,
+    tile: &mut Option<&'a str>,
+) -> Result<Hop, Box<Fault>> {
+    Ok(match step {
+        Step::Pin(pin) => Hop::Pin(placement.pin(pin, device)?),
+        Step::Wire { tile: named, wire } => {
+            *tile = named.as_deref().or(*tile);
+            let Some(tile) = *tile else {
+                return Err(Fault::StepWithoutTile { wire: wire.clone() }.into());
+            };
+            Hop::Wire(self::wire(device, tile, wire)?)
+        }
+        Step::Through { site, entry, exit } => {
+            let site = device.site(site)?;
+            let from = device.pin(site, entry)?;
+            let to = device.pin(site, exit)?;
+            let pip =
+                (device.pip(from, to).ok()).filter(|&pip| device.site_through(pip) == Some(site));
+            Hop::Through(pip.ok_or_else(|| Fault::NoPathThrough {
+                through: crate::Through {
+                    site: device.site_name(site).to_owned(),
+                    entry: entry.clone(),
+                    exit: exit.clone(),
+                },
+                known: device.paths_through(site),
+            })?)
+        }
+    })
+}
+
+/// The wires where a route is before and after each of its hops, or the constant at its start.
+/// The route has no faults.
+pub(crate) fn way_points(
+    device: &Device,
+    placement: &Placement<'_>,
+    route: &Route,
+) -> (Position, Vec<Hop>) {
+    let start = match &route.start {
+        RouteStart::Pin(pin) => Position::Wire(placement.pin(pin, device).expect(CHECKED)),
+        RouteStart::Constant(constant) => Position::Constant(*constant),
+        RouteStart::Wire(name) => {
+            Position::Wire(wire(device, &name.tile, &name.wire).expect(CHECKED))
+        }
+    };
+    let mut tile = route.start.tile();
+    let hops = (route.hops.iter())
+        .map(|hop| read_hop(device, placement, &hop.step, &mut tile).expect(CHECKED));
+    (start, hops.collect())
+}
+
+/// The names of the start of a route, for a fault.
+pub(crate) fn start_name(start: &RouteStart) -> String {
+    match start {
+        RouteStart::Pin(pin) => pin_text(pin, Version::V2),
+        RouteStart::Wire(wire) => wire.to_string(),
+        RouteStart::Constant(constant) => constant.to_string(),
+    }
+}
+
+/// The names of a step, for a fault.
+pub(crate) fn step_name(step: &Step, tile: Option<&str>) -> String {
+    match step {
+        Step::Pin(pin) => pin_text(pin, Version::V2),
+        Step::Wire { wire, .. } => format!("{}/{wire}", tile.unwrap_or_default()),
+        Step::Through { site, entry, .. } => format!("{site}.{entry}"),
+    }
+}
+
+/// The names of a step as the start of the next one, for a fault.
+pub(crate) fn exit_name(step: &Step, tile: Option<&str>) -> String {
+    match step {
+        Step::Through { site, exit, .. } => format!("{site}.{exit}"),
+        step => step_name(step, tile),
     }
 }
 

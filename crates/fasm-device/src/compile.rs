@@ -2,10 +2,10 @@ use crate::bits::Bits;
 use crate::device::FeatureId;
 use crate::fault::{Code, Faults, Sources, settled, settled_but_open};
 use crate::flat::{
-    Annotations, Driver, FlatItem, FlatNet, HighInput, InstancePart, Placed, Placement, StartWire,
-    flatten,
+    Annotations, Driver, FlatItem, FlatNet, HighInput, InstancePart, StartWire, flatten,
 };
 use crate::occupancy::Occupancy;
+use crate::placement::{Placed, Placement};
 use crate::prepare::prepared;
 use crate::prohibit::Prohibited;
 use crate::words::{Claim, Words};

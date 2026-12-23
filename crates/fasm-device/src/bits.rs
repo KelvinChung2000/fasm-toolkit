@@ -1,6 +1,6 @@
 use crate::device::FeatureId;
 use crate::fault::Sources;
-use crate::flat::Placed;
+use crate::placement::Placed;
 use crate::{Device, Fault, PipId};
 use num_bigint::BigUint;
 use rustc_hash::FxHashMap;

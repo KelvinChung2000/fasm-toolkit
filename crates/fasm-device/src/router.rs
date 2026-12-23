@@ -1,8 +1,9 @@
 use crate::bits::{Bits, pip_bits};
 use crate::compile::{Arc, Checked, RoutedNet};
 use crate::fault::Sources;
-use crate::flat::{Driver, Placed, Placement, way_points};
-use crate::route_reader::{Hop, Position};
+use crate::flat::Driver;
+use crate::placement::{Placed, Placement};
+use crate::route_reader::{Hop, Position, way_points};
 use crate::search::{Search, Space};
 use crate::{Constant, Device, NodeId, Obstacle, Occupancy, PipId, PipKind, WireDriver, WireId};
 use fasm::{Link, Route, Version};

@@ -1,6 +1,7 @@
 use crate::compile::{Checked, RoutedNet, check};
 use crate::device::FeatureId;
-use crate::flat::{Driver, Placement, same_value};
+use crate::flat::{Driver, same_value};
+use crate::placement::Placement;
 use crate::prepare::prepared;
 use crate::route_writer::routes;
 use crate::{DesignError, Device, Fault, SettingKind, SiteId};

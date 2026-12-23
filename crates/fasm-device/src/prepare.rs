@@ -1,5 +1,5 @@
 use crate::fault::{Faults, Sources, settled};
-use crate::flat::Placement;
+use crate::placement::Placement;
 use crate::{DesignError, Device, Fault};
 use fasm::{
     Design, Hop, Item, Link, Net, NetStatement, NetStatementKind, Pin, Route, RouteStart, Step,

@@ -1,5 +1,6 @@
 use crate::compile::RoutedNet;
-use crate::flat::{Driver, Placed, Placement};
+use crate::flat::Driver;
+use crate::placement::{Placed, Placement};
 use crate::route_reader::{Hop, Position, read_step};
 use crate::{Device, NodeId, PipId, PipKind, WireId};
 use fasm::{Link, Pin, Route, RouteStart, Step, is_name};
