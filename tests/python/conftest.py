@@ -8,8 +8,9 @@ import pytest
 
 from fasm_toolkit import Design, Device, load_design
 
-DATA_DIR = Path(__file__).parent / "data"
-EXAMPLES_DIR = Path(__file__).parent.parent / "examples"
+ROOT = Path(__file__).parents[2]
+DATA_DIR = ROOT / "tests" / "data"
+EXAMPLES_DIR = ROOT / "examples"
 EXAMPLES = ["blank.fasm", "comment.fasm", "feature_only.fasm", "many.fasm"]
 
 

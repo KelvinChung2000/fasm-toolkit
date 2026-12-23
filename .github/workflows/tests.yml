@@ -50,7 +50,7 @@ jobs:
           uv venv "$RUNNER_TEMP/fasm"
           uv pip install -p "$RUNNER_TEMP/fasm" "fasm @ git+https://github.com/chipsalliance/fasm@ffafe821bae68637fe46e36bcfd2a01b97cdf6f2"
       - name: Compare with the reference fasm package
-        run: FASM_REFERENCE_PYTHON="$RUNNER_TEMP/fasm/bin/python" uv run pytest tests/test_parity.py
+        run: FASM_REFERENCE_PYTHON="$RUNNER_TEMP/fasm/bin/python" uv run pytest tests/python/test_parity.py
 
   pre-commit:
     runs-on: ubuntu-latest

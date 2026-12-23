@@ -838,7 +838,11 @@ With Nix, `nix develop` opens a shell with the dependencies, the Rust toolchain,
 `maturin`, `pytest`, `ruff` and `ty`. Run `maturin develop` in a virtual
 environment there to build the native module. `nix flake check` builds the package and runs the test suite.
 
-The parity tests in `tests/test_parity.py` compare output against a reference
+All tests are in `tests`. `tests/python` has the tests of the Python package, `tests/rust`
+is a crate with the tests of all Rust crates and `tests/data` has the files that both read.
+`cargo test -p fasm-tests device::` runs the tests of one crate.
+
+The parity tests in `tests/python/test_parity.py` compare output against a reference
 `fasm` checkout in a sibling `../fasm` directory and are skipped when it is not
 present.
 
@@ -851,11 +855,11 @@ as the second file. After a change there, write the files again:
 cargo run -p fasm-tests
 ```
 
-`tests/test_openxc7_designs.py` compares output on 13 real designs with digests
+`tests/python/test_openxc7_designs.py` compares output on 13 real designs with digests
 recorded from the `fasm` package, so it needs no checkout. It takes about 70 s and
-1.5 GB of memory. To skip it, pass `--ignore tests/test_openxc7_designs.py`.
+1.5 GB of memory. To skip it, pass `--ignore tests/python/test_openxc7_designs.py`.
 
-`tests/test_fabulous_design.py` lifts and compiles a counter on the demo fabric of
+`tests/python/test_fabulous_design.py` lifts and compiles a counter on the demo fabric of
 [FABulous](https://github.com/FPGA-Research/FABulous). Its files are in
 `tests/data/fabulous`, with the licence of FABulous.
 

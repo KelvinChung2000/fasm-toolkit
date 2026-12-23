@@ -46,11 +46,12 @@ features = ["pyo3/extension-module"]
 include = [
     { path = "CHANGELOG.md", format = "sdist" },
     { path = "examples/**/*", format = "sdist" },
-    { path = "tests/**/*", format = "sdist" },
+    { path = "tests/data/**/*", format = "sdist" },
+    { path = "tests/python/**/*", format = "sdist" },
 ]
 exclude = [
     { path = "tests/data/openxc7/**/*", format = "sdist" },
-    { path = "tests/test_openxc7_designs.py", format = "sdist" },
+    { path = "tests/python/test_openxc7_designs.py", format = "sdist" },
     { path = "**/__pycache__/**/*", format = "sdist" },
 ]
 
@@ -73,7 +74,7 @@ dev = [
 ]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests/python"]
 addopts = "-ra"
 
 [tool.ty.environment]

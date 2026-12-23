@@ -5,14 +5,12 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from conftest import EXAMPLES, example
+from conftest import EXAMPLES, ROOT, example
 
 import fasm_toolkit.old_fasm as fasm
 from fasm_toolkit import parse_file
 
-_SIBLING_PYTHON = (
-    Path(__file__).resolve().parents[2] / "fasm" / ".venv" / "bin" / "python"
-)
+_SIBLING_PYTHON = ROOT.parent / "fasm" / ".venv" / "bin" / "python"
 _REQUIRED_PYTHON = os.environ.get("FASM_REFERENCE_PYTHON")
 _ORIGINAL_PYTHON = Path(_REQUIRED_PYTHON) if _REQUIRED_PYTHON else _SIBLING_PYTHON
 

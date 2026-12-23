@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
+from conftest import DATA_DIR
 
 Json = dict[str, object]
 
@@ -65,7 +66,7 @@ def test_process_reports_a_fault_and_stops(
         "version": 1,
         "text": text,
     }
-    chipdb = Path(__file__).parent / "data" / database
+    chipdb = DATA_DIR / database
     with serve("--chipdb", str(chipdb)) as server:
         server.initialize()
         params = {"textDocument": document}
