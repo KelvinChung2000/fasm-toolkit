@@ -17,7 +17,7 @@ repository = "https://github.com/KelvinChung2000/fasm-toolkit"
 fasm = { package = "fasm-toolkit", path = "crates/fasm" }
 fasm-pyo3 = { path = "crates/fasm-pyo3" }
 itertools = "0.16.0"
-num-bigint = "0.4.6"
+num-bigint = "0.5.1"
 pyo3 = { version = "0.30.1", features = ["abi3-py311", "num-bigint"] }
 rstest = "0.29.1"
 thiserror = "2.0.18"
