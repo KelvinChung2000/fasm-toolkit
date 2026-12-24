@@ -698,6 +698,11 @@ Path("chipdb.bin").write_bytes(add_fasm_names(chip_data, names=names))
 
 Every PIP of a tile type and every tile of the grid must have an entry. A PIP inside a
 site has no FASM name, so its entry is `None`.
+
+The bits of a `Feature` tell which features exclude each other: two features of a tile that need
+different values for one bit cannot both be on. The number of a `Bit` is any number that is unique
+within the tile type. It is not a place in the bitstream, which the bitstream specification gives.
+
 A `Site` lists its LUTs with the pins that each output reads, and its settings. A setting is
 a number (`Word`) or a choice of options, where each option sets some features.
 `site_settings(prefix, features)` makes the settings of a site from its features.
