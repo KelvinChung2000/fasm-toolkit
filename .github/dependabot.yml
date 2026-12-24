@@ -19,6 +19,9 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    ignore:
+      - dependency-name: num-bigint
+        versions: [">=0.5"]
     commit-message:
       prefix: chore
       include: scope
