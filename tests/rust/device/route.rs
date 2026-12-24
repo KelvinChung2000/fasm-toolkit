@@ -1,5 +1,5 @@
-use fasm_assemble::{RouteSearch, Unroutable, occupy};
-use fasm_device::Device;
+use fasm_assemble::{Unroutable, occupy};
+use fasm_device::{Device, NodeId, PipId, RouteSearch, SearchError, WholeDevice};
 use fasm_elaborate::DesignError;
 use fasmpp::{Design, Item, NetStatementKind, Step};
 use himbaechel_chipdb::chipdb::FormatVersion;
@@ -7,6 +7,19 @@ use rstest::rstest;
 
 use crate::support::devices::{device, source_first_device};
 use crate::support::names::TWO_TILE;
+
+fn node(device: &Device, (tile, wire): (&str, &str)) -> NodeId {
+    device.node(device.wire(device.tile(tile).unwrap(), wire).unwrap())
+}
+
+fn names(device: &Device, routes: impl Iterator<Item = Vec<PipId>>) -> Vec<Vec<String>> {
+    let name = |pip| device.pip_name(pip).to_string();
+    let mut routes: Vec<Vec<String>> = routes
+        .map(|route| route.into_iter().map(name).collect())
+        .collect();
+    routes.sort();
+    routes
+}
 
 const NET: &str = "a = SLICE_X2Y0 {}\nb = SLICE_X3Y0 {}\nq = a.AQ -> INT_X0Y0/B\n";
 const BUFFER: &str = "buffer = BUFHCE_X1Y13 {}\n";
@@ -17,20 +30,9 @@ fn routes(
     (source, sink): ((&str, &str), (&str, &str)),
     max_pips: usize,
 ) -> Result<Vec<Vec<String>>, Unroutable> {
-    let node = |(tile, wire)| device.node(device.wire(device.tile(tile).unwrap(), wire).unwrap());
     let occupancy = occupy(design, device).unwrap();
-    let search = RouteSearch::new(node(source), node(sink), &occupancy, max_pips)?;
-    let mut routes: Vec<Vec<String>> = search
-        .routes()
-        .map(|route| {
-            route
-                .into_iter()
-                .map(|pip| device.pip_name(pip).to_string())
-                .collect()
-        })
-        .collect();
-    routes.sort();
-    Ok(routes)
+    let search = occupancy.search(node(device, source), node(device, sink), max_pips)?;
+    Ok(names(device, search.routes()))
 }
 
 fn in_int<'n>((source, sink): (&'n str, &'n str)) -> ((&'n str, &'n str), (&'n str, &'n str)) {
@@ -60,6 +62,28 @@ fn routes_with_the_fewest_pips(
         routes(&device, &design, in_int(ends), 10).unwrap(),
         expected
     );
+}
+
+#[rstest]
+#[case::found("SPINE", 3, Ok(vec![vec!["INT_X0Y0/LUT_OUT -> CLK_IN", "INT_X0Y0/CLK_IN -> CLK_OUT", "INT_X0Y0/CLK_OUT -> SPINE"]]))]
+#[case::too_long("SPINE", 2, Err(SearchError::TooLong { max_pips: 2 }))]
+#[case::the_same_node("LUT_OUT", 3, Err(SearchError::AlreadyReached))]
+fn whole_device_is_searched_without_a_design(
+    #[values(device(FormatVersion::V6), device(FormatVersion::V9))] device: Device,
+    #[case] sink: &str,
+    #[case] max_pips: usize,
+    #[case] expected: Result<Vec<Vec<&str>>, SearchError>,
+) {
+    let [source, sink] = ["LUT_OUT", sink].map(|wire| node(&device, ("INT_X0Y0", wire)));
+    let search = RouteSearch::new(WholeDevice(&device), &[source], sink, max_pips);
+    let found = search.map(|search| names(&device, search.routes()));
+    let expected = expected.map(|routes| {
+        let routes = routes.into_iter();
+        routes
+            .map(|route| route.into_iter().map(String::from).collect())
+            .collect()
+    });
+    assert_eq!(found, expected);
 }
 
 #[rstest]
@@ -99,7 +123,7 @@ fn pip_that_needs_other_tiles_is_not_searched(
         10,
     )
     .unwrap_err();
-    assert_eq!(fault, Unroutable::TooLong { max_pips: 10 });
+    assert_eq!(fault, SearchError::TooLong { max_pips: 10 }.into());
 }
 
 #[rstest]

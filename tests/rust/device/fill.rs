@@ -1,4 +1,4 @@
-use fasm_assemble::{RouteOptions, RouteSearch, compile, occupy, route};
+use fasm_assemble::{RouteOptions, compile, occupy, route};
 use fasm_elaborate::DesignError;
 use fasmpp::{Design, Item, NetStatement, NetStatementKind, Pin};
 use rstest::rstest;
@@ -152,7 +152,7 @@ fn filled_gap_has_the_pips_that_a_search_finds(
     };
     let empty = occupy(&fabric.design(""), &device).unwrap();
     let from = node(&fabric.fill("TILE1/PAD_OUT"));
-    let search = RouteSearch::new(from, node(&to), &empty, 20).unwrap();
+    let search = empty.search(from, node(&to), 20).unwrap();
     let pips = search.routes().next().unwrap().into_iter().skip(1);
     let mut lines: Vec<_> = (pips.map(|pip| device.pip_name(pip)))
         .map(|pip| format!("{}.{}.{}", pip.tile, pip.destination, pip.source))

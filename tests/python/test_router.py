@@ -111,6 +111,15 @@ def test_pip_that_needs_other_tiles_is_not_searched(source_first: Device) -> Non
         )
 
 
+def test_device_search_needs_no_design(device: Device) -> None:
+    source, sink = _node(device, "LUT_OUT"), _node(device, "SPINE")
+    routes = device.find_routes(source=source, sink=sink, max_pips=10)
+    names = [[str(device.pip_name(pip)) for pip in route] for route in routes]
+    assert names == [_THROUGH_BUFFER]
+    with pytest.raises(UnroutableError, match="has 2 PIPs or fewer"):
+        device.find_routes(source=source, sink=sink, max_pips=2)
+
+
 def test_design_with_a_wrong_name_is_not_searched(
     device: Device, source_first: Device, tmp_path: Path
 ) -> None:

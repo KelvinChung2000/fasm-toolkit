@@ -4,18 +4,20 @@ use fasm::{Address, SetFeature};
 use fasm_assemble::Footprint;
 use fasm_device::{
     ChipDbError, Device, DeviceError, FeatureBits, LoadError, Lut, NodeId, PinDirection, PipId,
-    PipKind, Setting, SettingKind, SiteId, Target, TileId, Unsupported, WireId,
+    PipKind, RouteSearch, SearchSpace, Setting, SettingKind, SiteId, Target, TileId, Unsupported,
+    WholeDevice, WireId,
 };
 use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyTuple};
 use std::io;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 pyo3::import_exception!(fasm_toolkit.errors, DeviceDatabaseError);
 pyo3::import_exception!(fasm_toolkit.errors, UnknownNameError);
 pyo3::import_exception!(fasm_toolkit.errors, UndocumentedPipError);
+pyo3::import_exception!(fasm_toolkit.errors, UnroutableError);
 pyo3::import_exception!(fasm_toolkit.errors, UnsupportedSiteError);
 
 pub fn device_error(error: DeviceError) -> PyErr {
@@ -184,6 +186,35 @@ pub struct PyDevice {
 
 fn raw_pips(py: Python<'_>, pips: Vec<PipId>) -> PyResult<Bound<'_, PyTuple>> {
     PyTuple::new(py, pips.into_iter().map(PipId::raw))
+}
+
+/// The routes with the fewest PIPs, found one at a time.
+#[pyclass(frozen, module = "fasm_toolkit._native", name = "Routes")]
+pub struct PyRoutes(Mutex<Box<dyn Iterator<Item = Vec<PipId>> + Send>>);
+
+impl PyRoutes {
+    pub fn new(
+        space: impl SearchSpace + Send + 'static,
+        start: &[NodeId],
+        sink: NodeId,
+        max_pips: usize,
+    ) -> PyResult<Self> {
+        let search = RouteSearch::new(space, start, sink, max_pips);
+        let search = search.map_err(|error| UnroutableError::new_err(error.to_string()))?;
+        Ok(Self(Mutex::new(Box::new(search.routes()))))
+    }
+}
+
+#[pymethods]
+impl PyRoutes {
+    fn __iter__(slf: Py<Self>) -> Py<Self> {
+        slf
+    }
+
+    fn __next__<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyTuple>>> {
+        let route = py.detach(|| self.0.lock().expect("no route search panicked").next());
+        route.map(|route| raw_pips(py, route)).transpose()
+    }
 }
 
 pub fn node_id(raw: u64) -> NodeId {
@@ -377,6 +408,16 @@ impl PyDevice {
     /// because it also needs features in other tiles.
     fn needs_other_tiles(&self, pip: u64) -> bool {
         self.device.needs_other_tiles(PipId::from_raw(pip))
+    }
+
+    /// Yield every route with the fewest PIPs from ``source`` to ``sink``, on an empty
+    /// device. PIPs that need features in other tiles are left out.
+    ///
+    /// Raises :class:`~fasm_toolkit.UnroutableError` if no route has ``max_pips`` or fewer.
+    #[pyo3(signature = (*, source, sink, max_pips))]
+    fn find_routes(&self, source: u64, sink: u64, max_pips: usize) -> PyResult<PyRoutes> {
+        let device = WholeDevice(Arc::clone(&self.device));
+        PyRoutes::new(device, &[node_id(source)], node_id(sink), max_pips)
     }
 
     /// Return the features that switch ``pip`` on. One that names ``pip`` comes first.

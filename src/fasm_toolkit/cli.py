@@ -17,7 +17,6 @@ from fasm_toolkit._native import Device, compile_file, format_text, serve_editor
 from fasm_toolkit.compiler import (
     DesignError,
     Diagnostic,
-    Occupancy,
     occupy,
     route_design,
 )
@@ -407,19 +406,20 @@ def route(
     """
     with _exit_on_fasm_error():
         device = Device.open(chipdb)
-        if design is None:
-            occupancy = Occupancy(device)
-        else:
-            occupancy = occupy(load_design(design, device=device), device=device)
+        flat = None if design is None else load_design(design, device=device)
         source = _pin_node(
             device, site=source_site, pin=source_pin, direction=PinDirection.OUTPUT
         )
         sink = _pin_node(
             device, site=sink_site, pin=sink_pin, direction=PinDirection.INPUT
         )
-        routes = find_routes(
-            source=source, sink=sink, occupancy=occupancy, max_pips=max_pips
-        )
+        if flat is None:
+            routes = device.find_routes(source=source, sink=sink, max_pips=max_pips)
+        else:
+            occupancy = occupy(flat, device=device)
+            routes = find_routes(
+                source=source, sink=sink, occupancy=occupancy, max_pips=max_pips
+            )
         for number, pips in enumerate(islice(routes, count), start=1):
             typer.echo(f"# route {number}, {len(pips)} PIP(s)")
             _print_pips(device, pips)

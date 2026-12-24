@@ -1,12 +1,12 @@
 use crate::convert::{Members, read_line, tuple};
 use crate::design::DesignTypes;
-use crate::device::{DeviceTypes, PyDevice, UnknownNameError, device_error, node_id};
+use crate::device::{DeviceTypes, PyDevice, PyRoutes, UnknownNameError, device_error, node_id};
 use crate::{FasmSyntaxError, FasmValidationError, load_error};
 use fasm_assemble::{
-    Hdl, LiftError, LiftWarning, Occupancy, RouteOptions, RouteSearch, Unroutable, anchors,
-    compile, footprint, lift, occupy, route, stub,
+    Hdl, LiftError, LiftWarning, Occupancy, RouteOptions, anchors, compile, footprint, lift,
+    occupy, route, stub,
 };
-use fasm_device::{Device, PipId, SiteId};
+use fasm_device::{Device, PipId, SearchSpace, SiteId};
 use fasm_elaborate::{DesignError, ReadError, Renamed, load_design, write_design};
 use fasmpp::Design;
 use fasmpp::language::{Expression, LoadedProgram, parse_expression};
@@ -15,7 +15,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyTuple};
 use self_cell::self_cell;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 pyo3::import_exception!(fasm_toolkit.errors, LanguageServerError);
 pyo3::import_exception!(fasm_toolkit.errors, UnroutableError);
@@ -28,15 +28,19 @@ self_cell!(
     }
 );
 
-type Routes<'a> = Mutex<Box<dyn Iterator<Item = Vec<PipId>> + Send + 'a>>;
+/// The parts of a device that a design does not use.
+#[derive(Clone)]
+struct FreeParts(Arc<OccupancyCell>);
 
-self_cell!(
-    struct RoutesCell {
-        owner: Arc<OccupancyCell>,
-        #[not_covariant]
-        dependent: Routes,
+impl SearchSpace for FreeParts {
+    fn device(&self) -> &Device {
+        self.0.borrow_owner()
     }
-);
+
+    fn is_free(&self, pip: PipId) -> bool {
+        self.0.borrow_dependent().is_free(pip)
+    }
+}
 
 fn design_error(py: Python<'_>, error: &DesignError) -> PyResult<PyErr> {
     let compiler = py.import(intern!(py, "fasm_toolkit.compiler"))?;
@@ -325,28 +329,6 @@ pub fn occupy_design(
     })
 }
 
-/// The routes with the fewest PIPs, found one at a time.
-#[pyclass(frozen, module = "fasm_toolkit._native", name = "Routes")]
-pub struct PyRoutes {
-    cell: RoutesCell,
-}
-
-#[pymethods]
-impl PyRoutes {
-    fn __iter__(slf: Py<Self>) -> Py<Self> {
-        slf
-    }
-
-    fn __next__<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyTuple>>> {
-        let route = self.cell.with_dependent(|_, routes| {
-            py.detach(|| routes.lock().expect("no route search panicked").next())
-        });
-        route
-            .map(|route| PyTuple::new(py, route.into_iter().map(PipId::raw)))
-            .transpose()
-    }
-}
-
 /// Search every route with the fewest PIPs from the net that ``source`` drives.
 #[pyfunction]
 #[pyo3(signature = (*, source, sink, occupancy, max_pips))]
@@ -357,13 +339,10 @@ pub fn find_routes(
     max_pips: usize,
 ) -> PyResult<PyRoutes> {
     let [source, sink] = [source, sink].map(node_id);
-    let cell = RoutesCell::try_new(occupancy.get().cell.clone(), |cell| {
-        let search = RouteSearch::new(source, sink, cell.borrow_dependent(), max_pips)?;
-        let routes: Box<dyn Iterator<Item = Vec<PipId>> + Send + '_> = Box::new(search.routes());
-        Ok::<_, Unroutable>(Mutex::new(routes))
-    });
-    let cell = cell.map_err(|unroutable| UnroutableError::new_err(unroutable.to_string()))?;
-    Ok(PyRoutes { cell })
+    let cell = &occupancy.get().cell;
+    let start = cell.borrow_dependent().route_start(source, sink);
+    let start = start.map_err(|error| UnroutableError::new_err(error.to_string()))?;
+    PyRoutes::new(FreeParts(Arc::clone(cell)), &start, sink, max_pips)
 }
 
 /// A design and the name and PIP count of each net without a driver.

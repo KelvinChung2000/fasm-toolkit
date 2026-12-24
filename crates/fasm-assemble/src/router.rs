@@ -4,8 +4,7 @@ use crate::compile::{Checked, RoutedNet, RoutedPip};
 use crate::flat::Driver;
 use crate::placement::{Placed, Placement};
 use crate::route_reader::{FoundStep, Position, way_points};
-use crate::search::{Search, Space};
-use fasm_device::{Constant, Device, NodeId, PipId, PipKind, WireId};
+use fasm_device::{Constant, Device, NodeId, PipId, RouteSearch, SearchSpace, WireId};
 use fasm_elaborate::fault::Sources;
 use fasm_elaborate::{Obstacle, WireDriver};
 use fasmpp::{Link, Route};
@@ -63,15 +62,11 @@ struct FreeParts<'p, 'a> {
 }
 
 /// Whether a search can take `pip` in an empty device.
-fn is_searched(pip: PipId, device: &Device) -> bool {
-    !device.needs_other_tiles(pip) && device.kind(pip) != PipKind::Undocumented
-}
-
 /// The node that every path to `node` goes through, if there is one.
 fn only_node_before(device: &Device, node: NodeId) -> Option<NodeId> {
     let pips = device.uphill(node);
     let mut sources = (pips.into_iter())
-        .filter(|&pip| is_searched(pip, device))
+        .filter(|&pip| device.is_searched(pip))
         .map(|pip| device.source_node(pip));
     let first = sources.next()?;
     sources.all(|source| source == first).then_some(first)
@@ -171,7 +166,7 @@ impl<'a> Router<'a> {
     /// Why `net` cannot have `pip`.
     fn obstacle(&self, pip: PipId, net: usize) -> Option<Obstacle> {
         let device = self.device;
-        if !is_searched(pip, device) {
+        if !device.is_searched(pip) {
             let pip = device.pip_name(pip);
             return Some(Obstacle::Unsearched { pip });
         }
@@ -365,8 +360,8 @@ impl FreeParts<'_, '_> {
                 is_bare: self.is_bare,
             };
             let is_constant = self.constant().is_some();
-            let search = Search::new(parts, start, is_constant, sink, usize::MAX)?;
-            search.paths().next()
+            let search = RouteSearch::with_tie_offs(parts, start, is_constant, sink, usize::MAX)?;
+            search.routes().next()
         };
         let mut found = vec![(take(&[]).ok_or(Unfilled::Blocked)?, Vec::new())];
         let mut open = BinaryHeap::from([Reverse((found[0].0.len(), 0))]);
@@ -415,15 +410,13 @@ impl FreeParts<'_, '_> {
     }
 }
 
-impl Space for FreeParts<'_, '_> {
+impl SearchSpace for FreeParts<'_, '_> {
     fn device(&self) -> &Device {
         self.router.device
     }
 
     fn is_free(&self, pip: PipId) -> bool {
-        is_searched(pip, self.router.device)
-            && !self.bans.contains(&pip)
-            && (self.is_bare || self.router.is_free(pip, self.gap.net))
+        !self.bans.contains(&pip) && (self.is_bare || self.router.is_free(pip, self.gap.net))
     }
 
     fn is_tied(&self, pip: PipId) -> bool {

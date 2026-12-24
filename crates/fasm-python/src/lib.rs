@@ -115,12 +115,12 @@ mod _native {
     #[pymodule_export]
     use super::chipdb::add_fasm_names;
     #[pymodule_export]
-    use super::device::PyDevice;
+    use super::device::{PyDevice, PyRoutes};
     #[pymodule_export]
     use super::tools::{
-        PyOccupancy, PyRoutes, compile_design, compile_file, find_anchors, find_footprint,
-        find_routes, lift_lines, load_flat_design, occupy_design, route_design, serve_editor,
-        write_flat_design, write_stub,
+        PyOccupancy, compile_design, compile_file, find_anchors, find_footprint, find_routes,
+        lift_lines, load_flat_design, occupy_design, route_design, serve_editor, write_flat_design,
+        write_stub,
     };
     #[pymodule_export]
     use super::{

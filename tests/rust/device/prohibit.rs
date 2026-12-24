@@ -1,4 +1,5 @@
-use fasm_assemble::{RouteSearch, Unroutable, compile, occupy};
+use fasm_assemble::{Unroutable, compile, occupy};
+use fasm_device::SearchError;
 use rstest::rstest;
 
 use crate::support::names::{COLUMN, Names, ROW, TWO_TILE, codes};
@@ -121,8 +122,8 @@ fn each_statement_has_its_fault(
 
 #[rstest]
 #[case::nothing("", None)]
-#[case::wire_on_the_way("prohibit(TILE2/TWIN1)", Some(Unroutable::TooLong { max_pips: 5 }))]
-#[case::pip_on_the_way("prohibit(TILE2/PAD_OUT -> TWIN0)", Some(Unroutable::TooLong { max_pips: 5 }))]
+#[case::wire_on_the_way("prohibit(TILE2/TWIN1)", Some(SearchError::TooLong { max_pips: 5 }.into()))]
+#[case::pip_on_the_way("prohibit(TILE2/PAD_OUT -> TWIN0)", Some(SearchError::TooLong { max_pips: 5 }.into()))]
 #[case::sink("prohibit(TILE3/MIX_I0)", Some(Unroutable::Prohibited))]
 #[case::beside_the_way("prohibit(TILE2/TAP)\nprohibit(MIX2)", None)]
 fn search_stays_out_of_the_prohibited_part(
@@ -136,6 +137,6 @@ fn search_stays_out_of_the_prohibited_part(
         device.node(device.wire(tile, wire).unwrap())
     };
     let occupancy = occupy(&fabric.design(&format!("{prohibit}\n")), &device).unwrap();
-    let search = RouteSearch::new(node("PAD_OUT"), node("MEET"), &occupancy, 5);
+    let search = occupancy.search(node("PAD_OUT"), node("MEET"), 5);
     assert_eq!(search.err(), fault);
 }
