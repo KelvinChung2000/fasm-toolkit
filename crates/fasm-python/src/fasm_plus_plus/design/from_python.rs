@@ -1,7 +1,7 @@
 use super::DesignTypes;
-use crate::plain_fasm::{FasmValidationError, read_annotations, read_line};
-use crate::python::{field, read_all, unexpected};
 use fasm::{Number, Value};
+use fasm_pyo3::{FasmValidationError, read_annotations, read_line};
+use fasm_pyo3::{field, read_all, unexpected};
 use fasmpp::{
     Call, CallId, Design, Expression, FileId, Header, Hop, Instance, InstanceStatement, Item,
     LineStatement, Lut, Net, NetStatement, NetStatementKind, Pin, Prohibit, ProhibitKind, Route,

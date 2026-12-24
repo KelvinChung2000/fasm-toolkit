@@ -9,13 +9,12 @@ pub fn unexpected(source: &Bound<'_, PyAny>, wanted: &str) -> PyErr {
 }
 
 /// The attribute of a Python object, as the type that its place needs.
+#[macro_export]
 macro_rules! field {
     ($source:expr, $name:literal) => {
-        $crate::python::read_field($source, pyo3::intern!($source.py(), $name))
+        $crate::read_field($source, pyo3::intern!($source.py(), $name))
     };
 }
-pub(crate) use field;
-
 pub fn read_field<'py, T: FromPyObjectOwned<'py>>(
     source: &Bound<'py, PyAny>,
     name: &Bound<'py, PyString>,

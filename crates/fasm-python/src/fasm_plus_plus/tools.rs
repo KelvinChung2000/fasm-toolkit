@@ -2,10 +2,8 @@ use super::design::DesignTypes;
 use crate::chip_database::{
     PyDevice, PyRoutes, UnknownNameError, UnroutableError, device_error, node_id, pin_directions,
 };
-use crate::plain_fasm::{
-    FasmSyntaxError, FasmValidationError, parse_error, parse_error_with, read_line,
-};
-use crate::python::{Members, tuple};
+use fasm_pyo3::{FasmSyntaxError, FasmValidationError, parse_error, parse_error_with, read_line};
+use fasm_pyo3::{Members, tuple};
 use fasmpp::language::{Expression, LoadedProgram, parse_expression};
 use fasmpp::{Design, LoadError, LoadFault};
 use fasmpp_assemble::{

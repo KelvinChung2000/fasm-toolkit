@@ -4,7 +4,6 @@
 mod chip_database;
 mod fasm_plus_plus;
 mod plain_fasm;
-mod python;
 
 use pyo3::prelude::*;
 

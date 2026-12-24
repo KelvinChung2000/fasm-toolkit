@@ -111,9 +111,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "fasm-pyo3"
+version = "0.1.3"
+dependencies = [
+ "fasm-toolkit",
+ "num-bigint",
+ "pyo3",
+]
+
+[[package]]
 name = "fasm-python"
 version = "0.1.3"
 dependencies = [
+ "fasm-pyo3",
  "fasm-toolkit",
  "fasmpp",
  "fasmpp-assemble",

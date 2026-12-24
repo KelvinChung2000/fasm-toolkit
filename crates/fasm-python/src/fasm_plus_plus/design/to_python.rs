@@ -1,5 +1,5 @@
 use super::DesignTypes;
-use crate::python::tuple;
+use fasm_pyo3::tuple;
 use fasmpp::{
     Call, CallId, Design, Expression, FileId, Header, Hop, Instance, InstanceStatement, Item, Net,
     NetStatementKind, Pin, ProhibitKind, RouteStart, Setting, SettingValue, Span, Step,

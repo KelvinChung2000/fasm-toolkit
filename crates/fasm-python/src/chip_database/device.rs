@@ -2,7 +2,7 @@ use super::{
     DeviceDatabaseError, UndocumentedPipError, UnknownNameError, UnroutableError,
     UnsupportedSiteError, constants, pin_directions, pip_kinds,
 };
-use crate::python::{Members, field, tuple};
+use fasm_pyo3::{Members, field, tuple};
 use himbaechel_device::{
     ChipDbError, Constant, Device, DeviceError, FeatureBits, LoadError, Lut, NodeId, PinDirection,
     PipId, PipKind, PipName, RouteSearch, SearchSpace, Setting, SettingKind, SiteId, Target,

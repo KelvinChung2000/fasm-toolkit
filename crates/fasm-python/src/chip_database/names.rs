@@ -1,5 +1,5 @@
 use super::{DeviceDatabaseError, constants, pin_directions, pip_kinds};
-use crate::python::{Members, field, read_all};
+use fasm_pyo3::{Members, field, read_all};
 use himbaechel_chipdb::fasm_names::{
     Bit, Constant, FasmNames, Feature, Lut, LutOutput, Pin, PinDirection, Pip, PipKind, Setting,
     SettingKind, Site, Tile, TileType, with_fasm_names,

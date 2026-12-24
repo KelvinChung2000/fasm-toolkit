@@ -1,29 +1,10 @@
 //! Plain FASM: the parser and the writer, on the Python line types.
 
-mod lines;
-
-use crate::python::tuple;
-use fasm::{Line, ParseError, Value};
-pub use lines::{LineTypes, read_annotation, read_annotations, read_feature, read_line};
+use fasm::{Line, Value};
+use fasm_pyo3::{LineTypes, parse_error, read_annotation, read_feature, read_line, tuple};
 use num_bigint::BigUint;
 use pyo3::prelude::*;
 use pyo3::types::PyTuple;
-
-pyo3::import_exception!(fasm_toolkit.errors, FasmSyntaxError);
-pyo3::import_exception!(fasm_toolkit.errors, FasmValidationError);
-
-pub fn parse_error(error: ParseError) -> PyErr {
-    let text = error.to_string();
-    parse_error_with(&error, &text)
-}
-
-pub fn parse_error_with(error: &ParseError, text: &str) -> PyErr {
-    let message = format!("Parse error - {text}");
-    match error {
-        ParseError::Syntax { .. } => FasmSyntaxError::new_err(message),
-        ParseError::Invalid { .. } => FasmValidationError::new_err(message),
-    }
-}
 
 /// Parse FASM text to a tuple of lines.
 #[pyfunction]

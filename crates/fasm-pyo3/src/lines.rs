@@ -1,5 +1,4 @@
-use super::FasmValidationError;
-use crate::python::{Members, tuple};
+use crate::{FasmValidationError, Members, tuple};
 use fasm::{Address, Annotation, Line, SetFeature, Value, ValueFormat};
 use num_bigint::BigUint;
 use pyo3::exceptions::PyTypeError;

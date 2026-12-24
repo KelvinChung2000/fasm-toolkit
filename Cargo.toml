@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/fasm",
+    "crates/fasm-pyo3",
     "crates/fasm-python",
     "crates/fasmpp",
     "crates/fasmpp-assemble",
@@ -23,6 +24,7 @@ crossbeam-channel = "0.5.17"
 derive_more = { version = "2.1.1", features = ["add", "debug", "display", "eq"] }
 dunce = "1.0.5"
 fasm = { package = "fasm-toolkit", path = "crates/fasm" }
+fasm-pyo3 = { path = "crates/fasm-pyo3" }
 fasmpp = { path = "crates/fasmpp" }
 fasmpp-assemble = { path = "crates/fasmpp-assemble" }
 fasmpp-elaborate = { path = "crates/fasmpp-elaborate" }

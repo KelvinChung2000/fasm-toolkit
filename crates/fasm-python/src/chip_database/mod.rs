@@ -3,8 +3,8 @@
 mod device;
 mod names;
 
-use crate::python::Members;
 pub use device::{PyDevice, PyRoutes, device_error, node_id};
+use fasm_pyo3::Members;
 use himbaechel_device::{Constant, PinDirection, PipKind};
 pub use names::add_fasm_names;
 use pyo3::intern;

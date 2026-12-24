@@ -13,6 +13,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 fasm.workspace = true
+fasm-pyo3.workspace = true
 fasmpp.workspace = true
 fasmpp-assemble.workspace = true
 fasmpp-elaborate.workspace = true
