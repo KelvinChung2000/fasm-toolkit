@@ -1,6 +1,6 @@
 use super::DesignTypes;
-use crate::FasmValidationError;
-use crate::convert::{field, read_all, read_annotations, read_line, unexpected};
+use crate::plain_fasm::{FasmValidationError, read_annotations, read_line};
+use crate::python::{field, read_all, unexpected};
 use fasm::{Number, Value};
 use fasm_device::{PipName, WireName};
 use fasmpp::{

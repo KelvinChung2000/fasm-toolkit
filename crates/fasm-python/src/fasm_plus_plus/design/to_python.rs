@@ -1,5 +1,5 @@
 use super::DesignTypes;
-use crate::convert::tuple;
+use crate::python::tuple;
 use fasm_device::{PipName, WireName};
 use fasmpp::{
     Call, CallId, Design, Expression, FileId, Header, Hop, Instance, InstanceStatement, Item, Net,

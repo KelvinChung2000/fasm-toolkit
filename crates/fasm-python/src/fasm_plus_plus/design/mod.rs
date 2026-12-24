@@ -1,7 +1,9 @@
 mod from_python;
 mod to_python;
 
-use crate::convert::{LineTypes, Members};
+use crate::chip_database::constants;
+use crate::plain_fasm::LineTypes;
+use crate::python::Members;
 use fasm_device::Constant;
 use fasmpp::Link;
 use pyo3::intern;
@@ -36,7 +38,7 @@ pub struct DesignTypes<'py> {
     hop: Bound<'py, PyAny>,
     call: Bound<'py, PyAny>,
     design: Bound<'py, PyAny>,
-    pub constants: Members<Constant>,
+    constants: Members<Constant>,
     links: Members<Link>,
 }
 
@@ -72,13 +74,7 @@ impl<'py> DesignTypes<'py> {
             hop: design.getattr(intern!(py, "Hop"))?,
             call: design.getattr(intern!(py, "Call"))?,
             design: design.getattr(intern!(py, "Design"))?,
-            constants: Members::load(
-                &device.getattr(intern!(py, "Constant"))?,
-                [
-                    (Constant::Gnd, intern!(py, "GND")),
-                    (Constant::Vcc, intern!(py, "VCC")),
-                ],
-            )?,
+            constants: constants(&device)?,
             links: Members::load(
                 &design.getattr(intern!(py, "Link"))?,
                 [

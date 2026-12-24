@@ -1,7 +1,7 @@
 [package]
 name = "fasm-python"
 version.workspace = true
-description = "PyO3 binding of the fasm crate for the fasm_toolkit Python package"
+description = "PyO3 bindings of the workspace crates for the fasm_toolkit Python package"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true

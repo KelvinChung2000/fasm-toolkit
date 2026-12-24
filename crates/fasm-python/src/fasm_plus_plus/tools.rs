@@ -1,15 +1,19 @@
-use crate::convert::{Members, read_line, tuple};
-use crate::design::DesignTypes;
-use crate::device::{DeviceTypes, PyDevice, PyRoutes, UnknownNameError, device_error, node_id};
-use crate::{FasmSyntaxError, FasmValidationError, load_error};
+use super::design::DesignTypes;
+use crate::chip_database::{
+    PyDevice, PyRoutes, UnknownNameError, UnroutableError, device_error, node_id, pin_directions,
+};
+use crate::plain_fasm::{
+    FasmSyntaxError, FasmValidationError, parse_error, parse_error_with, read_line,
+};
+use crate::python::{Members, tuple};
 use fasm_assemble::{
-    Hdl, LiftError, LiftWarning, Occupancy, RouteOptions, anchors, compile, footprint, lift,
-    occupy, route, stub,
+    Footprint, Hdl, LiftError, LiftWarning, Occupancy, RouteOptions, anchors, compile, footprint,
+    lift, occupy, route, stub,
 };
 use fasm_device::{Device, PipId, SearchSpace, SiteId};
 use fasm_elaborate::{DesignError, ReadError, Renamed, load_design, write_design};
-use fasmpp::Design;
 use fasmpp::language::{Expression, LoadedProgram, parse_expression};
+use fasmpp::{Design, LoadError, LoadFault};
 use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyTuple};
@@ -17,8 +21,8 @@ use self_cell::self_cell;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+pyo3::import_exception!(fasm_toolkit.errors, FasmLoadError);
 pyo3::import_exception!(fasm_toolkit.errors, LanguageServerError);
-pyo3::import_exception!(fasm_toolkit.errors, UnroutableError);
 
 self_cell!(
     struct OccupancyCell {
@@ -39,6 +43,16 @@ impl SearchSpace for FreeParts {
 
     fn is_free(&self, pip: PipId) -> bool {
         self.0.borrow_dependent().is_free(pip)
+    }
+}
+
+/// A fault in the text of the main file has the same message as that of [`parse`].
+fn load_error(error: LoadError) -> PyErr {
+    let text = error.to_string();
+    match error.fault {
+        LoadFault::Parse(fault) if error.imported_by.is_none() => parse_error(fault),
+        LoadFault::Parse(fault) => parse_error_with(&fault, &text),
+        LoadFault::Read(_) | LoadFault::Cycle(_) => FasmLoadError::new_err(text),
     }
 }
 
@@ -80,6 +94,12 @@ fn read_design(py: Python<'_>, path: &Path, device: &Device) -> PyResult<Design>
             ReadError::Design(error) => design_error(py, &error)?,
         })
     })
+}
+
+/// Return the text of a FASM or FASM++ file with normal white space.
+#[pyfunction]
+pub fn format_text(py: Python<'_>, text: &str) -> PyResult<String> {
+    py.detach(|| fasmpp::format(text)).map_err(parse_error)
 }
 
 /// Read a FASM or FASM++ file to a flat design.
@@ -212,7 +232,20 @@ pub fn find_footprint<'py>(
     let source = Source::read(py, &path, &[macro_])?;
     let device = &device.get().device;
     let found = py.detach(|| footprint(&source.program, &source.macros[0], SiteId(bel), device));
-    DeviceTypes::load(py)?.footprint(&checked(py, found)?)
+    footprint_record(py, &checked(py, found)?)
+}
+
+fn footprint_record<'py>(py: Python<'py>, footprint: &Footprint) -> PyResult<Bound<'py, PyAny>> {
+    let device = py.import(intern!(py, "fasm_toolkit.device"))?;
+    let directions = pin_directions(&device)?;
+    let port_wire = device.getattr(intern!(py, "PortWire"))?;
+    let ports = tuple(py, &footprint.ports, |port| {
+        let direction = directions.member(py, port.direction);
+        port_wire.call1((&port.name, port.wire.raw(), direction))
+    })?;
+    let sites = PyTuple::new(py, footprint.sites.iter().map(|site| site.0))?;
+    let pips = PyTuple::new(py, footprint.pips.iter().map(|pip| pip.raw()))?;
+    (device.getattr(intern!(py, "Footprint"))?).call1((sites, pips, ports))
 }
 
 /// Return the text of one black box for each macro.

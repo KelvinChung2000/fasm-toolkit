@@ -1,11 +1,12 @@
-use crate::convert::{LineTypes, Members, read_feature, tuple};
-use crate::design::DesignTypes;
-use fasm::{Address, SetFeature};
-use fasm_assemble::Footprint;
+use super::{
+    DeviceDatabaseError, UndocumentedPipError, UnknownNameError, UnroutableError,
+    UnsupportedSiteError, constants, pin_directions, pip_kinds,
+};
+use crate::python::{Members, field, tuple};
 use fasm_device::{
-    ChipDbError, Device, DeviceError, FeatureBits, LoadError, Lut, NodeId, PinDirection, PipId,
-    PipKind, RouteSearch, SearchSpace, Setting, SettingKind, SiteId, Target, TileId, Unsupported,
-    WholeDevice, WireId,
+    ChipDbError, Constant, Device, DeviceError, FeatureBits, LoadError, Lut, NodeId, PinDirection,
+    PipId, PipKind, PipName, RouteSearch, SearchSpace, Setting, SettingKind, SiteId, Target,
+    TileId, Unsupported, WholeDevice, WireId,
 };
 use pyo3::intern;
 use pyo3::prelude::*;
@@ -13,12 +14,6 @@ use pyo3::types::{PyDict, PyTuple};
 use std::io;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-
-pyo3::import_exception!(fasm_toolkit.errors, DeviceDatabaseError);
-pyo3::import_exception!(fasm_toolkit.errors, UnknownNameError);
-pyo3::import_exception!(fasm_toolkit.errors, UndocumentedPipError);
-pyo3::import_exception!(fasm_toolkit.errors, UnroutableError);
-pyo3::import_exception!(fasm_toolkit.errors, UnsupportedSiteError);
 
 pub fn device_error(error: DeviceError) -> PyErr {
     match error {
@@ -47,67 +42,29 @@ fn load_error(error: LoadError) -> PyErr {
     }
 }
 
-pub fn pip_kinds(device: &Bound<'_, PyModule>) -> PyResult<Members<PipKind>> {
-    let py = device.py();
-    Members::load(
-        &device.getattr(intern!(py, "PipKind"))?,
-        [
-            (PipKind::Programmable, intern!(py, "PROGRAMMABLE")),
-            (PipKind::Always, intern!(py, "ALWAYS")),
-            (PipKind::Default, intern!(py, "DEFAULT")),
-            (PipKind::Hint, intern!(py, "HINT")),
-            (PipKind::Undocumented, intern!(py, "UNDOCUMENTED")),
-        ],
-    )
-}
-
-pub fn pin_directions(device: &Bound<'_, PyModule>) -> PyResult<Members<PinDirection>> {
-    let py = device.py();
-    Members::load(
-        &device.getattr(intern!(py, "PinDirection"))?,
-        [
-            (PinDirection::Input, intern!(py, "INPUT")),
-            (PinDirection::Output, intern!(py, "OUTPUT")),
-        ],
-    )
-}
-
 /// The Python device classes and enum members.
-pub struct DeviceTypes<'py> {
-    pub design: DesignTypes<'py>,
+struct DeviceTypes<'py> {
     tile_feature: Bound<'py, PyAny>,
     site_feature: Bound<'py, PyAny>,
     site_pin: Bound<'py, PyAny>,
     kinds: Members<PipKind>,
     directions: Members<PinDirection>,
-    port_wire: Bound<'py, PyAny>,
-    footprint: Bound<'py, PyAny>,
+    constants: Members<Constant>,
+    pip_name: Bound<'py, PyAny>,
 }
 
 impl<'py> DeviceTypes<'py> {
-    pub fn load(py: Python<'py>) -> PyResult<Self> {
+    fn load(py: Python<'py>) -> PyResult<Self> {
         let device = py.import(intern!(py, "fasm_toolkit.device"))?;
         Ok(Self {
-            design: DesignTypes::load(py)?,
             tile_feature: device.getattr(intern!(py, "TileFeature"))?,
             site_feature: device.getattr(intern!(py, "SiteFeature"))?,
             site_pin: device.getattr(intern!(py, "SitePin"))?,
             kinds: pip_kinds(&device)?,
             directions: pin_directions(&device)?,
-            port_wire: device.getattr(intern!(py, "PortWire"))?,
-            footprint: device.getattr(intern!(py, "Footprint"))?,
+            constants: constants(&device)?,
+            pip_name: device.getattr(intern!(py, "PipName"))?,
         })
-    }
-
-    pub fn footprint(&self, footprint: &Footprint) -> PyResult<Bound<'py, PyAny>> {
-        let py = self.footprint.py();
-        let ports = tuple(py, &footprint.ports, |port| {
-            let direction = self.directions.member(py, port.direction);
-            (self.port_wire).call1((&port.name, port.wire.raw(), direction))
-        })?;
-        let sites = PyTuple::new(py, footprint.sites.iter().map(|site| site.0))?;
-        let pips = PyTuple::new(py, footprint.pips.iter().map(|pip| pip.raw()))?;
-        (self.footprint).call1((sites, pips, ports))
     }
 }
 
@@ -273,11 +230,13 @@ impl PyDevice {
     fn resolve<'py>(&self, feature: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
         let py = feature.py();
         let types = DeviceTypes::load(py)?;
-        let feature = read_feature(types.design.lines, feature)?.any_format();
+        let width = feature.call_method0(intern!(py, "checked_width"))?;
+        let (name, low): (String, Option<u32>) =
+            (field!(feature, "name")?, field!(feature, "low")?);
         let bits = FeatureBits {
-            name: feature.feature(),
-            low: feature.address().map_or(0, Address::low),
-            width: feature.width(),
+            name: &name,
+            low: low.unwrap_or(0),
+            width: width.extract()?,
         };
         match self.device.resolve(bits).map_err(device_error)? {
             Target::Pip(pip) => Ok(pip.raw().into_pyobject(py)?.into_any()),
@@ -308,7 +267,12 @@ impl PyDevice {
 
     /// Return the tile and wires that name ``pip``.
     fn pip_name<'py>(&self, py: Python<'py>, pip: u64) -> PyResult<Bound<'py, PyAny>> {
-        DesignTypes::load(py)?.pip_name(&self.device.pip_name(PipId::from_raw(pip)))
+        let PipName {
+            tile,
+            source,
+            destination,
+        } = self.device.pip_name(PipId::from_raw(pip));
+        (DeviceTypes::load(py)?.pip_name).call1((tile, source, destination))
     }
 
     /// Return the site pins on ``node``.
@@ -323,7 +287,7 @@ impl PyDevice {
     /// Return the constant that a tie-off site drives onto ``wire``, if any.
     fn tie_off<'py>(&self, py: Python<'py>, wire: u64) -> PyResult<Option<Bound<'py, PyAny>>> {
         let constant = self.device.tie_off(WireId::from_raw(wire));
-        let types = DesignTypes::load(py)?;
+        let types = DeviceTypes::load(py)?;
         Ok(constant.map(|constant| types.constants.member(py, constant).clone()))
     }
 
@@ -428,9 +392,9 @@ impl PyDevice {
     fn configuration<'py>(&self, py: Python<'py>, pip: u64) -> PyResult<Bound<'py, PyTuple>> {
         let features = self.device.configuration(PipId::from_raw(pip));
         let features = features.map_err(unsupported_error)?;
-        let types = LineTypes::load(py)?;
-        tuple(py, &features, |name| {
-            types.set_feature(py, &SetFeature::enabled(name, None))
-        })
+        let feature = py
+            .import(intern!(py, "fasm_toolkit.model"))?
+            .getattr(intern!(py, "FasmFeature"))?;
+        tuple(py, &features, |name| feature.call1((name,)))
     }
 }
