@@ -1,7 +1,7 @@
 [project]
 name = "fasm-toolkit"
 dynamic = ["version"]
-description = "A modern FPGA Assembly (FASM) parser and manipulation toolkit, built on Lark with a typed IR"
+description = "A modern FPGA Assembly (FASM) parser and manipulation toolkit with a typed IR"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "Apache-2.0" }
@@ -14,12 +14,12 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Rust",
     "License :: OSI Approved :: Apache Software License",
     "Operating System :: OS Independent",
     "Topic :: Scientific/Engineering :: Electronic Design Automation (EDA)",
 ]
 dependencies = [
-    "lark>=1.1.3",
     "typer>=0.16",
     "loguru>=0.7",
 ]
@@ -35,22 +35,34 @@ Repository = "https://github.com/KelvinChung2000/fasm-toolkit"
 docs = ["sphinx", "sphinx-rtd-theme", "myst-parser"]
 
 [build-system]
-requires = ["hatchling", "hatch-vcs"]
-build-backend = "hatchling.build"
+requires = ["maturin>=1.16,<2"]
+build-backend = "maturin"
 
-[tool.hatch.version]
-source = "vcs"
+[tool.maturin]
+manifest-path = "crates/fasm-python/Cargo.toml"
+python-source = "src"
+module-name = "fasm_toolkit._native"
+features = ["pyo3/extension-module"]
+include = [
+    { path = "CHANGELOG.md", format = "sdist" },
+    { path = "examples/**/*", format = "sdist" },
+    { path = "tests/data/**/*", format = "sdist" },
+    { path = "tests/python/**/*", format = "sdist" },
+]
+exclude = [
+    { path = "tests/data/openxc7/**/*", format = "sdist" },
+    { path = "tests/python/test_openxc7_designs.py", format = "sdist" },
+    { path = "**/__pycache__/**/*", format = "sdist" },
+]
 
-[tool.hatch.version.raw-options]
-version_scheme = "post-release"
-local_scheme = "no-local-version"
-fallback_version = "0.0.0"
-
-[tool.hatch.build.targets.wheel]
-packages = ["src/fasm_toolkit"]
-
-[tool.hatch.build.targets.sdist]
-exclude = ["tests/data/openxc7", "tests/test_openxc7_designs.py"]
+[tool.uv]
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "Cargo.toml" },
+    { file = "Cargo.lock" },
+    { file = "crates/**/Cargo.toml" },
+    { file = "crates/**/*.rs" },
+]
 
 [dependency-groups]
 dev = [
@@ -62,7 +74,7 @@ dev = [
 ]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests/python"]
 addopts = "-ra"
 
 [tool.ty.environment]

@@ -21,38 +21,65 @@ jobs:
     steps:
       - uses: googleapis/release-please-action@v5
         id: release
-        with:
-          release-type: python
 
   # Runs when release-please creates a release (push) or on manual dispatch.
   # Uses !cancelled() instead of always() to avoid publishing after cancellation.
-  publish:
+  build:
     needs: release-please
     if: |
       !cancelled()
       && (github.event_name == 'workflow_dispatch' || needs.release-please.outputs.release_created)
+    runs-on: ${{ matrix.platform.runner }}
+    permissions:
+      contents: read
+    strategy:
+      matrix:
+        platform:
+          - { runner: ubuntu-latest, target: x86_64 }
+          - { runner: ubuntu-24.04-arm, target: aarch64 }
+          - { runner: macos-latest, target: x86_64 }
+          - { runner: macos-latest, target: aarch64 }
+          - { runner: windows-latest, target: x64 }
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Check out the latest release tag
+        shell: bash
+        run: git checkout "$(git describe --tags --abbrev=0)"
+      - name: Build the wheel
+        uses: PyO3/maturin-action@v1
+        with:
+          target: ${{ matrix.platform.target }}
+          manylinux: auto
+          args: --release --locked --out dist
+      - name: Build the sdist
+        if: matrix.platform.runner == 'ubuntu-latest'
+        uses: PyO3/maturin-action@v1
+        with:
+          command: sdist
+          args: --out dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.platform.runner }}-${{ matrix.platform.target }}
+          path: dist
+
+  publish:
+    needs: build
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
       id-token: write
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v4
         with:
-          # hatch-vcs needs full history to resolve the version from git tags
-          fetch-depth: 0
-
+          path: dist
+          merge-multiple: true
       - name: Install uv
         uses: astral-sh/setup-uv@v10.4.2
-
-      - name: Check out the latest release tag
-        run: git checkout "$(git describe --tags --abbrev=0)"
-
-      - name: Build
-        run: uv build
-
       - name: Smoke test the wheel
-        run: .github/smoke-test.sh uvx --from dist/*.whl fasm-toolkit
-
+        run: .github/smoke-test.sh uvx --from dist/*manylinux*x86_64.whl fasm-toolkit
       - name: Publish to PyPI
         run: uv publish --trusted-publishing always

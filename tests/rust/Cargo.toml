@@ -1,0 +1,19 @@
+[package]
+name = "fasm-tests"
+version = "0.0.0"
+description = "The Rust tests of the workspace"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+path = "lib.rs"
+doctest = false
+
+[dependencies]
+fasm.workspace = true
+rstest.workspace = true
+
+[dev-dependencies]
+num-bigint.workspace = true

@@ -1,131 +1,13 @@
-"""Parse FASM text with a Lark grammar."""
+"""Parse FASM text with the native parser."""
 
-from collections.abc import Iterable
-from itertools import chain
 from pathlib import Path
-from typing import NamedTuple, cast
 
-from lark import Lark, Token, Transformer, v_args
-from lark.exceptions import LarkError
 from loguru import logger
 
+from fasm_toolkit import _native
 from fasm_toolkit._collector import paused_collector
-from fasm_toolkit.errors import FasmSyntaxError, FasmValidationError
+from fasm_toolkit.errors import FasmError
 from fasm_toolkit.file import FasmFile
-from fasm_toolkit.model import (
-    Address,
-    Annotation,
-    FasmFeature,
-    FasmLine,
-    ValueFormat,
-)
-
-
-class _ParsedValue(NamedTuple):
-    value: int
-    value_format: ValueFormat
-    declared_width: int | None
-
-
-def _digits(token: object) -> str:
-    return str(token).replace("_", "")
-
-
-def _simple_line(text: str) -> FasmLine:
-    if text[0] == "#":
-        return FasmLine(comment=text[1:])
-    return FasmLine(FasmFeature(text))
-
-
-class _ToLines(Transformer):
-    def start(self, groups: list[Iterable[FasmLine]]) -> list[FasmLine]:
-        return list(chain.from_iterable(groups))
-
-    def simple_lines(self, items: list[Token]) -> list[FasmLine]:
-        block = items[0]
-        if "#" not in block:
-            return [FasmLine(FasmFeature(name)) for name in block.split()]
-        lines = (raw.removesuffix("\r") for raw in block.split("\n"))
-        return [_simple_line(text) for text in lines if text]
-
-    @v_args(inline=True)
-    def fasm_line(
-        self,
-        feature: FasmFeature | None,
-        annotations: tuple[Annotation, ...] | None,
-        comment: Token | None,
-    ) -> list[FasmLine]:
-        text = None if comment is None else str(comment)[1:]
-        line = FasmLine(feature, annotations, text)
-        return [] if line.is_blank else [line]
-
-    @v_args(inline=True)
-    def feature(
-        self, name: Token, address: Address | None, parsed: _ParsedValue | None
-    ) -> FasmFeature:
-        feature = FasmFeature(str(name)).with_address(address)
-        if parsed is None:
-            return feature
-        value, value_format, declared = parsed
-        feature = feature._replace(value=value, value_format=value_format)
-        width = feature.checked_width()
-        if declared is not None and declared > width:
-            raise FasmValidationError(
-                f"declared width {declared} exceeds address width {width} "
-                f"for feature {name}"
-            )
-        if declared and value.bit_length() > declared:
-            raise FasmValidationError(
-                f"value {value} does not fit in declared width {declared} "
-                f"for feature {name}"
-            )
-        return feature
-
-    @v_args(inline=True)
-    def address(self, first: Token, second: Token | None) -> Address:
-        if second is None:
-            return Address(low=int(first), high=None)
-        return Address(low=int(second), high=int(first))
-
-    def annotations(self, items: list[Annotation]) -> tuple[Annotation, ...]:
-        return tuple(items)
-
-    @v_args(inline=True)
-    def annotation(self, name: Token, value: Token) -> Annotation:
-        return Annotation(str(name), str(value)[1:-1])
-
-    def _sized(
-        self, items: list[Token], base: int, value_format: ValueFormat
-    ) -> _ParsedValue:
-        declared_width = int(items[0]) if len(items) == 2 else None
-        return _ParsedValue(int(_digits(items[-1]), base), value_format, declared_width)
-
-    def hex_value(self, items: list[Token]) -> _ParsedValue:
-        return self._sized(items, 16, ValueFormat.VERILOG_HEX)
-
-    def bin_value(self, items: list[Token]) -> _ParsedValue:
-        return self._sized(items, 2, ValueFormat.VERILOG_BINARY)
-
-    def dec_value(self, items: list[Token]) -> _ParsedValue:
-        return self._sized(items, 10, ValueFormat.VERILOG_DECIMAL)
-
-    def oct_value(self, items: list[Token]) -> _ParsedValue:
-        return self._sized(items, 8, ValueFormat.VERILOG_OCTAL)
-
-    def plain_value(self, items: list[Token]) -> _ParsedValue:
-        return _ParsedValue(int(_digits(items[0])), ValueFormat.PLAIN, None)
-
-
-_PARSER = Lark.open_from_package(
-    "fasm_toolkit",
-    "fasm.lark",
-    search_paths=["grammar"],
-    start=["start", "line"],
-    parser="lalr",
-    lexer="contextual",
-    maybe_placeholders=True,
-    transformer=_ToLines(),
-)
 
 
 def parse_string(text: str) -> FasmFile:
@@ -136,19 +18,14 @@ def parse_string(text: str) -> FasmFile:
     >>> parse_string("a.b.c = 1")[0].feature.name
     'a.b.c'
     """
-    rule = "start" if "\n" in text else "line"
-    text = text if text.endswith("\n") else text + "\n"
     try:
         with paused_collector():
-            lines = cast("list[FasmLine]", _PARSER.parse(text, start=rule))
-    except LarkError as exc:
-        logger.debug("FASM syntax error: {}", exc)
-        raise FasmSyntaxError(f"Parse error - {exc}") from exc
-    except (FasmValidationError, ValueError) as exc:
-        logger.debug("FASM validation error: {}", exc)
-        raise FasmValidationError(f"Parse error - {exc}") from exc
+            lines = _native.parse(text)
+    except FasmError as exc:
+        logger.debug("FASM error: {}", exc)
+        raise
     logger.debug("Parsed {} FASM line(s) from {} characters", len(lines), len(text))
-    return FasmFile(tuple(lines))
+    return FasmFile(lines)
 
 
 def parse_file(path: str | Path) -> FasmFile:

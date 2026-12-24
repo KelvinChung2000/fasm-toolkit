@@ -1,0 +1,18 @@
+[package]
+name = "fasm-python"
+version.workspace = true
+description = "PyO3 bindings of the workspace crates for the fasm_toolkit Python package"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+name = "_native"
+crate-type = ["cdylib"]
+
+[dependencies]
+fasm.workspace = true
+fasm-pyo3.workspace = true
+num-bigint.workspace = true
+pyo3.workspace = true

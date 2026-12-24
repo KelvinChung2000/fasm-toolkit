@@ -30,7 +30,6 @@ VerboseOpt = Annotated[
         help="Increase log verbosity to stderr (-v for info, -vv for debug).",
     ),
 ]
-
 _LOG_LEVELS = {0: "WARNING", 1: "INFO"}
 
 
@@ -62,13 +61,25 @@ def _exit_on_fasm_error() -> Generator[None]:
 
 
 @app.command(name="format")
-def format_command(file: FileArg) -> None:
+def format_command(
+    file: FileArg,
+    check: Annotated[
+        bool,
+        typer.Option(
+            "--check", help="Write nothing. Exit with code 1 if the file would change."
+        ),
+    ] = False,
+) -> None:
     """Reformat a FASM file (normalised whitespace, preserved intent)."""
     with _exit_on_fasm_error():
         fasm_file = parse_file(file)
-        logger.info("Formatting {} ({} line(s))", file, len(fasm_file))
+        logger.info("Formatting {}", file)
         text = fasm_file.to_string()
-    typer.echo(text, nl=False)
+    if not check:
+        typer.echo(text, nl=False)
+    elif text.encode() != file.read_bytes():
+        logger.info("{} would change", file)
+        raise typer.Exit(code=1)
 
 
 @app.command()
@@ -97,7 +108,3 @@ def parse(file: FileArg) -> None:
     with _exit_on_fasm_error():
         fasm_file = parse_file(file)
     typer.echo("\n".join(map(repr, fasm_file)))
-
-
-if __name__ == "__main__":  # pragma: no cover
-    app()

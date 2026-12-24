@@ -1,0 +1,17 @@
+[package]
+name = "fasm-pyo3"
+version.workspace = true
+description = "PyO3 conversions between the lines of the fasm-toolkit crate and those of the fasm_toolkit Python package"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+doctest = false
+test = false
+
+[dependencies]
+fasm.workspace = true
+num-bigint.workspace = true
+pyo3.workspace = true

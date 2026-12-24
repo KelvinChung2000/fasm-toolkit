@@ -1,7 +1,7 @@
-# FASM++ eDSL cookbook
+# FASM builder cookbook
 
-FASM++ is an embedded Python DSL for writing and editing FASM. There is no new
-text grammar to learn. A macro is a Python function, repetition is a `for` loop,
+The FASM builder is an embedded Python DSL for writing and editing plain FASM.
+A macro is a Python function, repetition is a `for` loop,
 and modularity is a plain `import`. Everything produces or consumes the same
 `FasmFile` that the parser returns.
 

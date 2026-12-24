@@ -33,12 +33,12 @@
         default = pkgs.mkShell {
           inputsFrom = [ pkgs.python3Packages.fasm-toolkit ];
           packages = [
+            pkgs.clippy
+            pkgs.maturin
             pkgs.ruff
+            pkgs.rustfmt
             pkgs.ty
           ];
-          shellHook = ''
-            export PYTHONPATH="$PWD/src''${PYTHONPATH:+:$PYTHONPATH}"
-          '';
         };
       });
     };

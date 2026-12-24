@@ -1,31 +1,28 @@
 {
   lib,
   buildPythonPackage,
-  hatch-vcs,
-  hatchling,
-  lark,
+  cargo,
   loguru,
   pytest-mock,
   pytestCheckHook,
+  rustPlatform,
+  rustc,
   typer,
 }:
 
-let
-  versionMatch = builtins.match ".*__version__ = \"([0-9.]+)\".*" (
-    builtins.readFile ../src/fasm_toolkit/__init__.py
-  );
-  version = builtins.head versionMatch;
-in
 buildPythonPackage {
   pname = "fasm-toolkit";
-  inherit version;
+  version = (lib.importTOML ../Cargo.toml).workspace.package.version;
   pyproject = true;
 
   src = lib.fileset.toSource {
     root = ../.;
     fileset = lib.fileset.unions [
+      ../Cargo.lock
+      ../Cargo.toml
       ../LICENSE
       ../README.md
+      ../crates
       ../examples
       ../pyproject.toml
       ../src
@@ -33,15 +30,16 @@ buildPythonPackage {
     ];
   };
 
-  env.SETUPTOOLS_SCM_PRETEND_VERSION = version;
+  cargoDeps = rustPlatform.importCargoLock { lockFile = ../Cargo.lock; };
 
-  build-system = [
-    hatch-vcs
-    hatchling
+  nativeBuildInputs = [
+    cargo
+    rustPlatform.cargoSetupHook
+    rustPlatform.maturinBuildHook
+    rustc
   ];
 
   dependencies = [
-    lark
     loguru
     typer
   ];

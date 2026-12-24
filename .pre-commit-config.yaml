@@ -28,5 +28,5 @@ repos:
       - id: ty-check
         files: ^src/
         # ty runs in an isolated env; give it the runtime deps so it can
-        # resolve third-party imports (lark, typer, loguru).
-        additional_dependencies: [lark, typer, loguru]
+        # resolve third-party imports (typer, loguru).
+        additional_dependencies: [typer, loguru]

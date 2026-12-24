@@ -1,8 +1,6 @@
 """The generation facade (FasmBuilder) and the bits helper."""
 
-import re
 from collections.abc import Callable
-from importlib import resources
 
 import pytest
 from loguru import logger
@@ -201,8 +199,12 @@ def test_extend_accepts_any_iterable() -> None:
     assert len(b.build()) == 2
 
 
-def test_feature_regex_matches_grammar_terminal() -> None:
-    grammar = resources.files("fasm_toolkit.grammar").joinpath("fasm.lark").read_text()
-    match = re.search(r"FEATURE:\s*/(.+)/", grammar)
-    assert match is not None
-    assert _FEATURE_RE.pattern == match.group(1)
+@pytest.mark.parametrize(
+    "name", ["A", "a.b_1.C", "_a", "1a", "a.", ".a", "a..b", "a.1", "a b", "é", ""]
+)
+def test_builder_accepts_the_feature_names_the_parser_accepts(name: str) -> None:
+    try:
+        parsed = [feature.name for feature in parse_string(name).features()]
+    except FasmError:
+        parsed = []
+    assert (_FEATURE_RE.fullmatch(name) is not None) is (parsed == [name])
