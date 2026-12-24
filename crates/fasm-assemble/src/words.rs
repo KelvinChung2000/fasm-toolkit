@@ -1,5 +1,5 @@
 use fasm::{Address, Expression, SetFeature, Span, Value, ValueFormat};
-use fasm_device::{Device, FeatureId};
+use fasm_device::{Device, FeatureBits, FeatureId};
 use fasm_elaborate::fault::Sources;
 use fasm_elaborate::{Fault, TableEntry};
 use himbaechel_chipdb::fasm_section::LutOutput;
@@ -48,6 +48,20 @@ pub(crate) struct Claim<'a> {
     pub(crate) given: BigUint,
     pub(crate) value: BigUint,
     pub(crate) span: Option<&'a Span>,
+}
+
+/// The line that switches the feature `name` on.
+pub(crate) fn enabled(name: String) -> SetFeature {
+    SetFeature::enabled(name, None)
+}
+
+/// The bits that `feature` sets.
+pub(crate) fn feature_bits(feature: &SetFeature) -> FeatureBits<'_> {
+    FeatureBits {
+        name: feature.feature(),
+        low: feature.address().map_or(0, Address::low),
+        width: feature.width(),
+    }
 }
 
 impl<'a> Claim<'a> {

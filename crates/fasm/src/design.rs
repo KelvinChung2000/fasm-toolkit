@@ -1,6 +1,6 @@
 use crate::error::ValidationError;
 use crate::model::{Annotation, Line, Value, ValueFormat};
-use derive_more::Display;
+use fasm_device::{Constant, PipName, WireName};
 use std::num::NonZeroU32;
 use std::ops::Range;
 use std::path::PathBuf;
@@ -37,25 +37,6 @@ impl CallId {
 
     pub fn index(self) -> usize {
         self.0.get() as usize - 1
-    }
-}
-
-/// A net that tie-off sites drive. It prints as `1'b0` or `1'b1`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Display)]
-pub enum Constant {
-    #[display("1'b0")]
-    Gnd,
-    #[display("1'b1")]
-    Vcc,
-}
-
-impl Constant {
-    /// `gnd` or `vcc`, for the name of a net.
-    pub fn keyword(self) -> &'static str {
-        match self {
-            Self::Gnd => "gnd",
-            Self::Vcc => "vcc",
-        }
     }
 }
 
@@ -202,23 +183,6 @@ impl Expression {
 pub struct Pin {
     pub instance: String,
     pub name: String,
-}
-
-/// The names of a wire and its tile.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Display)]
-#[display("{tile}/{wire}")]
-pub struct WireName {
-    pub tile: String,
-    pub wire: String,
-}
-
-/// The names of a PIP from `source` to `destination` inside `tile`.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Display)]
-#[display("{tile}/{source} -> {destination}")]
-pub struct PipName {
-    pub tile: String,
-    pub source: String,
-    pub destination: String,
 }
 
 /// A routed net. `constant` is set when the net says that tie-off sites drive it. The start of

@@ -1,8 +1,9 @@
 use super::offset::Offset;
 use crate::fault::{Code, Location, located};
 use derive_more::Display;
+use fasm::ValidationError;
 use fasm::language::BinaryOperator;
-use fasm::{ValidationError, WireName};
+use fasm_device::WireName;
 use itertools::Itertools;
 use strum::IntoStaticStr;
 use thiserror::Error;

@@ -1,9 +1,10 @@
 use crate::convert::{LineTypes, Members, read_feature, tuple};
 use crate::design::DesignTypes;
+use fasm::{Address, SetFeature};
 use fasm_assemble::Footprint;
 use fasm_device::{
-    ChipDbError, Device, DeviceError, LoadError, Lut, NodeId, PinDirection, PipId, PipKind,
-    Setting, SettingKind, SiteId, Target, TileId, Unsupported, WireId,
+    ChipDbError, Device, DeviceError, FeatureBits, LoadError, Lut, NodeId, PinDirection, PipId,
+    PipKind, Setting, SettingKind, SiteId, Target, TileId, Unsupported, WireId,
 };
 use pyo3::intern;
 use pyo3::prelude::*;
@@ -242,7 +243,12 @@ impl PyDevice {
         let py = feature.py();
         let types = DeviceTypes::load(py)?;
         let feature = read_feature(types.design.lines, feature)?.any_format();
-        match self.device.resolve(&feature).map_err(device_error)? {
+        let bits = FeatureBits {
+            name: feature.feature(),
+            low: feature.address().map_or(0, Address::low),
+            width: feature.width(),
+        };
+        match self.device.resolve(bits).map_err(device_error)? {
             Target::Pip(pip) => Ok(pip.raw().into_pyobject(py)?.into_any()),
             Target::TileFeature { tile, name } => (types.tile_feature).call1((tile.0, name)),
         }
@@ -382,6 +388,8 @@ impl PyDevice {
         let features = self.device.configuration(PipId::from_raw(pip));
         let features = features.map_err(unsupported_error)?;
         let types = LineTypes::load(py)?;
-        tuple(py, &features, |feature| types.set_feature(py, feature))
+        tuple(py, &features, |name| {
+            types.set_feature(py, &SetFeature::enabled(name, None))
+        })
     }
 }

@@ -3,10 +3,10 @@ use crate::prepare::prepared;
 use crate::route_writer::routes;
 use crate::settings::Settings;
 use fasm::{
-    Constant, Design, Header, Instance, InstanceStatement, Item, Line, Net, NetStatement,
-    NetStatementKind, Pin,
+    Design, Header, Instance, InstanceStatement, Item, Line, Net, NetStatement, NetStatementKind,
+    Pin,
 };
-use fasm_device::{Device, PipId, SiteId};
+use fasm_device::{Constant, Device, PipId, SiteId};
 use fasm_elaborate::DesignError;
 
 /// A cell on its site. `lines` are the features that it sets, by their names in the site, as

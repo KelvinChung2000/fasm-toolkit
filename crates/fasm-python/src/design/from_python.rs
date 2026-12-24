@@ -3,9 +3,10 @@ use crate::FasmValidationError;
 use crate::convert::{field, read_all, read_annotations, read_line, unexpected};
 use fasm::{
     Call, CallId, Design, Expression, FileId, Header, Hop, Instance, InstanceStatement, Item,
-    LineStatement, Lut, Net, NetStatement, NetStatementKind, Number, Pin, PipName, Prohibit,
-    ProhibitKind, Route, RouteStart, Setting, SettingValue, Span, Step, Value, WireName,
+    LineStatement, Lut, Net, NetStatement, NetStatementKind, Number, Pin, Prohibit, ProhibitKind,
+    Route, RouteStart, Setting, SettingValue, Span, Step, Value,
 };
+use fasm_device::{PipName, WireName};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyString};

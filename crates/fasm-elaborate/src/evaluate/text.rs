@@ -10,10 +10,10 @@ use fasm::language::{
 };
 use fasm::{
     Address, Design, FileId, Instance, InstanceStatement, Item as FlatItem, Line, LineStatement,
-    Link, Net, NetStatementKind, Number, Pin, PipName, ProhibitKind, Route, RouteStart, SetFeature,
-    SettingValue, Span, ValueFormat, WireName,
+    Link, Net, NetStatementKind, Number, Pin, ProhibitKind, Route, RouteStart, SetFeature,
+    SettingValue, Span, ValueFormat,
 };
-use fasm_device::{Constant, Device, SiteId};
+use fasm_device::{Constant, Device, PipName, SiteId, WireName};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::borrow::Cow;
 

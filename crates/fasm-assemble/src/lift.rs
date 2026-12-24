@@ -1,8 +1,10 @@
 use crate::compile::PART_ANNOTATION;
+use crate::words::{enabled, feature_bits};
 use crate::{NetDriver, PhysicalCell, PhysicalNet, PhysicalNetlist, assemble};
-use fasm::{Annotation, Constant, Design, Header, Line, Pin, SetFeature};
+use fasm::{Annotation, Design, Header, Line, Pin, SetFeature};
 use fasm_device::{
-    Device, DeviceError, NodeId, PinDirection, PipId, Repr, SiteId, SitePin, Target, Unsupported,
+    Constant, Device, DeviceError, NodeId, PinDirection, PipId, Repr, SiteId, SitePin, Target,
+    Unsupported,
 };
 use fasm_elaborate::DesignError;
 use indexmap::IndexMap;
@@ -125,7 +127,7 @@ impl Lifter<'_> {
         let mut through = Vec::new();
         for pip in near {
             let needed: HashSet<String> = match device.configuration(pip) {
-                Ok(features) => features.iter().map(|f| f.feature().to_owned()).collect(),
+                Ok(features) => features.into_iter().collect(),
                 Err(undocumented @ Unsupported::UndocumentedPip { .. }) => {
                     return Err(undocumented.into());
                 }
@@ -231,7 +233,7 @@ impl Lifter<'_> {
         let mut others = Vec::new();
         for line in lines {
             let feature = set_feature(&line);
-            match self.device.resolve(feature)? {
+            match self.device.resolve(feature_bits(feature))? {
                 Target::TileFeature { .. } => others.push(line),
                 Target::Pip(pip) => pips.push(pip),
             }
@@ -256,7 +258,8 @@ impl Lifter<'_> {
                     for &pip in &piece.pips {
                         let configuration =
                             self.device.configuration(pip).map_err(DeviceError::from)?;
-                        self.plain.extend(configuration.into_iter().map(Line::from));
+                        let lines = configuration.into_iter().map(enabled).map(Line::from);
+                        self.plain.extend(lines);
                     }
                 }
                 Some(source) => groups.entry(source).or_default().push(piece),

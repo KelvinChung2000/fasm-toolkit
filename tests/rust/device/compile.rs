@@ -1,9 +1,9 @@
 use fasm::{
-    Constant, Design, Expression, Instance, InstanceStatement, Item, Net, NetStatement,
-    NetStatementKind, Pin, Step, parse,
+    Design, Expression, Instance, InstanceStatement, Item, Net, NetStatement, NetStatementKind,
+    Pin, Step, parse,
 };
 use fasm_assemble::{compile, occupy};
-use fasm_device::Device;
+use fasm_device::{Constant, Device};
 use himbaechel_chipdb::chipdb::FormatVersion;
 use rstest::rstest;
 use std::collections::{HashMap, HashSet};

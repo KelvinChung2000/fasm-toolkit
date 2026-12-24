@@ -4,11 +4,9 @@ use super::values::{NetId, Value};
 use super::{Evaluated, Evaluator, NamePlace, Place, Reported, all};
 use crate::unknown::pip_through;
 use fasm::language::{Expression, ExpressionKind, Hop, Name, Path, TextRange};
-use fasm::{
-    Instance, Item, Link, Net, NetStatement, NetStatementKind, Route, RouteStart, Span, WireName,
-};
+use fasm::{Instance, Item, Link, Net, NetStatement, NetStatementKind, Route, RouteStart, Span};
 use fasm_device::{
-    Constant, Device, NodeId, PinDirection, PinId, PipId, SiteId, Through, TileId, WireId,
+    Constant, Device, NodeId, PinDirection, PinId, PipId, SiteId, Through, TileId, WireId, WireName,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::iter;

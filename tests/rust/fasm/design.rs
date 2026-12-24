@@ -1,5 +1,6 @@
 use fasm::Expression::{self, And, Not, Or};
-use fasm::{Number, Pin, SettingValue, ValidationError, Value, ValueFormat, is_name, is_site_name};
+use fasm::{Number, Pin, SettingValue, ValidationError, Value, ValueFormat};
+use fasm_device::{is_name, is_site_name};
 use rstest::rstest;
 
 #[rstest]

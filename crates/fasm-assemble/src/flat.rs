@@ -6,9 +6,11 @@ use crate::route_reader::{
 use crate::words::{Claim, Words, table};
 use fasm::{
     Annotation, Design, Hop, Instance, InstanceStatement, Item, Line, Link, Lut, Net, NetStatement,
-    NetStatementKind, Pin, Route, RouteStart, Setting, SettingValue, Span, Step, WireName,
+    NetStatementKind, Pin, Route, RouteStart, Setting, SettingValue, Span, Step,
 };
-use fasm_device::{Constant, Device, DeviceError, FeatureId, PipId, SettingKind, SiteId, WireId};
+use fasm_device::{
+    Constant, Device, DeviceError, FeatureId, PipId, SettingKind, SiteId, WireId, WireName,
+};
 use fasm_elaborate::Fault;
 use fasm_elaborate::fault::{Faults, Sources};
 use fasm_elaborate::unknown::{unknown_lut_input, unknown_lut_output, unknown_option};

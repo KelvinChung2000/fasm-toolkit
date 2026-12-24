@@ -5,7 +5,7 @@ use super::tree::{
 use crate::design::Number;
 use crate::error::ValidationError;
 use crate::model::{Address, Annotation, SetFeature};
-use crate::parser::is_name;
+use fasm_device::is_name;
 use std::borrow::Cow;
 
 impl Feature {

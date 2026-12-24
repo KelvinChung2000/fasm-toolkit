@@ -18,13 +18,13 @@ mod source;
 mod writer;
 
 pub use design::{
-    Call, CallId, Constant, Design, Expression, FileId, Header, Hop, Instance, InstanceStatement,
-    Item, LineStatement, Link, Lut, Net, NetStatement, NetStatementKind, Number, Pin, PipName,
-    Prohibit, ProhibitKind, Route, RouteStart, Setting, SettingValue, Span, Step, WireName,
+    Call, CallId, Design, Expression, FileId, Header, Hop, Instance, InstanceStatement, Item,
+    LineStatement, Link, Lut, Net, NetStatement, NetStatementKind, Number, Pin, Prohibit,
+    ProhibitKind, Route, RouteStart, Setting, SettingValue, Span, Step,
 };
 pub use error::{ParseError, ValidationError};
 pub use files::{Files, ImportPlace, LoadError, LoadFault, with_line_feeds};
 pub use model::{Address, Annotation, Line, SetFeature, Value, ValueFormat};
-pub use parser::{is_name, is_program, is_site_name, parse};
+pub use parser::{is_program, parse};
 pub use source::{Source, format, load_source, load_source_from};
 pub use writer::{to_canonical_text, to_text};

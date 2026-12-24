@@ -130,7 +130,6 @@ name = "fasm-device"
 version = "0.1.3"
 dependencies = [
  "derive_more",
- "fasm-toolkit",
  "hashbrown",
  "himbaechel-chipdb",
  "rustc-hash",
@@ -209,6 +208,7 @@ name = "fasm-toolkit"
 version = "0.1.3"
 dependencies = [
  "derive_more",
+ "fasm-device",
  "itertools",
  "num-bigint",
  "thiserror",

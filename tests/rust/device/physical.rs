@@ -1,6 +1,6 @@
-use fasm::{Constant, Header, Pin};
+use fasm::{Header, Pin};
 use fasm_assemble::{NetDriver, PhysicalCell, PhysicalNet, PhysicalNetlist, assemble, compile};
-use fasm_device::Device;
+use fasm_device::{Constant, Device};
 use fasm_elaborate::write_design;
 use himbaechel_chipdb::chipdb::FormatVersion;
 use rstest::rstest;

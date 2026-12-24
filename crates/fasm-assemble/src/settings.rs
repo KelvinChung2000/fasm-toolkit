@@ -1,5 +1,6 @@
 use crate::PhysicalCell;
 use crate::flat::same_value;
+use crate::words::feature_bits;
 use fasm::{
     Address, InstanceStatement, Line, Number, SetFeature, Setting, SettingValue, Value, ValueFormat,
 };
@@ -33,7 +34,7 @@ impl<'d> Settings<'d> {
     pub(crate) fn new(device: &'d Device, plain: &[Line], cells: &[PhysicalCell]) -> Self {
         let mut uses = FxHashMap::default();
         let mut count = |feature: &SetFeature| {
-            let feature = device.find_feature(feature).expect(CHECKED);
+            let feature = device.find_feature(feature_bits(feature)).expect(CHECKED);
             *uses.entry(feature).or_insert(0) += 1;
         };
         for feature in plain.iter().filter_map(|line| line.set_feature.as_ref()) {
@@ -71,7 +72,9 @@ impl<'d> Settings<'d> {
     /// The setting that says the same as `line`, if there is exactly one.
     fn setting(&self, line: &Line, site: SiteId) -> Option<Setting> {
         let feature = line.set_feature.as_ref()?;
-        let id = (self.device.find_feature(&full(feature, site, self.device))).expect(CHECKED);
+        let full = full(feature, site, self.device);
+        let id = self.device.find_feature(feature_bits(&full));
+        let id = id.expect(CHECKED);
         let mut found = self.device.settings(site).iter().flat_map(|setting| {
             let options = match &setting.value {
                 SettingKind::Options(options) => options.as_slice(),

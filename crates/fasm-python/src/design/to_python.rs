@@ -2,9 +2,9 @@ use super::DesignTypes;
 use crate::convert::tuple;
 use fasm::{
     Call, CallId, Design, Expression, FileId, Header, Hop, Instance, InstanceStatement, Item, Net,
-    NetStatementKind, Pin, PipName, ProhibitKind, RouteStart, Setting, SettingValue, Span, Step,
-    WireName,
+    NetStatementKind, Pin, ProhibitKind, RouteStart, Setting, SettingValue, Span, Step,
 };
+use fasm_device::{PipName, WireName};
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyString, PyTuple};
 

@@ -1,7 +1,7 @@
 use crate::evaluate::ProgramFault;
 use derive_more::with_trait::Display;
-use fasm::{Call, Design, FileId, Pin, PipName, SettingValue, Span, WireName};
-use fasm_device::{Device, DeviceError, Repr, Through};
+use fasm::{Call, Design, FileId, Pin, SettingValue, Span};
+use fasm_device::{Device, DeviceError, PipName, Repr, Through, WireName};
 use itertools::Itertools;
 use std::fmt::{self, Formatter};
 use std::ops::Range;

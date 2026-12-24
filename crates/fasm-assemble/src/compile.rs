@@ -6,10 +6,12 @@ use crate::occupancy::Occupancy;
 use crate::placement::{Placed, Placement};
 use crate::prepare::prepared;
 use crate::prohibit::Prohibited;
-use crate::words::{Claim, Words};
+use crate::words::{Claim, Words, enabled, feature_bits};
 use crate::{NetDriver, PhysicalNet};
-use fasm::{Annotation, Design, Instance, Item, Line, Pin, PipName, SetFeature, Span};
-use fasm_device::{Constant, Device, DeviceError, FeatureId, NodeId, PipId, SiteId, WireId};
+use fasm::{Annotation, Design, Instance, Item, Line, Pin, SetFeature, Span};
+use fasm_device::{
+    Constant, Device, DeviceError, FeatureId, NodeId, PipId, PipName, SiteId, WireId,
+};
 use fasm_elaborate::fault::{Code, Faults, Sources, settled, settled_but_open};
 use fasm_elaborate::{DesignError, Diagnostic, Fault, WireDriver};
 use num_bigint::BigUint;
@@ -237,7 +239,7 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
 
     /// The feature of a line, which must agree with the settings and LUT equations.
     fn line_feature(&mut self, feature: &SetFeature, span: Option<&'a Span>) -> Option<FeatureId> {
-        let found = self.device.find_feature(feature);
+        let found = self.device.find_feature(feature_bits(feature));
         let found = self.faults.reporting(span, found)?;
         let claim = Claim::line(feature, span);
         let agrees = self.words.check(found, &claim, self.device);
@@ -277,7 +279,7 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
             }
             InstancePart::Feature(feature) => {
                 self.set_bits(feature, &BigUint::from(1u8), span);
-                self.annotated(feature, self.device.enabled(feature))
+                self.annotated(feature, enabled(self.device.feature_full_name(feature)))
             }
             InstancePart::Word(feature) => {
                 let word = self.words.set_feature(feature, self.device);
@@ -392,7 +394,7 @@ impl<'a, 'd: 'a> Compiler<'a, 'd> {
                 self.faults.report(fault, span);
             }
         }
-        features
+        features.into_iter().map(enabled).collect()
     }
 
     fn lines(&mut self, item: FlatItem<'a>) -> Vec<Line> {
