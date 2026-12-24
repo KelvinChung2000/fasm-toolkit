@@ -1,7 +1,7 @@
-use fasm_assemble::{Footprint, anchors, compile, footprint};
-use fasm_device::PinDirection;
-use fasm_elaborate::DesignError;
 use fasmpp::language::parse_expression;
+use fasmpp_assemble::{Footprint, anchors, compile, footprint};
+use fasmpp_elaborate::DesignError;
+use himbaechel_device::PinDirection;
 use rstest::rstest;
 
 use crate::support::names::{COLUMN, Names, ROW, codes};

@@ -1,11 +1,11 @@
-use fasm_assemble::{LiftError, LiftWarning, compile, lift};
-use fasm_device::Device;
-use fasm_elaborate::write_design;
+use fasmpp_assemble::{LiftError, LiftWarning, compile, lift};
+use fasmpp_elaborate::write_design;
 use himbaechel_chipdb::chipdb::FormatVersion;
 use himbaechel_chipdb::chipdb::fabric::{Fabric, FabricPip, FabricTileType, FabricWire};
 use himbaechel_chipdb::fasm_section::{
     FasmSection, Feature, Pin, PinDirection, Pip, PipKind, Site, Tile, TileType, with_fasm_section,
 };
+use himbaechel_device::Device;
 use rstest::rstest;
 
 use crate::support::devices::device;

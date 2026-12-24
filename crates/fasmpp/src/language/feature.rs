@@ -5,7 +5,7 @@ use super::tree::{
 use fasm::Number;
 use fasm::ValidationError;
 use fasm::{Address, Annotation, SetFeature};
-use fasm_device::is_name;
+use himbaechel_device::is_name;
 use std::borrow::Cow;
 
 impl Feature {

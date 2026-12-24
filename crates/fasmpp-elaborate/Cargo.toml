@@ -1,0 +1,20 @@
+[package]
+name = "fasmpp-elaborate"
+version.workspace = true
+description = "The elaboration of FASM++, from a program to a flat design for a device"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "../../README.md"
+keywords = ["fasm", "fpga", "eda", "place-and-route", "bitstream"]
+categories = ["science"]
+
+[dependencies]
+derive_more.workspace = true
+fasm.workspace = true
+fasmpp.workspace = true
+himbaechel-device.workspace = true
+itertools.workspace = true
+rustc-hash.workspace = true
+strum.workspace = true
+thiserror.workspace = true

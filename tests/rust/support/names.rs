@@ -1,7 +1,7 @@
 use super::{source_first, two_tile};
-use fasm_device::Device;
-use fasm_elaborate::DesignError;
+use fasmpp_elaborate::DesignError;
 use himbaechel_chipdb::chipdb::FormatVersion;
+use himbaechel_device::Device;
 
 /// The names that differ between the two fabrics. A text calls them `PART`, `TILE`,
 /// `MIX_SITE`, `PAD_SITE`, `MIX_NAME` and `KIND`, and the feature of a PIP `source>destination`.

@@ -1,5 +1,5 @@
-use fasm_device::Device;
-use fasm_lsp::{ServerError, run};
+use fasmpp_lsp::{ServerError, run};
+use himbaechel_device::Device;
 use ls_types::{CompletionItemKind, Uri};
 use lsp_server::{Connection, Message, Notification, Request, Response};
 use rstest::rstest;

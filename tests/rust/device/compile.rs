@@ -1,11 +1,11 @@
 use fasm::parse;
-use fasm_assemble::{compile, occupy};
-use fasm_device::{Constant, Device};
 use fasmpp::{
     Design, Expression, Instance, InstanceStatement, Item, Net, NetStatement, NetStatementKind,
     Pin, Step,
 };
+use fasmpp_assemble::{compile, occupy};
 use himbaechel_chipdb::chipdb::FormatVersion;
+use himbaechel_device::{Constant, Device};
 use rstest::rstest;
 use std::collections::{HashMap, HashSet};
 

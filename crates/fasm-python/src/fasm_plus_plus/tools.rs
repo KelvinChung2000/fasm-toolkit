@@ -6,14 +6,14 @@ use crate::plain_fasm::{
     FasmSyntaxError, FasmValidationError, parse_error, parse_error_with, read_line,
 };
 use crate::python::{Members, tuple};
-use fasm_assemble::{
+use fasmpp::language::{Expression, LoadedProgram, parse_expression};
+use fasmpp::{Design, LoadError, LoadFault};
+use fasmpp_assemble::{
     Footprint, Hdl, LiftError, LiftWarning, Occupancy, anchors, compile, footprint, lift, occupy,
     stub,
 };
-use fasm_device::{Device, PipId, SearchSpace, SiteId};
-use fasm_elaborate::{DesignError, ReadError, Renamed, load_design, write_design};
-use fasmpp::language::{Expression, LoadedProgram, parse_expression};
-use fasmpp::{Design, LoadError, LoadFault};
+use fasmpp_elaborate::{DesignError, ReadError, Renamed, load_design, write_design};
+use himbaechel_device::{Device, PipId, SearchSpace, SiteId};
 use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyTuple};
@@ -403,6 +403,6 @@ pub fn lift_lines<'py>(
 #[pyo3(signature = (*, device))]
 pub fn serve_editor(py: Python<'_>, device: Option<&Bound<'_, PyDevice>>) -> PyResult<()> {
     let device = device.map(|device| Arc::clone(&device.get().device));
-    py.detach(|| fasm_lsp::serve(device))
+    py.detach(|| fasmpp_lsp::serve(device))
         .map_err(|error| LanguageServerError::new_err(error.to_string()))
 }

@@ -1,5 +1,5 @@
-use fasm_assemble::{Unroutable, compile, occupy};
-use fasm_device::SearchError;
+use fasmpp_assemble::{Unroutable, compile, occupy};
+use himbaechel_device::SearchError;
 use rstest::rstest;
 
 use crate::support::names::{COLUMN, Names, ROW, TWO_TILE, codes};

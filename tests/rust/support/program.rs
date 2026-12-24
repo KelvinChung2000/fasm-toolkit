@@ -1,8 +1,8 @@
 use super::names::Names;
-use fasm_assemble::compile;
-use fasm_elaborate::{DesignError, evaluate, write_design};
 use fasmpp::language::{LoadedProgram, parse_program};
 use fasmpp::{Design, FileId};
+use fasmpp_assemble::compile;
+use fasmpp_elaborate::{DesignError, evaluate, write_design};
 
 pub const HEADER: &str = "design d for \"PART\"\n";
 

@@ -4,8 +4,8 @@ mod to_python;
 use crate::chip_database::constants;
 use crate::plain_fasm::LineTypes;
 use crate::python::Members;
-use fasm_device::Constant;
 use fasmpp::Link;
+use himbaechel_device::Constant;
 use pyo3::intern;
 use pyo3::prelude::*;
 

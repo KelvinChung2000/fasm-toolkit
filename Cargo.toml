@@ -2,13 +2,13 @@
 resolver = "3"
 members = [
     "crates/fasm",
-    "crates/fasm-assemble",
-    "crates/fasm-device",
-    "crates/fasm-elaborate",
-    "crates/fasm-lsp",
     "crates/fasm-python",
     "crates/fasmpp",
+    "crates/fasmpp-assemble",
+    "crates/fasmpp-elaborate",
+    "crates/fasmpp-lsp",
     "crates/himbaechel-chipdb",
+    "crates/himbaechel-device",
     "tests/rust",
 ]
 
@@ -23,13 +23,13 @@ crossbeam-channel = "0.5.17"
 derive_more = { version = "2.1.1", features = ["add", "debug", "display", "eq"] }
 dunce = "1.0.5"
 fasm = { package = "fasm-toolkit", path = "crates/fasm" }
-fasm-assemble = { path = "crates/fasm-assemble" }
-fasm-device = { path = "crates/fasm-device" }
-fasm-elaborate = { path = "crates/fasm-elaborate" }
-fasm-lsp = { path = "crates/fasm-lsp" }
 fasmpp = { path = "crates/fasmpp" }
+fasmpp-assemble = { path = "crates/fasmpp-assemble" }
+fasmpp-elaborate = { path = "crates/fasmpp-elaborate" }
+fasmpp-lsp = { path = "crates/fasmpp-lsp" }
 hashbrown = { version = "0.17.2", default-features = false }
 himbaechel-chipdb = { path = "crates/himbaechel-chipdb" }
+himbaechel-device = { path = "crates/himbaechel-device" }
 indexmap = "2.15.0"
 itertools = "0.16.0"
 ls-types = "0.0.6"

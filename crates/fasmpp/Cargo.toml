@@ -12,7 +12,7 @@ categories = ["parser-implementations", "science"]
 [dependencies]
 derive_more.workspace = true
 fasm.workspace = true
-fasm-device.workspace = true
+himbaechel-device.workspace = true
 itertools.workspace = true
 thiserror.workspace = true
 winnow.workspace = true

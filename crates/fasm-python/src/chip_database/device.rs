@@ -3,7 +3,7 @@ use super::{
     UnsupportedSiteError, constants, pin_directions, pip_kinds,
 };
 use crate::python::{Members, field, tuple};
-use fasm_device::{
+use himbaechel_device::{
     ChipDbError, Constant, Device, DeviceError, FeatureBits, LoadError, Lut, NodeId, PinDirection,
     PipId, PipKind, PipName, RouteSearch, SearchSpace, Setting, SettingKind, SiteId, Target,
     TileId, Unsupported, WholeDevice, WireId,

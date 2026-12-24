@@ -2,12 +2,12 @@ use super::DesignTypes;
 use crate::plain_fasm::{FasmValidationError, read_annotations, read_line};
 use crate::python::{field, read_all, unexpected};
 use fasm::{Number, Value};
-use fasm_device::{PipName, WireName};
 use fasmpp::{
     Call, CallId, Design, Expression, FileId, Header, Hop, Instance, InstanceStatement, Item,
     LineStatement, Lut, Net, NetStatement, NetStatementKind, Pin, Prohibit, ProhibitKind, Route,
     RouteStart, Setting, SettingValue, Span, Step,
 };
+use himbaechel_device::{PipName, WireName};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyString};

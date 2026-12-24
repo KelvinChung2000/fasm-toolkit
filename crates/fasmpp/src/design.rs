@@ -1,5 +1,5 @@
 use fasm::{Annotation, Line, Number};
-use fasm_device::{Constant, PipName, WireName};
+use himbaechel_device::{Constant, PipName, WireName};
 use std::num::NonZeroU32;
 use std::ops::Range;
 use std::path::PathBuf;

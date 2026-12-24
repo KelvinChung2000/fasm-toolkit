@@ -18,15 +18,15 @@ test = false
 
 [dependencies]
 fasm.workspace = true
-fasm-assemble.workspace = true
-fasm-device.workspace = true
-fasm-elaborate.workspace = true
 fasmpp.workspace = true
+fasmpp-assemble.workspace = true
+fasmpp-elaborate.workspace = true
 himbaechel-chipdb = { workspace = true, features = ["test-utils"] }
+himbaechel-device.workspace = true
 rstest.workspace = true
 
 [dev-dependencies]
-fasm-lsp.workspace = true
+fasmpp-lsp.workspace = true
 ls-types.workspace = true
 lsp-server.workspace = true
 num-bigint.workspace = true

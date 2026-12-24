@@ -111,77 +111,16 @@ dependencies = [
 ]
 
 [[package]]
-name = "fasm-assemble"
-version = "0.1.3"
-dependencies = [
- "fasm-device",
- "fasm-elaborate",
- "fasm-toolkit",
- "fasmpp",
- "himbaechel-chipdb",
- "indexmap",
- "itertools",
- "num-bigint",
- "rustc-hash",
- "thiserror",
-]
-
-[[package]]
-name = "fasm-device"
-version = "0.1.3"
-dependencies = [
- "derive_more",
- "hashbrown",
- "himbaechel-chipdb",
- "rustc-hash",
- "strum",
- "thiserror",
-]
-
-[[package]]
-name = "fasm-elaborate"
-version = "0.1.3"
-dependencies = [
- "derive_more",
- "fasm-device",
- "fasm-toolkit",
- "fasmpp",
- "itertools",
- "rustc-hash",
- "strum",
- "thiserror",
-]
-
-[[package]]
-name = "fasm-lsp"
-version = "0.1.3"
-dependencies = [
- "crossbeam-channel",
- "dunce",
- "fasm-assemble",
- "fasm-device",
- "fasm-elaborate",
- "fasm-toolkit",
- "fasmpp",
- "itertools",
- "ls-types",
- "lsp-server",
- "rstest",
- "serde_json",
- "thiserror",
-]
-
-[[package]]
 name = "fasm-python"
 version = "0.1.3"
 dependencies = [
- "fasm-assemble",
- "fasm-device",
- "fasm-elaborate",
- "fasm-lsp",
  "fasm-toolkit",
  "fasmpp",
+ "fasmpp-assemble",
+ "fasmpp-elaborate",
+ "fasmpp-lsp",
  "himbaechel-chipdb",
+ "himbaechel-device",
  "indexmap",
  "num-bigint",
  "pyo3",
@@ -192,13 +131,13 @@ dependencies = [
 name = "fasm-tests"
 version = "0.0.0"
 dependencies = [
- "fasm-assemble",
- "fasm-device",
- "fasm-elaborate",
- "fasm-lsp",
  "fasm-toolkit",
  "fasmpp",
+ "fasmpp-assemble",
+ "fasmpp-elaborate",
+ "fasmpp-lsp",
  "himbaechel-chipdb",
+ "himbaechel-device",
  "ls-types",
  "lsp-server",
  "num-bigint",
@@ -223,11 +162,60 @@ name = "fasmpp"
 version = "0.1.3"
 dependencies = [
  "derive_more",
- "fasm-device",
  "fasm-toolkit",
+ "himbaechel-device",
  "itertools",
  "thiserror",
  "winnow",
+]
+
+[[package]]
+name = "fasmpp-assemble"
+version = "0.1.3"
+dependencies = [
+ "fasm-toolkit",
+ "fasmpp",
+ "fasmpp-elaborate",
+ "himbaechel-chipdb",
+ "himbaechel-device",
+ "indexmap",
+ "itertools",
+ "num-bigint",
+ "rustc-hash",
+ "thiserror",
+]
+
+[[package]]
+name = "fasmpp-elaborate"
+version = "0.1.3"
+dependencies = [
+ "derive_more",
+ "fasm-toolkit",
+ "fasmpp",
+ "himbaechel-device",
+ "itertools",
+ "rustc-hash",
+ "strum",
+ "thiserror",
+]
+
+[[package]]
+name = "fasmpp-lsp"
+version = "0.1.3"
+dependencies = [
+ "crossbeam-channel",
+ "dunce",
+ "fasm-toolkit",
+ "fasmpp",
+ "fasmpp-assemble",
+ "fasmpp-elaborate",
+ "himbaechel-device",
+ "itertools",
+ "ls-types",
+ "lsp-server",
+ "rstest",
+ "serde_json",
+ "thiserror",
 ]
 
 [[package]]
@@ -315,6 +303,18 @@ dependencies = [
  "rustc-hash",
  "thiserror",
  "zerocopy",
+]
+
+[[package]]
+name = "himbaechel-device"
+version = "0.1.3"
+dependencies = [
+ "derive_more",
+ "hashbrown",
+ "himbaechel-chipdb",
+ "rustc-hash",
+ "strum",
+ "thiserror",
 ]
 
 [[package]]
