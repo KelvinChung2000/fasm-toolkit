@@ -41,67 +41,6 @@
    :members: edit, Editor, Selection
 ```
 
-## FASM++
-
-```{eval-rst}
-.. automodule:: fasm_toolkit.design
-   :members: Design, Header, Instance, Setting, Number, Lut, Input, Not, And, Xor, Or, Net, NetStatement, Outpin, Inpin, Pin, Route, Hop, Link, WireName, WireStep, Through, Prohibit, Region, Call, WrittenDesign, load_design, write_design
-
-.. autofunction:: fasm_toolkit.compile_design
-
-.. autofunction:: fasm_toolkit.lift_design
-
-
-.. autofunction:: fasm_toolkit.occupy
-
-.. autoclass:: fasm_toolkit.Occupancy
-   :members:
-
-.. autofunction:: fasm_toolkit.find_routes
-
-.. autoclass:: fasm_toolkit.DesignError
-
-.. autoclass:: fasm_toolkit.Diagnostic
-   :members:
-
-.. autoclass:: fasm_toolkit.Via
-   :members:
-```
-
-## Macros
-
-```{eval-rst}
-.. automodule:: fasm_toolkit.macros
-   :members:
-```
-
-## Devices
-
-A device comes from a nextpnr-himbaechel chip database that has FASM names. No published
-generator writes these names yet, and a chip database without them is rejected.
-
-```{eval-rst}
-.. autoclass:: fasm_toolkit.Device
-   :members:
-
-.. automodule:: fasm_toolkit.device
-   :members:
-```
-
-## FASM names of a chip database
-
-A generator calls `add_fasm_names` with the finished chip data and the names of its tiles,
-PIPs and sites. Every PIP and every tile must have an entry. `site_settings` makes the
-settings of a site from its features.
-
-```{literalinclude} ../examples/03_add_fasm_names.py
-```
-
-```{eval-rst}
-.. automodule:: fasm_toolkit.chipdb
-   :members:
-```
-
 ## Errors
 
 ```{eval-rst}

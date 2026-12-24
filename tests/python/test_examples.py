@@ -29,11 +29,6 @@ def test_edit_example_changes_only_intended_lines() -> None:
     assert "# power-on configuration" in text
 
 
-def test_fasm_names_example_prints_the_features_of_a_pip() -> None:
-    text = load_example("03_add_fasm_names.py").main()
-    assert text == "X0Y0.O.OUT\nX0Y0.A.FF.BYPASS\nX0Y0.OUT.DRIVE\n"
-
-
 @pytest.mark.parametrize("name", ["01_generate.py", "02_edit.py"])
 def test_example_main_returns_text(name: str) -> None:
     assert isinstance(load_example(name).main(), str)

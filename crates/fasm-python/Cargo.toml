@@ -14,13 +14,5 @@ crate-type = ["cdylib"]
 [dependencies]
 fasm.workspace = true
 fasm-pyo3.workspace = true
-fasmpp.workspace = true
-fasmpp-assemble.workspace = true
-fasmpp-elaborate.workspace = true
-fasmpp-lsp.workspace = true
-himbaechel-chipdb.workspace = true
-himbaechel-device.workspace = true
-indexmap.workspace = true
 num-bigint.workspace = true
 pyo3.workspace = true
-self_cell.workspace = true
