@@ -1,6 +1,7 @@
-use crate::design::{FileId, Link, Number, Span};
-use crate::model::{Address, Annotation, SetFeature};
+use crate::design::{FileId, Link, Span};
 use derive_more::Display;
+use fasm::Number;
+use fasm::{Address, Annotation, SetFeature};
 use std::iter;
 
 /// A part of a text. `line` counts from one and is the line of `start`. The default is for a

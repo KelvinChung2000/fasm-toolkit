@@ -1,8 +1,8 @@
 use crate::hdl_words;
 use crate::macros::{places, ports};
-use fasm::language::{Expression, LoadedProgram};
 use fasm_device::{Device, PinDirection};
 use fasm_elaborate::{DesignError, Fault};
+use fasmpp::language::{Expression, LoadedProgram};
 use indexmap::IndexMap;
 use itertools::Itertools;
 use std::iter;

@@ -1,0 +1,18 @@
+[package]
+name = "fasmpp"
+version.workspace = true
+description = "The language of FASM++: its model, parser, formatter and loader"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "../../README.md"
+keywords = ["fasm", "fpga", "eda", "parser", "place-and-route"]
+categories = ["parser-implementations", "science"]
+
+[dependencies]
+derive_more.workspace = true
+fasm.workspace = true
+fasm-device.workspace = true
+itertools.workspace = true
+thiserror.workspace = true
+winnow.workspace = true

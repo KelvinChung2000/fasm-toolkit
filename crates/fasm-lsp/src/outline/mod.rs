@@ -5,9 +5,9 @@
 mod statements;
 mod values;
 
-use fasm::Link;
-use fasm::language::{Token, TokenKind};
 use fasm_device::Device;
+use fasmpp::Link;
+use fasmpp::language::{Token, TokenKind};
 use statements::Reader;
 use std::ops::Range;
 

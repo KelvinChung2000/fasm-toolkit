@@ -4,15 +4,16 @@ use super::values::{List, Region, Value};
 use super::{Evaluated, Evaluator, Flow, Place, Reported};
 use crate::Fault;
 use crate::unknown::{unknown_lut_input, unknown_lut_output, unknown_option};
-use fasm::language::{
+use fasm::{Address, Line, Number};
+use fasm_device::{Lut, LutOutput, SettingKind, SiteId};
+use fasmpp::language::{
     BinaryOperator, Block, ConfigStatement, Configure, Entry, EntryBits, Expression,
     ExpressionKind, Feature, Item, Name, TextRange, UnaryOperator,
 };
-use fasm::{
-    Address, Expression as Logic, InstanceStatement, Line, LineStatement, Number, Prohibit,
-    ProhibitKind, Setting, SettingValue, Span,
+use fasmpp::{
+    Expression as Logic, InstanceStatement, LineStatement, Prohibit, ProhibitKind, Setting,
+    SettingValue, Span,
 };
-use fasm_device::{Lut, LutOutput, SettingKind, SiteId};
 use rustc_hash::FxHashMap;
 use std::borrow::Cow;
 use std::rc::Rc;
@@ -170,7 +171,7 @@ impl<'a> Evaluator<'a> {
             self.note_entry(entry, bel, output.map(|output| (output.lut, output.output)));
         }
         if let Some(output) = output {
-            return Ok(InstanceStatement::Lut(fasm::Lut {
+            return Ok(InstanceStatement::Lut(fasmpp::Lut {
                 name: output.lut.name.clone(),
                 output: output.output.name.clone(),
                 function: self.logic(value, output)?,

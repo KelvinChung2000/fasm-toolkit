@@ -13,6 +13,7 @@ categories = ["science"]
 fasm.workspace = true
 fasm-device.workspace = true
 fasm-elaborate.workspace = true
+fasmpp.workspace = true
 himbaechel-chipdb.workspace = true
 indexmap.workspace = true
 itertools.workspace = true

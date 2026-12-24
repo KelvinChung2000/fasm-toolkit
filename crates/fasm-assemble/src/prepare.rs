@@ -1,10 +1,10 @@
 use crate::placement::Placement;
-use fasm::{
-    Design, Hop, Item, Link, Net, NetStatement, NetStatementKind, Pin, Route, RouteStart, Step,
-};
 use fasm_device::Device;
 use fasm_elaborate::fault::{Faults, Sources, settled};
 use fasm_elaborate::{DesignError, Fault};
+use fasmpp::{
+    Design, Hop, Item, Link, Net, NetStatement, NetStatementKind, Pin, Route, RouteStart, Step,
+};
 use std::borrow::Cow;
 
 /// `design` where each pin that a net only names is a path with a gap. Every tool that needs

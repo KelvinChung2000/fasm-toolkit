@@ -1,6 +1,6 @@
-use fasm::{Instance, Pin, Span};
 use fasm_device::{Device, SiteId, WireId};
 use fasm_elaborate::Fault;
+use fasmpp::{Instance, Pin, Span};
 use std::collections::HashMap;
 
 /// A part of a design and the statement that it came from.

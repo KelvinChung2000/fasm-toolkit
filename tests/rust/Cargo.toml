@@ -21,6 +21,7 @@ fasm.workspace = true
 fasm-assemble.workspace = true
 fasm-device.workspace = true
 fasm-elaborate.workspace = true
+fasmpp.workspace = true
 himbaechel-chipdb = { workspace = true, features = ["test-utils"] }
 rstest.workspace = true
 

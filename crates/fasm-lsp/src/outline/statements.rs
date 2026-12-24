@@ -1,7 +1,7 @@
 use super::{BlockKind, Definition, Outline, Role, Shape, Word, configured, plain, role_of};
-use fasm::Link;
-use fasm::language::{Token, TokenKind, tokens};
 use fasm_device::Device;
+use fasmpp::Link;
+use fasmpp::language::{Token, TokenKind, tokens};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 

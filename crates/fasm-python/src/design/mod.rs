@@ -2,8 +2,8 @@ mod from_python;
 mod to_python;
 
 use crate::convert::{LineTypes, Members};
-use fasm::Link;
 use fasm_device::Constant;
+use fasmpp::Link;
 use pyo3::intern;
 use pyo3::prelude::*;
 

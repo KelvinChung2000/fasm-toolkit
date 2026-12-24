@@ -1,4 +1,4 @@
-use crate::error::ParseError;
+use fasm::ParseError;
 use itertools::Itertools;
 use std::fmt::{self, Display, Formatter};
 use std::io;

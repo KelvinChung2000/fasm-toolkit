@@ -1,6 +1,6 @@
 use crate::design::{Pin, SettingValue};
 use crate::language::{Name, Spelled};
-use crate::writer::Quoted;
+use fasm::grammar::Quoted;
 use std::fmt::{self, Display, Formatter};
 
 impl Display for Pin {

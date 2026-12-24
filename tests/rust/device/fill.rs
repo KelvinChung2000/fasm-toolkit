@@ -1,6 +1,6 @@
-use fasm::{Design, Item, NetStatement, NetStatementKind, Pin};
 use fasm_assemble::{RouteOptions, RouteSearch, compile, occupy, route};
 use fasm_elaborate::DesignError;
+use fasmpp::{Design, Item, NetStatement, NetStatementKind, Pin};
 use rstest::rstest;
 
 use crate::support::names::{COLUMN, Names, ROW, SOURCE_FIRST, TWO_TILE, codes};

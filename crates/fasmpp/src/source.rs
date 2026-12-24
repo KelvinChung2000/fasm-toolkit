@@ -1,8 +1,7 @@
-use crate::design::{Design, FileId, Item};
-use crate::error::ParseError;
+use crate::design::{Design, FileId, Item, LineStatement, Span};
 use crate::files::{Files, LoadError, LoadFault, with_line_feeds};
 use crate::language::{LoadedProgram, load_imports, parse_program};
-use crate::parser::{is_program, parse, parse_lines};
+use fasm::{NumberedLine, ParseError, ValidationError, numbered_lines, parse};
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
@@ -24,6 +23,54 @@ pub fn format(text: &str) -> Result<String, ParseError> {
             .map(|line| format!("{line}\n"))
             .collect()),
     }
+}
+
+/// Whether `text` is FASM++ and not FASM. The first line that is not blank or a comment tells it:
+/// `design` and a name start a program, but `design` alone is a feature.
+pub fn is_program(text: &str) -> bool {
+    const SPACES: [char; 2] = [' ', '\t'];
+    let first = (text.lines())
+        .map(|line| line.trim_start_matches(SPACES))
+        .find(|line| !line.is_empty() && !line.starts_with('#'));
+    let Some(after) = first.and_then(|line| line.strip_prefix("design")) else {
+        return false;
+    };
+    let name = after.trim_start_matches(SPACES);
+    let starts_name = |c: char| c.is_ascii_alphabetic() || matches!(c, '_' | '`');
+    name.len() < after.len() && name.starts_with(starts_name)
+}
+
+/// Fails if a place in `text` does not fit in a [`Span`](crate::Span).
+pub(crate) fn check_length(text: &str) -> Result<(), ParseError> {
+    if u32::try_from(text.len()).is_err() {
+        return Err(ParseError::Invalid {
+            line: 1,
+            error: ValidationError::TextTooLong { bytes: text.len() },
+        });
+    }
+    Ok(())
+}
+
+/// The lines of FASM in `text`, each with its place.
+fn parse_lines(text: &str) -> Result<Vec<LineStatement>, ParseError> {
+    check_length(text)?;
+    let offset = |bytes| u32::try_from(bytes).expect("the text has at most `u32::MAX` bytes");
+    let statement = |NumberedLine {
+                         line,
+                         number,
+                         bytes,
+                     }| LineStatement {
+        line,
+        span: Some(Span {
+            line: offset(number),
+            bytes: Some(offset(bytes.start)..offset(bytes.end)),
+            file: FileId::MAIN,
+            via: None,
+        }),
+    };
+    numbered_lines(text)
+        .map(|found| found.map(statement))
+        .collect()
 }
 
 /// The files on the disk.

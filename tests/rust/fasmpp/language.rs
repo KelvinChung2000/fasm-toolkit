@@ -1,9 +1,10 @@
-use fasm::language::{
+use fasm::{Annotation, ParseError};
+use fasmpp::language::{
     Assigned, BinaryOperator, ConfigStatement, EntryBits, Expression, ExpressionKind, Name,
     Program, Statement, Step, TargetStep, TextRange, Token, TokenKind, Type, parse_expression,
     parse_program, tokens,
 };
-use fasm::{Annotation, FileId, Link, ParseError};
+use fasmpp::{FileId, Link};
 use rstest::rstest;
 use std::thread;
 

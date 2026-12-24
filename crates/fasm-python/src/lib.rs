@@ -7,7 +7,8 @@ mod device;
 mod tools;
 
 use convert::{LineTypes, read_annotation, read_feature, read_line, tuple};
-use fasm::{Line, LoadError, LoadFault, ParseError, Value};
+use fasm::{Line, ParseError, Value};
+use fasmpp::{LoadError, LoadFault};
 use num_bigint::BigUint;
 use pyo3::prelude::*;
 use pyo3::types::PyTuple;
@@ -106,7 +107,7 @@ fn lines_to_str(lines: &Bound<'_, PyAny>, canonical: bool) -> PyResult<String> {
 /// Return the text of a FASM or FASM++ file with normal white space.
 #[pyfunction]
 fn format_text(py: Python<'_>, text: &str) -> PyResult<String> {
-    py.detach(|| fasm::format(text)).map_err(parse_error)
+    py.detach(|| fasmpp::format(text)).map_err(parse_error)
 }
 
 #[pymodule]

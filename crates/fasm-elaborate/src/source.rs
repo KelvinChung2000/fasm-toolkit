@@ -1,6 +1,6 @@
 use crate::{DesignError, Renamed, evaluate, flat_program};
-use fasm::{Design, Item, LoadError, Source, load_source};
 use fasm_device::Device;
+use fasmpp::{Design, Item, LoadError, Source, load_source};
 use std::path::Path;
 use thiserror::Error;
 

@@ -13,8 +13,6 @@ categories = ["parser-implementations", "science"]
 name = "fasm"
 
 [dependencies]
-derive_more.workspace = true
-fasm-device.workspace = true
 itertools.workspace = true
 num-bigint.workspace = true
 thiserror.workspace = true

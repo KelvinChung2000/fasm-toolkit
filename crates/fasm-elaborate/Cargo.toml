@@ -13,6 +13,7 @@ categories = ["science"]
 derive_more.workspace = true
 fasm.workspace = true
 fasm-device.workspace = true
+fasmpp.workspace = true
 itertools.workspace = true
 rustc-hash.workspace = true
 strum.workspace = true

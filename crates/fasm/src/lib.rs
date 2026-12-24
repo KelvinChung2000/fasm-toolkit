@@ -7,24 +7,13 @@
 //! # Ok::<(), fasm::ParseError>(())
 //! ```
 
-mod design;
-mod design_writer;
 mod error;
-mod files;
-pub mod language;
+pub mod grammar;
 mod model;
 mod parser;
-mod source;
 mod writer;
 
-pub use design::{
-    Call, CallId, Design, Expression, FileId, Header, Hop, Instance, InstanceStatement, Item,
-    LineStatement, Link, Lut, Net, NetStatement, NetStatementKind, Number, Pin, Prohibit,
-    ProhibitKind, Route, RouteStart, Setting, SettingValue, Span, Step,
-};
 pub use error::{ParseError, ValidationError};
-pub use files::{Files, ImportPlace, LoadError, LoadFault, with_line_feeds};
-pub use model::{Address, Annotation, Line, SetFeature, Value, ValueFormat};
-pub use parser::{is_program, parse};
-pub use source::{Source, format, load_source, load_source_from};
+pub use model::{Address, Annotation, Line, Number, SetFeature, Value, ValueFormat};
+pub use parser::{NumberedLine, numbered_lines, parse};
 pub use writer::{to_canonical_text, to_text};

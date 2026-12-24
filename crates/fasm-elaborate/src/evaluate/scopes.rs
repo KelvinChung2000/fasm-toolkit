@@ -1,6 +1,6 @@
 use super::values::Value;
-use fasm::FileId;
-use fasm::language::TextRange;
+use fasmpp::FileId;
+use fasmpp::language::TextRange;
 use rustc_hash::FxHashMap;
 use std::collections::BTreeMap;
 use std::rc::Rc;

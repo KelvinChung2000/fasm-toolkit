@@ -2,14 +2,14 @@ use crate::convert::{Members, read_line, tuple};
 use crate::design::DesignTypes;
 use crate::device::{DeviceTypes, PyDevice, UnknownNameError, device_error, node_id};
 use crate::{FasmSyntaxError, FasmValidationError, load_error};
-use fasm::Design;
-use fasm::language::{Expression, LoadedProgram, parse_expression};
 use fasm_assemble::{
     Hdl, LiftError, LiftWarning, Occupancy, RouteOptions, RouteSearch, Unroutable, anchors,
     compile, footprint, lift, occupy, route, stub,
 };
 use fasm_device::{Device, PipId, SiteId};
 use fasm_elaborate::{DesignError, ReadError, Renamed, load_design, write_design};
+use fasmpp::Design;
+use fasmpp::language::{Expression, LoadedProgram, parse_expression};
 use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyTuple};
@@ -159,8 +159,10 @@ struct Source {
 
 impl Source {
     fn read(py: Python<'_>, path: &Path, macros: &[String]) -> PyResult<Self> {
-        let source = py.detach(|| fasm::load_source(path)).map_err(load_error)?;
-        let fasm::Source::Program(program) = source else {
+        let source = py
+            .detach(|| fasmpp::load_source(path))
+            .map_err(load_error)?;
+        let fasmpp::Source::Program(program) = source else {
             return Err(FasmValidationError::new_err(
                 "only FASM++ has macros. Name a file that starts with `design NAME for \"PART\"`",
             ));

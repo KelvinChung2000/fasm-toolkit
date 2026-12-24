@@ -1,11 +1,10 @@
 use crate::PhysicalCell;
 use crate::flat::same_value;
 use crate::words::feature_bits;
-use fasm::{
-    Address, InstanceStatement, Line, Number, SetFeature, Setting, SettingValue, Value, ValueFormat,
-};
+use fasm::{Address, Line, Number, SetFeature, Value, ValueFormat};
 use fasm_device::{Device, FeatureId, SettingKind, SiteId};
 use fasm_elaborate::addressed;
+use fasmpp::{InstanceStatement, Setting, SettingValue};
 use num_bigint::BigUint;
 use rustc_hash::FxHashMap;
 use std::collections::{HashMap, HashSet};

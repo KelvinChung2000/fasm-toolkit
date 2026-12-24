@@ -1,8 +1,8 @@
 use crate::placement::Placement;
-use fasm::{Route, RouteStart, Step};
 use fasm_device::{Constant, Device, DeviceError, PipId, WireId};
 use fasm_elaborate::Fault;
 use fasm_elaborate::unknown::pip_through;
+use fasmpp::{Route, RouteStart, Step};
 
 /// Where a route is before its next step.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

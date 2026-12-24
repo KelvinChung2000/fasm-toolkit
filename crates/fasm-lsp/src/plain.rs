@@ -1,5 +1,5 @@
 use crate::outline::{Role, Word};
-use fasm::language::{Token, TokenKind, tokens};
+use fasmpp::language::{Token, TokenKind, tokens};
 
 /// The words of `text`, which is FASM. A line that is not finished has the words that are there.
 pub(crate) fn words(text: &str) -> Vec<Word> {

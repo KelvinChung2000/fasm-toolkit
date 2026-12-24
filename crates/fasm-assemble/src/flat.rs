@@ -4,16 +4,17 @@ use crate::route_reader::{
     step_name,
 };
 use crate::words::{Claim, Words, table};
-use fasm::{
-    Annotation, Design, Hop, Instance, InstanceStatement, Item, Line, Link, Lut, Net, NetStatement,
-    NetStatementKind, Pin, Route, RouteStart, Setting, SettingValue, Span, Step,
-};
+use fasm::{Annotation, Line};
 use fasm_device::{
     Constant, Device, DeviceError, FeatureId, PipId, SettingKind, SiteId, WireId, WireName,
 };
 use fasm_elaborate::Fault;
 use fasm_elaborate::fault::{Faults, Sources};
 use fasm_elaborate::unknown::{unknown_lut_input, unknown_lut_output, unknown_option};
+use fasmpp::{
+    Design, Hop, Instance, InstanceStatement, Item, Link, Lut, Net, NetStatement, NetStatementKind,
+    Pin, Route, RouteStart, Setting, SettingValue, Span, Step,
+};
 use num_bigint::BigUint;
 use rustc_hash::FxHashMap;
 use std::borrow::Cow;

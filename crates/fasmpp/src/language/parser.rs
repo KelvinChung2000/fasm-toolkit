@@ -5,10 +5,12 @@ use super::tree::{
     Item, Level, Located, Macro, Margin, Name, NonEmpty, Notes, Parameter, Path, Postfix, Program,
     Statement, Step, Target, TargetStep, Type, UnaryOperator, add,
 };
-use crate::design::{FileId, Link, Number};
-use crate::error::{ParseError, ValidationError};
-use crate::model::{Address, Annotation};
-use crate::parser::{address, annotations, check_length, checked_address, number, string, value};
+use crate::design::{FileId, Link};
+use crate::source::check_length;
+use fasm::Number;
+use fasm::grammar::{address, annotations, checked_address, number, string, value};
+use fasm::{Address, Annotation};
+use fasm::{ParseError, ValidationError};
 
 type Parse<'s, T> = fn(&mut Cursor<'s>) -> Parsed<T>;
 

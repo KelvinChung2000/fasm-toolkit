@@ -2,8 +2,8 @@ use crate::compile::RoutedNet;
 use crate::flat::Driver;
 use crate::placement::{Placed, Placement};
 use crate::route_reader::{FoundStep, Position, read_step};
-use fasm::{Hop, Link, Pin, Route, RouteStart, Step};
 use fasm_device::{Device, NodeId, PipId, PipKind, WireId, is_name};
+use fasmpp::{Hop, Link, Pin, Route, RouteStart, Step};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// The PIPs of a net as a tree. The nodes that a route has are in `reached`.

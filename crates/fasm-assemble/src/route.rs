@@ -3,10 +3,12 @@ use crate::prepare::prepared;
 use crate::route_reader::{FoundStep, Position, exit_name, start_name, step_name};
 use crate::route_writer::{End, Track, fewest_steps, through_step};
 use crate::router::{Found, Gap, Router};
-use fasm::{Design, Hop, Item, Link, Net, NetStatement, NetStatementKind, Route, RouteStart, Step};
 use fasm_device::{Device, WireName};
 use fasm_elaborate::fault::{Faults, Sources, settled, without_open};
 use fasm_elaborate::{DesignError, Diagnostic, Fault};
+use fasmpp::{
+    Design, Hop, Item, Link, Net, NetStatement, NetStatementKind, Route, RouteStart, Step,
+};
 use std::iter;
 
 /// What [`route`] fills.

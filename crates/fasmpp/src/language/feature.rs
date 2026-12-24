@@ -2,9 +2,9 @@ use super::tree::{
     Assign, Assigned, ConfigStatement, Configure, Entry, Expression, ExpressionKind, Feature,
     NonEmpty, Statement, Step,
 };
-use crate::design::Number;
-use crate::error::ValidationError;
-use crate::model::{Address, Annotation, SetFeature};
+use fasm::Number;
+use fasm::ValidationError;
+use fasm::{Address, Annotation, SetFeature};
 use fasm_device::is_name;
 use std::borrow::Cow;
 

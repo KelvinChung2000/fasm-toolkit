@@ -8,12 +8,13 @@ use crate::prepare::prepared;
 use crate::prohibit::Prohibited;
 use crate::words::{Claim, Words, enabled, feature_bits};
 use crate::{NetDriver, PhysicalNet};
-use fasm::{Annotation, Design, Instance, Item, Line, Pin, SetFeature, Span};
+use fasm::{Annotation, Line, SetFeature};
 use fasm_device::{
     Constant, Device, DeviceError, FeatureId, NodeId, PipId, PipName, SiteId, WireId,
 };
 use fasm_elaborate::fault::{Code, Faults, Sources, settled, settled_but_open};
 use fasm_elaborate::{DesignError, Diagnostic, Fault, WireDriver};
+use fasmpp::{Design, Instance, Item, Pin, Span};
 use num_bigint::BigUint;
 use rustc_hash::FxHashMap;
 use std::collections::hash_map::Entry;

@@ -1,7 +1,8 @@
-use fasm::{Address, Expression, SetFeature, Span, Value, ValueFormat};
+use fasm::{Address, SetFeature, Value, ValueFormat};
 use fasm_device::{Device, FeatureBits, FeatureId};
 use fasm_elaborate::fault::Sources;
 use fasm_elaborate::{Fault, TableEntry};
+use fasmpp::{Expression, Span};
 use himbaechel_chipdb::fasm_section::LutOutput;
 use num_bigint::BigUint;
 use rustc_hash::FxHashMap;

@@ -56,7 +56,7 @@ fn starts_after(text: &str, from: usize) -> impl Iterator<Item = usize> {
 
 impl Text {
     pub(crate) fn new(text: String) -> Self {
-        let text = fasm::with_line_feeds(text);
+        let text = fasmpp::with_line_feeds(text);
         let starts = iter::once(0).chain(starts_after(&text, 0)).collect();
         Self(Arc::new(Content { text, starts }))
     }
@@ -120,7 +120,7 @@ impl Text {
         };
         let start = self.byte(range.start, encoding);
         let bytes = start..self.byte(range.end, encoding).max(start);
-        let new = fasm::with_line_feeds(change.text);
+        let new = fasmpp::with_line_feeds(change.text);
         let first = self.line_of(bytes.start) + 1;
         let last = self.line_of(bytes.end) + 1;
         let Content { text, starts } = Arc::make_mut(&mut self.0);

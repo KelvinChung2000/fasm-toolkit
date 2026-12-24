@@ -3,17 +3,17 @@ use super::nets::constant_names;
 use super::taken;
 use crate::fault::{Faults, Sources, settled};
 use crate::{DesignError, Fault};
-use fasm::language::{
+use fasm::{Address, Line, Number, SetFeature, ValueFormat};
+use fasm_device::{Constant, Device, PipName, SiteId, WireName};
+use fasmpp::language::{
     Argument, Assign, Assigned, BinaryOperator, Block, Call, ConfigStatement, Configure, Entry,
     EntryBits, Expression, ExpressionKind, Feature, Header, Hop, Item, Located, Margin, Name,
     NonEmpty, Notes, Path, Program, Statement, Step, Target, TargetStep, TextRange, UnaryOperator,
 };
-use fasm::{
-    Address, Design, FileId, Instance, InstanceStatement, Item as FlatItem, Line, LineStatement,
-    Link, Net, NetStatementKind, Number, Pin, ProhibitKind, Route, RouteStart, SetFeature,
-    SettingValue, Span, ValueFormat,
+use fasmpp::{
+    Design, FileId, Instance, InstanceStatement, Item as FlatItem, LineStatement, Link, Net,
+    NetStatementKind, Pin, ProhibitKind, Route, RouteStart, SettingValue, Span,
 };
-use fasm_device::{Constant, Device, PipName, SiteId, WireName};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::borrow::Cow;
 
@@ -412,7 +412,7 @@ impl<'a> Writer<'a> {
         let has_default = match &driver {
             Some(RouteStart::Constant(constant)) => {
                 let has_paths = has_paths(net);
-                let is_constant = |statement: &&fasm::NetStatement| match &statement.kind {
+                let is_constant = |statement: &&fasmpp::NetStatement| match &statement.kind {
                     NetStatementKind::Route(route) => {
                         matches!(route.start, RouteStart::Constant(_))
                     }
@@ -476,7 +476,7 @@ impl<'a> Writer<'a> {
         let (start, link, to) = match kind {
             NetStatementKind::Route(route) => return self.route(route),
             NetStatementKind::Outpin(pin) => {
-                let is_start = |statement: &fasm::NetStatement| {
+                let is_start = |statement: &fasmpp::NetStatement| {
                     matches!(&statement.kind, NetStatementKind::Route(route)
                         if route.start == RouteStart::Pin(pin.clone()))
                 };
@@ -576,10 +576,10 @@ impl<'a> Writer<'a> {
             }
         };
         let mut hops = Vec::with_capacity(route.hops.len());
-        for fasm::Hop { link, step } in &route.hops {
+        for fasmpp::Hop { link, step } in &route.hops {
             let to = match step {
-                fasm::Step::Pin(pin) => self.pin(pin)?,
-                fasm::Step::Wire { tile, wire: text } => {
+                fasmpp::Step::Pin(pin) => self.pin(pin)?,
+                fasmpp::Step::Wire { tile, wire: text } => {
                     let tile = tile.as_deref().or(last_tile);
                     let tile = tile.ok_or_else(|| {
                         let wire = text.clone();
@@ -590,7 +590,7 @@ impl<'a> Writer<'a> {
                         false => wire(tile, text)?,
                     }
                 }
-                fasm::Step::Through { site, entry, exit } => {
+                fasmpp::Step::Through { site, entry, exit } => {
                     let bel = bel(self.device, self.device.site(site)?)?;
                     let to = field(bel.clone(), entry)?;
                     hops.push(Hop { link: *link, to });
@@ -698,22 +698,24 @@ fn feature_entry(line: &Line) -> Written<Entry> {
     })
 }
 
-fn function(function: &fasm::Expression) -> Written<Expression> {
+fn function(function: &fasmpp::Expression) -> Written<Expression> {
     let mut operands = Vec::new();
     let operand = |operands: &mut Vec<_>| operands.pop().expect("the operands come first");
     for part in function.postorder() {
         let written = match part {
-            fasm::Expression::Constant(false) => constant_text(Constant::Gnd),
-            fasm::Expression::Constant(true) => constant_text(Constant::Vcc),
-            fasm::Expression::Input(input) => named(input)?,
-            fasm::Expression::Not(_) => {
+            fasmpp::Expression::Constant(false) => constant_text(Constant::Gnd),
+            fasmpp::Expression::Constant(true) => constant_text(Constant::Vcc),
+            fasmpp::Expression::Input(input) => named(input)?,
+            fasmpp::Expression::Not(_) => {
                 let of = operand(&mut operands);
                 Located::unplaced(ExpressionKind::Unary(UnaryOperator::Not, Box::new(of)))
             }
-            fasm::Expression::And(..) | fasm::Expression::Xor(..) | fasm::Expression::Or(..) => {
+            fasmpp::Expression::And(..)
+            | fasmpp::Expression::Xor(..)
+            | fasmpp::Expression::Or(..) => {
                 let operator = match part {
-                    fasm::Expression::And(..) => BinaryOperator::And,
-                    fasm::Expression::Xor(..) => BinaryOperator::Xor,
+                    fasmpp::Expression::And(..) => BinaryOperator::And,
+                    fasmpp::Expression::Xor(..) => BinaryOperator::Xor,
                     _ => BinaryOperator::Or,
                 };
                 let right = operand(&mut operands);

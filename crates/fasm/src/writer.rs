@@ -1,5 +1,4 @@
-use crate::design::Number;
-use crate::model::{Address, Annotation, Line, SetFeature, Value, ValueFormat, escaped};
+use crate::model::{Address, Annotation, Line, Number, SetFeature, Value, ValueFormat, escaped};
 use itertools::Itertools;
 use std::borrow::Borrow;
 use std::fmt::{self, Display, Formatter, Write};
@@ -44,7 +43,7 @@ impl Display for Number {
 
 impl SetFeature {
     /// The text after the name, such as `[3:0] = 4'b1010`.
-    pub(crate) fn assignment(&self) -> impl Display {
+    pub fn assignment(&self) -> impl Display {
         fmt::from_fn(move |f| {
             if let Some(address) = self.address() {
                 write!(f, "{address}")?;
@@ -63,7 +62,7 @@ impl Display for SetFeature {
     }
 }
 
-pub(crate) struct Quoted<'a>(pub(crate) &'a str);
+pub struct Quoted<'a>(pub &'a str);
 
 impl Display for Quoted<'_> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
@@ -78,7 +77,7 @@ impl Display for Annotation {
 }
 
 /// `{ A, B }`, for one or more annotations.
-pub(crate) fn braced(annotations: &[Annotation]) -> impl Display {
+pub fn braced(annotations: &[Annotation]) -> impl Display {
     fmt::from_fn(move |f| write!(f, "{{ {} }}", annotations.iter().format(", ")))
 }
 

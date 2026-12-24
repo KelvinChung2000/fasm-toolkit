@@ -2,12 +2,12 @@ use crate::compile::check_nets;
 use crate::prepare::prepared;
 use crate::route_writer::routes;
 use crate::settings::Settings;
-use fasm::{
-    Design, Header, Instance, InstanceStatement, Item, Line, Net, NetStatement, NetStatementKind,
-    Pin,
-};
+use fasm::Line;
 use fasm_device::{Constant, Device, PipId, SiteId};
 use fasm_elaborate::DesignError;
+use fasmpp::{
+    Design, Header, Instance, InstanceStatement, Item, Net, NetStatement, NetStatementKind, Pin,
+};
 
 /// A cell on its site. `lines` are the features that it sets, by their names in the site, as
 /// [`Device::find_site_feature`] gives them.

@@ -27,12 +27,13 @@ pub use values::Kind;
 
 use crate::fault::{Location, Sources, settled};
 use crate::{DesignError, Diagnostic, Fault};
-use fasm::language::{
+use fasm::ValidationError;
+use fasm_device::Device;
+use fasmpp::language::{
     Assign, Assigned, Block, Call, Configure, Expression, ExpressionKind, Feature, For, If, Import,
     Item, LoadedProgram, Name, Parameter, Statement, Step, Target, TargetStep, TextRange,
 };
-use fasm::{CallId, Design, FileId, Header, Span, ValidationError};
-use fasm_device::Device;
+use fasmpp::{CallId, Design, FileId, Header, Span};
 use fault::{MOST_CALLS, MOST_STEPS, MOST_WORK};
 use hardware::Parts;
 use look::{Look, Moment};
@@ -154,7 +155,7 @@ struct Evaluator<'a> {
     bodies: Vec<Body<'a>>,
     files: Vec<PathBuf>,
     /// The calls that spans refer to.
-    span_calls: Vec<fasm::Call>,
+    span_calls: Vec<fasmpp::Call>,
     found: Vec<Diagnostic>,
     parts: Parts,
     /// The number of nets that are not in `parts`, because only a macro is evaluated.
@@ -279,7 +280,7 @@ impl<'a> Evaluator<'a> {
                     ..range.in_file(file)
                 });
                 body.id = Some(CallId::new(self.span_calls.len()));
-                self.span_calls.push(fasm::Call {
+                self.span_calls.push(fasmpp::Call {
                     text: text.to_string(),
                     span,
                 });

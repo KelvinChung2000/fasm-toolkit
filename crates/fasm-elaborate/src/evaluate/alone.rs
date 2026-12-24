@@ -5,9 +5,9 @@ use super::values::{MacroValue, Value};
 use super::{Body, Evaluator, on_large_stack};
 use crate::DesignError;
 use crate::fault::settled;
-use fasm::language::{Expression, LoadedProgram, TextRange, Type};
-use fasm::{Design, FileId};
 use fasm_device::{Device, PinDirection, SiteId, WireId};
+use fasmpp::language::{Expression, LoadedProgram, TextRange, Type};
+use fasmpp::{Design, FileId};
 use rustc_hash::FxHashMap;
 use std::rc::Rc;
 

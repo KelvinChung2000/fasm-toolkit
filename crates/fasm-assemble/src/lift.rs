@@ -1,12 +1,13 @@
 use crate::compile::PART_ANNOTATION;
 use crate::words::{enabled, feature_bits};
 use crate::{NetDriver, PhysicalCell, PhysicalNet, PhysicalNetlist, assemble};
-use fasm::{Annotation, Design, Header, Line, Pin, SetFeature};
+use fasm::{Annotation, Line, SetFeature};
 use fasm_device::{
     Constant, Device, DeviceError, NodeId, PinDirection, PipId, Repr, SiteId, SitePin, Target,
     Unsupported,
 };
 use fasm_elaborate::DesignError;
+use fasmpp::{Design, Header, Pin};
 use indexmap::IndexMap;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use thiserror::Error;

@@ -78,7 +78,7 @@ struct Server<'c> {
 /// The one edit that gives `text` the form that `format` writes, unless it has that form or has
 /// a fault.
 fn format(text: &Text, encoding: Encoding) -> Option<TextEdit> {
-    let new = fasm::format(text.as_ref()).ok()?;
+    let new = fasmpp::format(text.as_ref()).ok()?;
     let difference = Difference::between(text.as_ref(), &new);
     (!difference.is_empty()).then(|| TextEdit {
         range: text.range(&difference.old, encoding),
@@ -270,7 +270,7 @@ impl Server<'_> {
         params: TextDocumentPositionParams,
     ) -> Result<(), ServerError> {
         let document = self.open.get(path);
-        let program = document.filter(|document| fasm::is_program(document.text.as_ref()));
+        let program = document.filter(|document| fasmpp::is_program(document.text.as_ref()));
         let Some(document) = program else {
             return self.send(Response::new_ok(id, serde_json::Value::Null));
         };

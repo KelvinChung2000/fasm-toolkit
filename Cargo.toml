@@ -7,6 +7,7 @@ members = [
     "crates/fasm-elaborate",
     "crates/fasm-lsp",
     "crates/fasm-python",
+    "crates/fasmpp",
     "crates/himbaechel-chipdb",
     "tests/rust",
 ]
@@ -26,6 +27,7 @@ fasm-assemble = { path = "crates/fasm-assemble" }
 fasm-device = { path = "crates/fasm-device" }
 fasm-elaborate = { path = "crates/fasm-elaborate" }
 fasm-lsp = { path = "crates/fasm-lsp" }
+fasmpp = { path = "crates/fasmpp" }
 hashbrown = { version = "0.17.2", default-features = false }
 himbaechel-chipdb = { path = "crates/himbaechel-chipdb" }
 indexmap = "2.15.0"

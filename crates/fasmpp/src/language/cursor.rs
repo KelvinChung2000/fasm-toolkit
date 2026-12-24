@@ -1,6 +1,6 @@
 use super::tree::{Comment, Located, Margin, Name, TextRange};
-use crate::error::{ParseError, ValidationError};
-use crate::parser::{is_word, syntax_error, unexpected};
+use fasm::grammar::{is_word, syntax_error, unexpected};
+use fasm::{ParseError, ValidationError};
 use std::fmt::Display;
 use std::mem;
 use winnow::ModalResult;

@@ -1,7 +1,7 @@
 use crate::compile::{Checked, check};
-use fasm::language::{Expression, LoadedProgram};
 use fasm_device::{Device, NodeId, PinDirection, PipId, SiteId, WireId};
 use fasm_elaborate::{DesignError, Fault, NamedEnd, PlacedMacro, ProgramFault, with_macro};
+use fasmpp::language::{Expression, LoadedProgram};
 use indexmap::{IndexMap, IndexSet};
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -158,7 +158,7 @@ pub fn footprint(
         .flat_map(|net| net.pips.iter().map(|routed| routed.pip.part))
         .collect();
     let cells = (placed.design.items.iter()).filter_map(|item| match item {
-        fasm::Item::Instance(instance) => checked.placement.site(&instance.name),
+        fasmpp::Item::Instance(instance) => checked.placement.site(&instance.name),
         _ => None,
     });
     let through = pips.iter().filter_map(|&pip| device.site_through(pip));

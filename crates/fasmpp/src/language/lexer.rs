@@ -1,6 +1,6 @@
 use super::cursor::is_reserved;
 use crate::design::Link;
-use crate::parser::{is_word, value};
+use fasm::grammar::{is_word, value};
 use std::ops::Range;
 use winnow::Parser;
 

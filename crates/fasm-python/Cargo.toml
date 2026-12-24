@@ -17,6 +17,7 @@ fasm-assemble.workspace = true
 fasm-device.workspace = true
 fasm-elaborate.workspace = true
 fasm-lsp.workspace = true
+fasmpp.workspace = true
 himbaechel-chipdb.workspace = true
 indexmap.workspace = true
 num-bigint.workspace = true

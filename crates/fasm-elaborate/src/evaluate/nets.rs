@@ -3,11 +3,11 @@ use super::hardware::{Cell, Part, Parts};
 use super::values::{NetId, Value};
 use super::{Evaluated, Evaluator, NamePlace, Place, Reported, all};
 use crate::unknown::pip_through;
-use fasm::language::{Expression, ExpressionKind, Hop, Name, Path, TextRange};
-use fasm::{Instance, Item, Link, Net, NetStatement, NetStatementKind, Route, RouteStart, Span};
 use fasm_device::{
     Constant, Device, NodeId, PinDirection, PinId, PipId, SiteId, Through, TileId, WireId, WireName,
 };
+use fasmpp::language::{Expression, ExpressionKind, Hop, Name, Path, TextRange};
+use fasmpp::{Instance, Item, Link, Net, NetStatement, NetStatementKind, Route, RouteStart, Span};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::iter;
 use std::rc::Rc;
@@ -703,8 +703,8 @@ impl<'a> Evaluator<'a> {
         }
     }
 
-    fn flat_pin(&self, pin: PinId, cells: &FxHashMap<SiteId, Cell>) -> fasm::Pin {
-        fasm::Pin {
+    fn flat_pin(&self, pin: PinId, cells: &FxHashMap<SiteId, Cell>) -> fasmpp::Pin {
+        fasmpp::Pin {
             instance: cells[&pin.site].name.to_string(),
             name: self.device.pin_name(pin).to_owned(),
         }
@@ -727,12 +727,12 @@ impl<'a> Evaluator<'a> {
         };
         let hops = path.steps.iter().map(|&(link, step)| {
             let step = match step {
-                Step::Pin(pin) => fasm::Step::Pin(self.flat_pin(pin, cells)),
+                Step::Pin(pin) => fasmpp::Step::Pin(self.flat_pin(pin, cells)),
                 Step::Wire(wire) => {
                     let WireName { tile, wire: name } = device.wire_name(wire);
                     let new = device.tile_of(wire);
                     let is_new = last_tile.replace(new) != Some(new);
-                    fasm::Step::Wire {
+                    fasmpp::Step::Wire {
                         tile: is_new.then_some(tile),
                         wire: name,
                     }
@@ -741,10 +741,10 @@ impl<'a> Evaluator<'a> {
                     let through = device.path_through(pip);
                     let Through { site, entry, exit } =
                         through.expect("the PIP passes through a Bel");
-                    fasm::Step::Through { site, entry, exit }
+                    fasmpp::Step::Through { site, entry, exit }
                 }
             };
-            fasm::Hop { link, step }
+            fasmpp::Hop { link, step }
         });
         let hops = hops.collect();
         Route { start, hops }

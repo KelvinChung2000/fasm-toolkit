@@ -1,7 +1,8 @@
-use fasm::language::{LoadedProgram, parse_program};
-use fasm::{
+use fasm::parse;
+use fasmpp::language::{LoadedProgram, parse_program};
+use fasmpp::{
     FileId, Files, ImportPlace, Item, LoadError, LoadFault, Source, format, is_program,
-    load_source, load_source_from, parse,
+    load_source, load_source_from,
 };
 use rstest::rstest;
 use std::collections::HashMap;

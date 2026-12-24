@@ -83,7 +83,7 @@ pub(crate) fn highlight(
     device: Option<&Device>,
 ) -> SemanticTokens {
     let written = text.as_ref();
-    let words = match fasm::is_program(written) {
+    let words = match fasmpp::is_program(written) {
         true => Outline::of(written, device).words,
         false => plain::words(written),
     };

@@ -1,7 +1,7 @@
 //! The language of FASM++: its syntax tree, a parser and a formatter.
 //!
 //! ```
-//! use fasm::{FileId, language::parse_program};
+//! use fasmpp::{FileId, language::parse_program};
 //!
 //! let text = "design d for \"p\"\n\nn=a.O  ~> b.I # gap\n";
 //! let program = parse_program(text, FileId::MAIN)?;

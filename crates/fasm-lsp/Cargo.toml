@@ -16,6 +16,7 @@ fasm.workspace = true
 fasm-assemble.workspace = true
 fasm-device.workspace = true
 fasm-elaborate.workspace = true
+fasmpp.workspace = true
 itertools.workspace = true
 ls-types.workspace = true
 lsp-server.workspace = true

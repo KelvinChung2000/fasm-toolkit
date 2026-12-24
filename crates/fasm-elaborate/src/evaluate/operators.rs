@@ -3,7 +3,7 @@ use super::fault::{MOST_NUMBERS, ProgramFault, Role};
 use super::offset::Offset;
 use super::values::{Kind, List, Value};
 use super::{Evaluated, Evaluator, Reported};
-use fasm::language::{Binary, BinaryOperator, Expression, TextRange, UnaryOperator};
+use fasmpp::language::{Binary, BinaryOperator, Expression, TextRange, UnaryOperator};
 use std::rc::Rc;
 
 /// The length of a text that takes one step to make.

@@ -81,7 +81,7 @@ fn bel_text(device: &Device, bel: SiteId) -> String {
 
 /// The option as a design writes it, with quotes if it needs them.
 pub(crate) fn option_text(option: &str) -> String {
-    fasm::SettingValue::Option(option.to_owned()).to_string()
+    fasmpp::SettingValue::Option(option.to_owned()).to_string()
 }
 
 /// The values that a setting can have.

@@ -1,8 +1,9 @@
 use crate::files::{Documents, Reader, Source, uri};
 use crate::text::{Encoding, Text};
 use crate::tree::Tree;
-use fasm::{LoadError, LoadFault, ParseError};
+use fasm::ParseError;
 use fasm_elaborate::Via;
+use fasmpp::{LoadError, LoadFault};
 use ls_types::{Diagnostic, DiagnosticRelatedInformation, DiagnosticSeverity, NumberOrString};
 use std::ops::Range;
 use std::path::PathBuf;

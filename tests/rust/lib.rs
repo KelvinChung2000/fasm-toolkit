@@ -7,5 +7,7 @@ mod device;
 #[cfg(test)]
 mod fasm;
 #[cfg(test)]
+mod fasmpp;
+#[cfg(test)]
 mod lsp;
 pub mod support;

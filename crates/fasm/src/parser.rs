@@ -1,6 +1,5 @@
-use crate::design::{FileId, LineStatement, Number, Span};
 use crate::error::{ParseError, ValidationError};
-use crate::model::{Address, Annotation, Line, SetFeature, Value, ValueFormat, unescaped};
+use crate::model::{Address, Annotation, Line, Number, SetFeature, Value, ValueFormat, unescaped};
 use itertools::Itertools;
 use num_bigint::BigUint;
 use std::ops::Range;
@@ -12,7 +11,7 @@ use winnow::error::{ContextError, ErrMode, StrContext, StrContextValue};
 use winnow::prelude::*;
 use winnow::token::{one_of, take_till, take_while};
 
-pub(crate) struct ValueText<'s> {
+pub struct ValueText<'s> {
     declared: Option<&'s str>,
     digits: &'s str,
     radix: u32,
@@ -31,15 +30,15 @@ struct LineText<'s> {
     comment: Option<&'s str>,
 }
 
-pub(crate) fn expected(description: &'static str) -> StrContext {
+fn expected(description: &'static str) -> StrContext {
     StrContext::Expected(StrContextValue::Description(description))
 }
 
-pub(crate) fn is_word(character: char) -> bool {
+pub fn is_word(character: char) -> bool {
     character.is_ascii_alphanumeric() || character == '_'
 }
 
-pub(crate) fn identifier<'s>(input: &mut &'s str) -> ModalResult<&'s str> {
+fn identifier<'s>(input: &mut &'s str) -> ModalResult<&'s str> {
     (
         one_of(|c: char| c.is_ascii_alphabetic()),
         take_while(0.., is_word),
@@ -64,7 +63,7 @@ fn decimal<'s>(input: &mut &'s str) -> ModalResult<&'s str> {
         .parse_next(input)
 }
 
-pub(crate) fn address<'s>(input: &mut &'s str) -> ModalResult<(&'s str, Option<&'s str>)> {
+pub fn address<'s>(input: &mut &'s str) -> ModalResult<(&'s str, Option<&'s str>)> {
     preceded(
         '[',
         cut_err(terminated(
@@ -95,7 +94,7 @@ fn radix_digits<'s>(radix: u32) -> impl ModalParser<&'s str, &'s str, ContextErr
         .context(expected("digits of the radix"))
 }
 
-pub(crate) fn value<'s>(input: &mut &'s str) -> ModalResult<ValueText<'s>> {
+pub fn value<'s>(input: &mut &'s str) -> ModalResult<ValueText<'s>> {
     let leading = terminated(opt(decimal), space0).parse_next(input)?;
     if opt('\'').parse_next(input)?.is_some() {
         let (radix, format) = delimited(space0, radix, space0).parse_next(input)?;
@@ -144,7 +143,7 @@ fn quoted<'s>(description: &'static str) -> impl ModalParser<&'s str, &'s str, C
     )
 }
 
-pub(crate) fn string(input: &mut &str) -> ModalResult<String> {
+pub fn string(input: &mut &str) -> ModalResult<String> {
     quoted("a quoted name").map(unescaped).parse_next(input)
 }
 
@@ -165,7 +164,7 @@ fn annotation(input: &mut &str) -> ModalResult<Annotation> {
     Ok(Annotation::from_escaped(name, value).expect("the grammar accepts escaped text only"))
 }
 
-pub(crate) fn annotations(input: &mut &str) -> ModalResult<Vec<Annotation>> {
+pub fn annotations(input: &mut &str) -> ModalResult<Vec<Annotation>> {
     delimited(
         ('{', space0),
         cut_err(separated(1.., annotation, (space0, ',', space0))),
@@ -174,7 +173,7 @@ pub(crate) fn annotations(input: &mut &str) -> ModalResult<Vec<Annotation>> {
     .parse_next(input)
 }
 
-pub(crate) fn comment<'s>(input: &mut &'s str) -> ModalResult<&'s str> {
+fn comment<'s>(input: &mut &'s str) -> ModalResult<&'s str> {
     preceded('#', take_till(0.., ['\n', '\r'])).parse_next(input)
 }
 
@@ -182,7 +181,7 @@ fn end_of_line(input: &mut &str) -> ModalResult<()> {
     alt((line_ending.void(), (opt('\r'), eof).void())).parse_next(input)
 }
 
-pub(crate) fn end_of_statement<'s>(input: &mut &'s str) -> ModalResult<Option<&'s str>> {
+fn end_of_statement<'s>(input: &mut &'s str) -> ModalResult<Option<&'s str>> {
     delimited(
         space0,
         opt(comment),
@@ -202,7 +201,7 @@ fn line<'s>(input: &mut &'s str) -> ModalResult<LineText<'s>> {
     })
 }
 
-pub(crate) fn number<T: std::str::FromStr>(text: &str, bits: u32) -> Result<T, ValidationError> {
+pub fn number<T: std::str::FromStr>(text: &str, bits: u32) -> Result<T, ValidationError> {
     if text.ends_with('_') || text.contains("__") {
         let digits = text.to_owned();
         return Err(ValidationError::MisplacedUnderscore { digits });
@@ -214,7 +213,7 @@ pub(crate) fn number<T: std::str::FromStr>(text: &str, bits: u32) -> Result<T, V
 }
 
 impl ValueText<'_> {
-    pub(crate) fn value(&self) -> Value {
+    pub fn value(&self) -> Value {
         let digits = self.digits.replace('_', "");
         let bits = BigUint::parse_bytes(digits.as_bytes(), self.radix)
             .expect("the grammar accepts digits of the radix only");
@@ -224,15 +223,13 @@ impl ValueText<'_> {
         }
     }
 
-    pub(crate) fn number(&self) -> Result<Number, ValidationError> {
+    pub fn number(&self) -> Result<Number, ValidationError> {
         let width = self.declared.map(|digits| number(digits, u64::BITS));
         Number::new(self.value(), width.transpose()?)
     }
 }
 
-pub(crate) fn checked_address(
-    (first, low): (&str, Option<&str>),
-) -> Result<Address, ValidationError> {
+pub fn checked_address((first, low): (&str, Option<&str>)) -> Result<Address, ValidationError> {
     let first = number(first, u32::BITS)?;
     match low {
         None => Ok(Address::bit(first)),
@@ -275,7 +272,7 @@ impl LineText<'_> {
     }
 }
 
-pub(crate) fn syntax_error(
+pub fn syntax_error(
     start: &str,
     rest: &str,
     line: usize,
@@ -294,7 +291,7 @@ pub(crate) fn syntax_error(
 }
 
 /// The fault of a line that has `start` as its text, where the text `rest` is wrong.
-pub(crate) fn unexpected(start: &str, rest: &str, line: usize, expected: String) -> ParseError {
+pub fn unexpected(start: &str, rest: &str, line: usize, expected: String) -> ParseError {
     let read = &start[..start.len() - rest.len()];
     ParseError::Syntax {
         line,
@@ -307,33 +304,7 @@ pub(crate) fn unexpected(start: &str, rest: &str, line: usize, expected: String)
     }
 }
 
-/// Whether `text` is FASM++ and not FASM. The first line that is not blank or a comment tells it:
-/// `design` and a name start a program, but `design` alone is a feature.
-pub fn is_program(text: &str) -> bool {
-    const SPACES: [char; 2] = [' ', '\t'];
-    let first = (text.lines())
-        .map(|line| line.trim_start_matches(SPACES))
-        .find(|line| !line.is_empty() && !line.starts_with('#'));
-    let Some(after) = first.and_then(|line| line.strip_prefix("design")) else {
-        return false;
-    };
-    let name = after.trim_start_matches(SPACES);
-    let starts_name = |c: char| c.is_ascii_alphabetic() || matches!(c, '_' | '`');
-    name.len() < after.len() && name.starts_with(starts_name)
-}
-
-/// Fails if a place in `text` does not fit in a [`Span`](crate::Span).
-pub(crate) fn check_length(text: &str) -> Result<(), ParseError> {
-    if u32::try_from(text.len()).is_err() {
-        return Err(ParseError::Invalid {
-            line: 1,
-            error: ValidationError::TextTooLong { bytes: text.len() },
-        });
-    }
-    Ok(())
-}
-
-pub(crate) fn parse_line(rest: &mut &str, number: usize) -> Result<Line, ParseError> {
+fn parse_line(rest: &mut &str, number: usize) -> Result<Line, ParseError> {
     let start = *rest;
     let parsed = line(rest).map_err(|error| syntax_error(start, rest, number, error))?;
     parsed.validate().map_err(|error| ParseError::Invalid {
@@ -342,10 +313,16 @@ pub(crate) fn parse_line(rest: &mut &str, number: usize) -> Result<Line, ParseEr
     })
 }
 
-/// The lines of FASM in `text` that are not blank, each with its number and its bytes.
-fn numbered_lines(
-    text: &str,
-) -> impl Iterator<Item = Result<(Line, usize, Range<usize>), ParseError>> {
+/// A line and its place in the text. `number` counts from one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NumberedLine {
+    pub line: Line,
+    pub number: usize,
+    pub bytes: Range<usize>,
+}
+
+/// Parses each line of FASM in `text` that is not blank.
+pub fn numbered_lines(text: &str) -> impl Iterator<Item = Result<NumberedLine, ParseError>> {
     let mut rest = text;
     let mut number = 0;
     std::iter::from_fn(move || {
@@ -360,7 +337,11 @@ fn numbered_lines(
             let written = &start[..start.len() - rest.len()];
             let content = written.trim_start_matches([' ', '\t']);
             let first = text.len() - rest.len() - content.len();
-            return Some(Ok((line, number, first..first + content.trim_end().len())));
+            return Some(Ok(NumberedLine {
+                line,
+                number,
+                bytes: first..first + content.trim_end().len(),
+            }));
         }
         None
     })
@@ -369,23 +350,5 @@ fn numbered_lines(
 /// Parses FASM text and leaves out blank lines. Returns the first fault in the text.
 pub fn parse(text: &str) -> Result<Vec<Line>, ParseError> {
     let lines = numbered_lines(text);
-    lines.map(|found| Ok(found?.0)).collect()
-}
-
-/// Does the same as [`parse`], and gives each line its place.
-pub(crate) fn parse_lines(text: &str) -> Result<Vec<LineStatement>, ParseError> {
-    check_length(text)?;
-    let offset = |bytes| u32::try_from(bytes).expect("the text has at most `u32::MAX` bytes");
-    let statement = |(line, number, bytes): (Line, usize, Range<usize>)| LineStatement {
-        line,
-        span: Some(Span {
-            line: offset(number),
-            bytes: Some(offset(bytes.start)..offset(bytes.end)),
-            file: FileId::MAIN,
-            via: None,
-        }),
-    };
-    numbered_lines(text)
-        .map(|found| found.map(statement))
-        .collect()
+    lines.map(|found| Ok(found?.line)).collect()
 }

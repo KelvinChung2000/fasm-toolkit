@@ -1,7 +1,7 @@
 use super::statements::Reader;
 use super::{Definition, Role, Shape, plain, role_of};
-use fasm::language::{Token, TokenKind};
 use fasm_elaborate::{LIBRARY, LibraryFunction};
+use fasmpp::language::{Token, TokenKind};
 
 /// What an expression has.
 #[derive(Default)]

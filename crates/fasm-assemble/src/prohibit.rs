@@ -1,6 +1,6 @@
-use fasm::{Design, Item, Prohibit, ProhibitKind, Span};
 use fasm_device::{Device, DeviceError, NodeId, PipId, SiteId, TileId, WireId};
 use fasm_elaborate::fault::Faults;
+use fasmpp::{Design, Item, Prohibit, ProhibitKind, Span};
 use rustc_hash::FxHashMap;
 use std::ops::RangeInclusive;
 

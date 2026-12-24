@@ -1,10 +1,10 @@
 use crate::hover::{option_text, setting_values};
 use crate::look_up::{LastProgram, Place, Words, bel_name};
 use crate::outline::{BlockKind, Outline, Role, last_value};
-use fasm::Link;
-use fasm::language::{Name, Token, TokenKind, parse_expression};
 use fasm_device::{Device, PinDirection, SettingKind, SiteId, TileId, WireId};
 use fasm_elaborate::{LIBRARY, NamedValue, Reachable, Subject};
+use fasmpp::Link;
+use fasmpp::language::{Name, Token, TokenKind, parse_expression};
 use ls_types::{
     CompletionItem, CompletionItemKind, CompletionList, CompletionTextEdit, Documentation, TextEdit,
 };
@@ -557,7 +557,7 @@ impl Place {
 /// Where the name that ends at `byte` starts. `None` in a comment, a number or a name of a file.
 fn start_of_name(text: &str, byte: usize) -> Option<usize> {
     let line = text[..byte].rfind('\n').map_or(0, |end| end + 1);
-    let last = fasm::language::tokens(&text[line..byte]).last();
+    let last = fasmpp::language::tokens(&text[line..byte]).last();
     let Some(last) = last.filter(|last| line + last.end == byte) else {
         return Some(byte);
     };

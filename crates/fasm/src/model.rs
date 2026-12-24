@@ -65,6 +65,46 @@ pub struct Value {
     pub format: ValueFormat,
 }
 
+/// A value and the width before its `'`, if one is written. The value fits the width.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Number {
+    value: Value,
+    width: Option<u64>,
+}
+
+impl Number {
+    /// Fails if `value` needs more bits than `width`, or is plain and has a `width`.
+    pub fn new(value: Value, width: Option<u64>) -> Result<Self, ValidationError> {
+        match width {
+            Some(width) if value.format == ValueFormat::Plain => {
+                Err(ValidationError::PlainWithWidth { width })
+            }
+            Some(width) if value.bits.bits() > width => Err(ValidationError::NumberTooWide {
+                value: value.bits,
+                width,
+            }),
+            _ => Ok(Self { value, width }),
+        }
+    }
+
+    /// `int` as FASM writes it without a base, or `None` if it is negative.
+    pub fn from_int(int: i64) -> Option<Self> {
+        let value = Value {
+            bits: u64::try_from(int).ok()?.into(),
+            format: ValueFormat::Plain,
+        };
+        Some(Self { value, width: None })
+    }
+
+    pub fn value(&self) -> &Value {
+        &self.value
+    }
+
+    pub fn width(&self) -> Option<u64> {
+        self.width
+    }
+}
+
 /// A feature assignment such as `feature[31:0] = 42`. Its value always fits its address.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct SetFeature {
@@ -106,7 +146,7 @@ impl SetFeature {
     }
 
     /// Fails if the value declares more bits than the address has.
-    pub(crate) fn check_declared(&self, declared: u64) -> Result<(), ValidationError> {
+    pub fn check_declared(&self, declared: u64) -> Result<(), ValidationError> {
         let width = self.width();
         if declared > width {
             return Err(ValidationError::DeclaredTooWide {

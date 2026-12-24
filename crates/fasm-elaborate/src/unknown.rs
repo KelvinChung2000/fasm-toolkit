@@ -1,6 +1,6 @@
 use crate::Fault;
-use fasm::SettingValue;
 use fasm_device::{Device, Lut, LutOutput, PinId, PipId, SiteId, Through};
+use fasmpp::SettingValue;
 
 pub fn unknown_option(
     device: &Device,

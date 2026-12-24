@@ -1,6 +1,6 @@
 use fasm::{
-    Address, Annotation, Line, ParseError, SetFeature, ValidationError, Value, ValueFormat, parse,
-    to_canonical_text, to_text,
+    Address, Annotation, Line, Number, ParseError, SetFeature, ValidationError, Value, ValueFormat,
+    parse, to_canonical_text, to_text,
 };
 use num_bigint::BigUint;
 use rstest::rstest;
@@ -115,4 +115,20 @@ fn a_built_line_writes_like_a_parsed_one() {
         parse("A.INIT[3:0] = 4'b1010").unwrap(),
         [Line::from(set_feature)]
     );
+}
+
+#[rstest]
+#[case::too_wide(
+    ValueFormat::Hex,
+    4,
+    ValidationError::NumberTooWide { value: 16u8.into(), width: 4 }
+)]
+#[case::plain(ValueFormat::Plain, 8, ValidationError::PlainWithWidth { width: 8 })]
+fn number_that_no_text_gives_is_rejected(
+    #[case] format: ValueFormat,
+    #[case] width: u64,
+    #[case] error: ValidationError,
+) {
+    let bits = 16u8.into();
+    assert_eq!(Number::new(Value { bits, format }, Some(width)), Err(error));
 }
