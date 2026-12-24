@@ -1,4 +1,4 @@
-use fasm_assemble::{RouteOptions, compile, route};
+use fasm_assemble::compile;
 use fasm_device::Constant;
 use fasm_elaborate::{
     DesignError, FlatProgram, Hardware, LIBRARY, NameMeaning, NamedValue, Reachable, Subject,
@@ -721,22 +721,7 @@ fn prohibited_part_is_not_for_a_macro_either(
     assert!(codes(&error).contains(&code), "{error}");
 }
 
-#[rstest]
-fn gap_goes_around_a_prohibited_pip(#[values(COLUMN, ROW)] fabric: Names) {
-    let device = fabric.device();
-    let routed = |prohibit: &str| {
-        let text = format!("{prohibit}\nPAD1.Z ~> TILE2/GOAL\n");
-        let design = evaluated(&fabric, &text).unwrap();
-        let routed = route(&design, &device, &RouteOptions::default()).unwrap();
-        flat(&routed, &fabric).lines().last().unwrap().to_owned()
-    };
-    let direct = "PAD1.Z -> TILE1/RAIL -> TILE2/GOAL";
-    assert_eq!(routed(""), fabric.fill(direct));
-    let around = "PAD1.Z -> TILE1/EAST -> TILE2/GOAL";
-    assert_eq!(routed("prohibit(TILE2/RAIL -> GOAL)"), fabric.fill(around));
-}
-
-/// `format` finds nothing to change in what `elaborate` and `route` write.
+/// `format` finds nothing to change in what `elaborate` writes.
 #[rstest]
 fn format_keeps_the_flat_text(#[values(COLUMN, ROW)] fabric: Names) {
     let statements = "\

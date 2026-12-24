@@ -51,7 +51,6 @@
 
 .. autofunction:: fasm_toolkit.lift_design
 
-.. autofunction:: fasm_toolkit.route_design
 
 .. autofunction:: fasm_toolkit.occupy
 

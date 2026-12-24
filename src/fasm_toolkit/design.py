@@ -209,7 +209,7 @@ class NetStatement:
 class Net:
     """A net. ``constant`` is the one that drives it. A path can name it too.
 
-    :func:`~fasm_toolkit.route_design` finds the paths of a net that has only pins.
+    Each sink of a net that has only pins is a gap from its driver.
     """
 
     name: str

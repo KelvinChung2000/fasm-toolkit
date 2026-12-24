@@ -15,8 +15,8 @@ mod _native {
     #[pymodule_export]
     use super::fasm_plus_plus::{
         PyOccupancy, compile_design, compile_file, find_anchors, find_footprint, find_routes,
-        format_text, lift_lines, load_flat_design, occupy_design, route_design, serve_editor,
-        write_flat_design, write_stub,
+        format_text, lift_lines, load_flat_design, occupy_design, serve_editor, write_flat_design,
+        write_stub,
     };
     #[pymodule_export]
     use super::plain_fasm::{

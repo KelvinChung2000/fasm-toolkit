@@ -28,7 +28,7 @@ fasm-toolkit merge FILE          # merge bit ranges and sort
 fasm-toolkit parse FILE          # print the parsed lines for inspection
 ```
 
-[FASM++](#fasm-designs) has more commands, such as `compile` and `route`.
+[FASM++](#fasm-designs) has more commands, such as `compile` and `lift`.
 
 Add `-v` (info) or `-vv` (debug) to route logs to stderr; data always goes to
 stdout so commands stay pipeable.
@@ -38,7 +38,7 @@ stdout so commands stay pipeable.
 
 FASM++ describes a placed and routed design: its Bels, their configuration and
 the paths between their pins. It is a small typed language with macros, functions
-and loops. `route` fills open paths, and `compile` writes plain FASM. The
+and loops. `compile` writes plain FASM. The
 [README](https://github.com/KelvinChung2000/fasm-toolkit#fasm) describes the
 language, and the [grammar](grammar.md) has its syntax.
 

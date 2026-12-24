@@ -28,7 +28,6 @@ from fasm_toolkit import (
     load_design,
     occupy,
     parse_string,
-    route_design,
     write_design,
 )
 from fasm_toolkit.cli import app
@@ -374,73 +373,6 @@ def test_calls_of_a_design_are_typed(device: Device, tmp_path: Path) -> None:
     assert (net.file, net.line, net.call) == (0, 4, None)
 
 
-_OPEN = """\
-design d for "part-1"
-
-i = PAD_X0Y0 {}
-o = MIX_X0Y0 {}
-
-n = i.Z ~> INT_X0Y0/MEET
-m = o.O ~> INT_X0Y0/B
-"""
-
-_FILLED = _OPEN.replace("i.Z ~> INT_X0Y0/MEET", "i.Z -> INT_X0Y0/TWIN0 -> MEET")
-_NO_PATH = (
-    "no path leads from o.O to INT_X0Y0/B. PIPs that need features in other tiles "
-    "are not searched. Write the steps, or choose another end"
-)
-
-
-def test_route_fills_the_gaps_of_the_named_nets(
-    device: Device, chipdb: Path, tmp_path: Path
-) -> None:
-    main = tmp_path / "open.fasmpp"
-    main.write_text(_OPEN)
-    design = load_design(main, device=device)
-    routed = route_design(design, device=device, nets=["n*"])
-    assert write_design(routed, device=device).text == _FILLED
-    command = ["route", str(main), "--chipdb", str(chipdb), "--net", "n"]
-    result = CliRunner().invoke(app, command)
-    assert (result.exit_code, result.stdout) == (0, _FILLED)
-
-
-@pytest.mark.parametrize(
-    ("nets", "line", "code", "message"),
-    [
-        pytest.param([], 7, "no-path", _NO_PATH, id="no-path"),
-        pytest.param(
-            ["x*"],
-            None,
-            "unknown-net",
-            "no net is called `x*`. Correct the name, or put `*` for any text",
-            id="unknown-net",
-        ),
-    ],
-)
-def test_route_names_what_it_cannot_fill(
-    device: Device,
-    chipdb: Path,
-    tmp_path: Path,
-    nets: list[str],
-    line: int | None,
-    code: str,
-    message: str,
-) -> None:
-    main = tmp_path / "open.fasmpp"
-    main.write_text(_OPEN)
-    with pytest.raises(DesignError) as caught:
-        route_design(load_design(main, device=device), device=device, nets=nets)
-    (fault,) = caught.value.diagnostics
-    assert (fault.message, fault.code, fault.line) == (message, code, line)
-    options = [option for net in nets for option in ("--net", net)]
-    result = CliRunner().invoke(
-        app, ["route", str(main), "--chipdb", str(chipdb), *options]
-    )
-    assert (result.exit_code, result.stdout) == (1, "")
-    place = main if line is None else f"{main}:{line}"
-    assert result.stderr == f"{place}: {message}\n"
-
-
 def test_fault_in_a_macro_names_the_call(
     device: Device, chipdb: Path, tmp_path: Path
 ) -> None:
@@ -485,8 +417,7 @@ def test_fault_in_a_macro_names_the_call(
         pytest.param(
             "compile",
             "a = PAD_X0Y0 {}\na.Z ~> INT_X0Y0/MEET\n",
-            ":3: the path from a.Z to INT_X0Y0/MEET is open. Run `route` to fill it, "
-            "or write its steps",
+            ":3: the path from a.Z to INT_X0Y0/MEET is open. Write its steps",
             id="open-gap",
         ),
     ],

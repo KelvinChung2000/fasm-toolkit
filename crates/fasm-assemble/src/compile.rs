@@ -57,7 +57,6 @@ pub(crate) struct Checked<'a> {
     pub(crate) placement: Placement<'a>,
     pub(crate) nets: Vec<RoutedNet<'a>>,
     pub(crate) occupancy: Occupancy<'a>,
-    pub(crate) bits: Bits<'a>,
     pub(crate) open: Vec<Diagnostic>,
 }
 
@@ -606,7 +605,6 @@ pub(crate) fn check_nets<'a>(
     let Compiler {
         placement,
         occupancy,
-        bits,
         faults,
         ..
     } = compiler;
@@ -615,7 +613,6 @@ pub(crate) fn check_nets<'a>(
         placement,
         nets,
         occupancy,
-        bits,
         open,
     })
 }

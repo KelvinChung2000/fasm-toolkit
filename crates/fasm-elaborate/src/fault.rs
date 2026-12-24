@@ -32,58 +32,6 @@ pub enum WireDriver {
     Pip { pip: PipName, net: String },
 }
 
-/// What keeps a path from a part of the device.
-#[derive(Debug, Clone, PartialEq, Eq, Display)]
-pub enum Obstacle {
-    #[display("{driver} already drives wire {wire}")]
-    Driven { wire: WireName, driver: WireDriver },
-    /// The net has a route that starts or ends at the wire.
-    #[display("net {} needs wire {wire}", Code(net))]
-    Needed { wire: WireName, net: String },
-    #[display("wire {wire} is prohibited{}", located(place))]
-    ProhibitedWire {
-        wire: WireName,
-        place: Option<Location>,
-    },
-    #[display("PIP {pip} is prohibited{}", located(place))]
-    ProhibitedPip {
-        pip: PipName,
-        place: Option<Location>,
-    },
-    #[display("Bel {site} already holds {}", Code(holder))]
-    UsedSite { site: String, holder: String },
-    #[display("Bel {site} is prohibited{}", located(place))]
-    ProhibitedSite {
-        site: String,
-        place: Option<Location>,
-    },
-    /// Another feature gives a bit of the PIP another value.
-    #[display("PIP {pip} disagrees with a bit that is already set")]
-    OtherBits { pip: PipName },
-    /// The PIP is undocumented, or needs features in other tiles.
-    #[display("PIP {pip} is undocumented or needs features in other tiles")]
-    Unsearched { pip: PipName },
-    /// Two PIPs of the path disagree on a bit.
-    #[display("two of its PIPs disagree on a bit")]
-    Shared,
-    /// Each path of a long search is `Shared`.
-    #[display("two of its PIPs disagree on a bit (as on each of the first {paths} paths)")]
-    Unsettled { paths: usize },
-}
-
-fn no_path(from: &str, to: &str, obstacle: &Option<Obstacle>) -> String {
-    match obstacle {
-        Some(obstacle) => format!(
-            "free path leads from {from} to {to}. The shortest path stops because {obstacle}. \
-             `route` moves no net, so make room or write the steps"
-        ),
-        None => format!(
-            "path leads from {from} to {to}. PIPs that need features in other tiles are not \
-             searched. Write the steps, or choose another end"
-        ),
-    }
-}
-
 fn served(parts: &[String]) -> String {
     match parts {
         [part] => format!("is {part}"),
@@ -240,7 +188,7 @@ impl Display for TableEntry {
 #[derive(Debug, Clone, PartialEq, Eq, Error, IntoStaticStr)]
 #[strum(serialize_all = "kebab-case")]
 pub enum Fault {
-    #[error("the path from {from} to {to} is open. Run `route` to fill it, or write its steps")]
+    #[error("the path from {from} to {to} is open. Write its steps")]
     OpenGap { from: String, to: String },
     #[error("the file {} is not read. Read the design with `load_design`", Repr(.path))]
     UnreadImport { path: String },
@@ -346,15 +294,6 @@ pub enum Fault {
         net: String,
         pip: PipName,
         place: Option<Location>,
-    },
-    #[error("no net is called {}. Correct the name, or put `*` for any text", Code(.0))]
-    UnknownNet(String),
-    #[error("no {}", no_path(.from, .to, .obstacle))]
-    NoPath {
-        from: String,
-        to: String,
-        /// What is on the shortest path, or `None` if the device has no path.
-        obstacle: Option<Obstacle>,
     },
     #[error("{driver} drives a wire that {other} already drives")]
     SecondDriver {
@@ -546,7 +485,7 @@ impl Diagnostic {
         self.location.as_ref().map(|location| location.line)
     }
 
-    /// Whether `route` can add what is missing.
+    /// Whether the fault is a gap.
     fn is_open(&self) -> bool {
         matches!(self.fault, Fault::OpenGap { .. })
     }
@@ -644,14 +583,6 @@ pub fn settled_but_open(found: Vec<Diagnostic>) -> Result<Vec<Diagnostic>, Desig
         return Ok(found);
     }
     Err(sorted(found))
-}
-
-/// `error` without the gaps.
-pub fn without_open(DesignError { diagnostics }: DesignError) -> DesignError {
-    let others = diagnostics.into_iter().filter(|found| !found.is_open());
-    DesignError {
-        diagnostics: others.collect(),
-    }
 }
 
 /// The error for `found`.

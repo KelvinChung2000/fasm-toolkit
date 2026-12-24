@@ -3,7 +3,6 @@
 The native extension compiles. Only the fault types are defined here.
 """
 
-from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -94,15 +93,6 @@ def occupy(design: Design, *, device: Device) -> Occupancy:
     Raises :class:`DesignError` with every other fault.
     """
     return _native.occupy(design, device=device)
-
-
-def route_design(design: Design, *, device: Device, nets: Sequence[str] = ()) -> Design:
-    """Return ``design`` with a path in the place of each gap.
-
-    ``nets`` has patterns for the nets to fill, with ``*`` for any text. No net moves
-    to make room. Raises :class:`DesignError` with each gap that has no free path.
-    """
-    return _native.route(design, device=device, nets=nets)
 
 
 def compile_design(design: Design, *, device: Device) -> FasmFile:

@@ -27,12 +27,6 @@ impl<'a> Bits<'a> {
         }
     }
 
-    /// Whether no feature gives a bit another value than `pip` does.
-    pub(crate) fn agrees(&self, pip: PipId, device: &Device) -> bool {
-        pip_bits(pip, device)
-            .all(|(bit, value)| (self.owners.get(&bit)).is_none_or(|owner| owner.value == value))
-    }
-
     /// Gives the bits of `feature` where `value` is set. Returns one fault for each earlier
     /// feature that gives a bit another value.
     pub(crate) fn set(
@@ -80,13 +74,4 @@ impl<'a> Bits<'a> {
             .flat_map(|part| self.set(Placed { part, span }, &one, device))
             .collect()
     }
-}
-
-/// The bits that switch `pip` on, each by its tile and its number, and the value of each.
-pub(crate) fn pip_bits(pip: PipId, device: &Device) -> impl Iterator<Item = ((u32, u32), bool)> {
-    device.pip_features(pip).flat_map(|feature| {
-        let bits = device.feature_data(feature).bits.iter();
-        bits.filter(|bit| bit.address == 0)
-            .map(move |bit| ((feature.tile.0, bit.number), bit.value))
-    })
 }

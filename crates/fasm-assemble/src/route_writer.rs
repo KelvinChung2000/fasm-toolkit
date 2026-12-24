@@ -120,10 +120,7 @@ impl<'a, 'n> Tree<'a, 'n> {
             start: position,
             tie_off,
             pips,
-            end: match sink {
-                Some(_) => End::Pin(end),
-                None => End::LastPip,
-            },
+            pin: sink.map(|_| end),
         };
         self.text(start, &track, sink)
     }
@@ -163,7 +160,7 @@ impl<'a, 'n> Tree<'a, 'n> {
 }
 
 /// The step for `pip`, which passes through a site.
-pub(crate) fn through_step(device: &Device, pip: PipId) -> Step {
+fn through_step(device: &Device, pip: PipId) -> Step {
     let through =
         (device.path_through(pip)).expect("a through step has a PIP that passes through a site");
     Step::Through {
@@ -173,22 +170,14 @@ pub(crate) fn through_step(device: &Device, pip: PipId) -> Step {
     }
 }
 
-/// Where a [`Track`] ends.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum End {
-    LastPip,
-    /// A pin on this wire.
-    Pin(WireId),
-    Wire(WireId),
-}
-
 /// The PIPs of a path in order.
-pub(crate) struct Track {
-    pub(crate) start: Position,
+struct Track {
+    start: Position,
     /// The tie-off that a path from a constant uses.
-    pub(crate) tie_off: Option<WireId>,
-    pub(crate) pips: Vec<PipId>,
-    pub(crate) end: End,
+    tie_off: Option<WireId>,
+    pips: Vec<PipId>,
+    /// The wire of the pin where the path ends. `None` if it ends after the last PIP.
+    pin: Option<WireId>,
 }
 
 impl Track {
@@ -200,20 +189,13 @@ impl Track {
             None => FoundStep::Wire(device.endpoints(pip).1),
         }
     }
-
-    fn pin(&self) -> Option<FoundStep> {
-        match self.end {
-            End::Pin(wire) => Some(FoundStep::Pin(wire)),
-            End::Wire(_) | End::LastPip => None,
-        }
-    }
 }
 
 /// The fewest steps, taken one after the other, that the reader turns into the PIPs of `track`.
 /// Each PIP with bits or through a site has its own step.
-pub(crate) fn fewest_steps(device: &Device, track: &Track) -> Vec<FoundStep> {
-    let Track { pips, end, .. } = track;
-    let pin = track.pin();
+fn fewest_steps(device: &Device, track: &Track) -> Vec<FoundStep> {
+    let pips = &track.pips;
+    let pin = track.pin.map(FoundStep::Pin);
     let mut position = track.start;
     let (mut done, mut is_at_start) = (0, true);
     let mut steps = Vec::new();
@@ -250,10 +232,6 @@ pub(crate) fn fewest_steps(device: &Device, track: &Track) -> Vec<FoundStep> {
             break;
         }
     }
-    if let End::Wire(wire) = *end
-        && steps.last() != Some(&FoundStep::Wire(wire))
-    {
-        steps.push(FoundStep::Wire(wire));
-    }
+
     steps
 }

@@ -7,8 +7,8 @@ use crate::plain_fasm::{
 };
 use crate::python::{Members, tuple};
 use fasm_assemble::{
-    Footprint, Hdl, LiftError, LiftWarning, Occupancy, RouteOptions, anchors, compile, footprint,
-    lift, occupy, route, stub,
+    Footprint, Hdl, LiftError, LiftWarning, Occupancy, anchors, compile, footprint, lift, occupy,
+    stub,
 };
 use fasm_device::{Device, PipId, SearchSpace, SiteId};
 use fasm_elaborate::{DesignError, ReadError, Renamed, load_design, write_design};
@@ -157,22 +157,6 @@ pub fn compile_file(path: PathBuf, device: &Bound<'_, PyDevice>) -> PyResult<Str
         ));
     }
     Ok(fasm::to_text(compiled(py, &design, &device.get().device)?))
-}
-
-/// Return a design with a path in the place of each gap.
-#[pyfunction(name = "route")]
-#[pyo3(signature = (design, *, device, nets))]
-pub fn route_design<'py>(
-    design: &Bound<'py, PyAny>,
-    device: &Bound<'py, PyDevice>,
-    nets: Vec<String>,
-) -> PyResult<Bound<'py, PyAny>> {
-    let py = design.py();
-    let types = DesignTypes::load(py)?;
-    let design = types.read_design(design)?;
-    let device = &device.get().device;
-    let routed = py.detach(|| route(&design, device, &RouteOptions { nets }));
-    types.design(&checked(py, routed)?)
 }
 
 /// The program at `path` and what the user names in it.

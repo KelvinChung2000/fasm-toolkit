@@ -14,5 +14,5 @@ pub use evaluate::{
     Reachable, Renamed, Role, Subject, addressed, evaluate, flat_program, name_at, names_at,
     with_macro,
 };
-pub use fault::{DesignError, Diagnostic, Fault, Location, Obstacle, TableEntry, Via, WireDriver};
+pub use fault::{DesignError, Diagnostic, Fault, Location, TableEntry, Via, WireDriver};
 pub use source::{ReadError, WrittenDesign, load_design, write_design};

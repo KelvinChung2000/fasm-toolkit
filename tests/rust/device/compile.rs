@@ -701,7 +701,7 @@ fn gap_is_a_fault(
 ) {
     let (design, device) = (fabric.design(&net(statements)), fabric.device());
     let faults = fabric.fill(faults);
-    let faults = faults.replace("FILL", "Run `route` to fill it, or write its steps");
+    let faults = faults.replace("FILL", "Write its steps");
     let error = compile(&design, &device).unwrap_err();
     assert_eq!(error.to_string(), faults);
     assert_eq!(codes(&error), vec!["open-gap"; faults.lines().count()]);
@@ -710,7 +710,7 @@ fn gap_is_a_fault(
 #[rstest]
 #[case::cells(
     "`n/1` = `pad/1`.Z ~> `mix 1`.I",
-    "line 4: the path from `pad/1`.Z to `mix 1`.I is open. Run `route` to fill it, or write its steps",
+    "line 4: the path from `pad/1`.Z to `mix 1`.I is open. Write its steps",
     "open-gap"
 )]
 #[case::net(
@@ -726,6 +726,42 @@ fn fault_shows_names_as_a_program_writes_them(
 ) {
     let design = format!("`pad/1` = PAD_SITE {{}}\n`mix 1` = MIX_SITE {{}}\n{statements}\n");
     fabric.assert_faults(&design, fault, &[code]);
+}
+
+/// `O` of `MIX1` is on one node with `I1` of the tiles after it, so nothing is open between them.
+#[rstest]
+#[case::pin("n = d.O ~> m.I1", "n = d.O -> m.I1")]
+#[case::list("n = d.O ~> [m.I1, e.I1]", "n = [d.O -> m.I1, d.O -> e.I1]")]
+#[case::steps_on_the_node("n = d.O ~> TILE1/TAP_OUT ~> m.I1", "n = d.O -> TILE1/TAP_OUT -> m.I1")]
+fn gap_between_two_names_of_one_node_is_not_open(
+    #[values(COLUMN, ROW)] fabric: Names,
+    #[case] gap: &str,
+    #[case] path: &str,
+) {
+    let cells = "m = MIX2 {}\nd = MIX1 {}\ne = MIX3 {}\n";
+    let [gap, path] = [gap, path].map(|net| fabric.compiled(&format!("{cells}{net}\n")).unwrap());
+    assert_eq!(gap, path);
+}
+
+/// A design made in code can have a net that lists only its pins.
+#[rstest]
+fn net_of_pins_alone_has_a_gap_to_each_sink(#[values(COLUMN, ROW)] fabric: Names) {
+    let mut design = fabric.design("src = PAD1 {}\nmix = MIX2 {}\nn = src.Z ~> mix.I0\n");
+    let Some(Item::Net(net)) = design.items.last_mut() else {
+        panic!("{design:?}")
+    };
+    let pin = |instance: &str, name: &str| Pin {
+        instance: instance.to_owned(),
+        name: name.to_owned(),
+    };
+    let kinds = [
+        NetStatementKind::Outpin(pin("src", "Z")),
+        NetStatementKind::Inpin(pin("mix", "I0")),
+    ];
+    let statements = kinds.map(|kind| NetStatement { kind, span: None });
+    net.statements = statements.into();
+    let error = compile(&design, &fabric.device()).unwrap_err();
+    assert_eq!(codes(&error), ["open-gap"]);
 }
 
 #[rstest]

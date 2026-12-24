@@ -2,7 +2,7 @@ use crate::placement::Placement;
 use fasm_device::{Constant, Device, DeviceError, PipId, WireId};
 use fasm_elaborate::Fault;
 use fasm_elaborate::unknown::pip_through;
-use fasmpp::{Route, RouteStart, Step};
+use fasmpp::{RouteStart, Step};
 
 /// Where a route is before its next step.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,14 +35,6 @@ pub(crate) enum FoundStep {
 }
 
 impl FoundStep {
-    /// The wire where the route is after the step.
-    pub(crate) fn exit(self, device: &Device) -> WireId {
-        match self {
-            Self::Wire(wire) | Self::Pin(wire) => wire,
-            Self::Through(pip) => device.endpoints(pip).1,
-        }
-    }
-
     /// The wire where the path to the step ends.
     pub(crate) fn entry(self, device: &Device) -> WireId {
         match self {
@@ -51,8 +43,6 @@ impl FoundStep {
         }
     }
 }
-
-const CHECKED: &str = "the names of a route without faults are known";
 
 pub(crate) fn find_wire(device: &Device, tile: &str, wire: &str) -> Result<WireId, DeviceError> {
     device.wire(device.tile(tile)?, wire)
@@ -81,26 +71,6 @@ pub(crate) fn find_step<'a>(
             FoundStep::Through(pip_through(device, entry, exit)?)
         }
     })
-}
-
-/// The wires where a route is before and after each of its hops, or the constant at its start.
-/// The route has no faults.
-pub(crate) fn way_points(
-    device: &Device,
-    placement: &Placement<'_>,
-    route: &Route,
-) -> (Position, Vec<FoundStep>) {
-    let start = match &route.start {
-        RouteStart::Pin(pin) => Position::Wire(placement.pin(pin, device).expect(CHECKED)),
-        RouteStart::Constant(constant) => Position::Constant(*constant),
-        RouteStart::Wire(name) => {
-            Position::Wire(find_wire(device, &name.tile, &name.wire).expect(CHECKED))
-        }
-    };
-    let mut tile = route.start.tile();
-    let steps = (route.hops.iter())
-        .map(|hop| find_step(device, placement, &hop.step, &mut tile).expect(CHECKED));
-    (start, steps.collect())
 }
 
 /// The names of the start of a route, for a fault.

@@ -18,7 +18,6 @@ from fasm_toolkit.compiler import (
     DesignError,
     Diagnostic,
     occupy,
-    route_design,
 )
 from fasm_toolkit.design import Design, load_design, write_design
 from fasm_toolkit.device import NodeId, PinDirection, PipId, PipKind
@@ -228,30 +227,6 @@ def elaborate(file: DesignArg, chipdb: ChipdbOpt) -> None:
     with _exit_on_faults(file, as_json=False):
         device = Device.open(chipdb)
         _write(load_design(file, device=device), device=device)
-
-
-@app.command(name="route")
-def route_command(
-    file: DesignArg,
-    chipdb: ChipdbOpt,
-    net: Annotated[
-        list[str] | None,
-        typer.Option(
-            metavar="PATTERN",
-            help="Net to fill, with * for any text. Repeat it for more. [default: all]",
-        ),
-    ] = None,
-) -> None:
-    """Write the flat design of a FASM++ file with a path in each gap (~>).
-
-    The file stays as it is. The output has no macros, functions, loops and imports.
-    Each gap gets a free path with the fewest PIPs, in the order of the text. No net
-    moves to make room, so the order can decide which gaps have a path.
-    """
-    with _exit_on_faults(file, as_json=False):
-        device = Device.open(chipdb)
-        design = load_design(file, device=device)
-        _write(route_design(design, device=device, nets=net or ()), device=device)
 
 
 @app.command(name="stub")

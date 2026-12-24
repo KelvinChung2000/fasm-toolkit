@@ -26,7 +26,7 @@ s[3].q ~> pad.I
 - Hover on a name shows its type and its value. In a macro, it shows the values of the first calls.
 - Hover on a Bel shows its pins and its settings. Hover on a setting shows its options.
 - Completion after `.` and `/` has the parts of the value before it. In `{ }` it has the settings of the Bel.
-- `~>` has another colour than `->`, because the path is still open there. `fasm-toolkit route` fills it.
+- `~>` has another colour than `->`, because the path is still open there. `compile` reports it.
 
 To build and install the extension with [Bun](https://bun.sh):
 

@@ -163,7 +163,7 @@ pub struct NetStatement {
     pub span: Option<Span>,
 }
 
-/// What a statement of a net says. `route` turns the pins of a net without a route into paths.
+/// What a statement of a net says. A pin of a net without a route is a gap from its driver.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum NetStatementKind {
     Outpin(Pin),

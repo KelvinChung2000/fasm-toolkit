@@ -15,7 +15,6 @@ from typer.testing import CliRunner
 
 from fasm_toolkit import (
     Address,
-    Constant,
     Design,
     DesignError,
     Device,
@@ -32,14 +31,11 @@ from fasm_toolkit import (
     load_design,
     occupy,
     parse_string,
-    route_design,
     write_design,
 )
 from fasm_toolkit.cli import app
 from fasm_toolkit.design import (
-    Hop,
     Inpin,
-    Link,
     NetStatement,
     Outpin,
     Pin,
@@ -161,46 +157,6 @@ def _pins(statement: NetStatement) -> list[Pin]:
             return []
 
 
-def _opened(net: Net) -> Net:
-    """Put one gap from the driver to each sink in the place of the routes."""
-    pins = [pin for statement in net.statements for pin in _pins(statement)]
-    constants = [
-        statement.kind.start
-        for statement in net.statements
-        if isinstance(statement.kind, Route)
-        and isinstance(statement.kind.start, Constant)
-    ]
-    driver, *sinks = dict.fromkeys([*constants, *pins])
-    routes = [
-        Route(start=driver, hops=(Hop(link=Link.GAP, step=sink),)) for sink in sinks
-    ]
-    return replace(net, statements=tuple(NetStatement(kind=route) for route in routes))
-
-
-def _ends(design: Design) -> dict[str, set[Pin]]:
-    return {
-        item.name: {pin for statement in item.statements for pin in _pins(statement)}
-        for item in design.items
-        if isinstance(item, Net)
-    }
-
-
-def test_route_fills_every_net_of_the_counter(device: Device, lifted: Design) -> None:
-    items = [_opened(item) if isinstance(item, Net) else item for item in lifted.items]
-    opened = replace(lifted, items=tuple(items))
-    routed = route_design(opened, device=device)
-    assert write_design(opened, device=device).text.count(" ~> ") == 166
-    assert " ~> " not in write_design(routed, device=device).text
-    assert _ends(routed) == _ends(lifted)
-    others = [item for item in routed.items if not isinstance(item, Net)]
-    assert others == [item for item in opened.items if not isinstance(item, Net)]
-    compile_design(routed, device=device)
-
-
-def test_route_leaves_a_routed_design_as_it_is(device: Device, lifted: Design) -> None:
-    assert route_design(lifted, device=device) == lifted
-
-
 def _inside(design: Design, tile: str) -> Design:
     """Return the logic cells of a tile and the nets that stay between them."""
     cells = {
@@ -252,22 +208,6 @@ def test_call_has_the_features_of_its_macro(
     }
     assert _settings(compile_design(called, device=device)) == expected
     assert sum(expected.values()) == 31
-
-
-def test_gap_in_a_macro_is_filled_for_every_call(
-    device: Device, cells: Design, tmp_path: Path
-) -> None:
-    items = [_opened(item) if isinstance(item, Net) else item for item in cells.items]
-    source = replace(cells, items=tuple(items))
-    calls = "for i in 0..3 {\n  u[i] = cells([X1Y8, X1Y9, X2Y8][i].A)\n}\n"
-    path = _macro_file(tmp_path, source, device=device, calls=calls)
-    routed = route_design(load_design(path, device=device), device=device)
-    assert " ~> " not in write_design(routed, device=device).text
-    cells_of = Counter(
-        item.place.split(".")[0] for item in routed.items if isinstance(item, Instance)
-    )
-    assert cells_of == {"X1Y8": 8, "X1Y9": 8, "X2Y8": 8}
-    compile_design(routed, device=device)
 
 
 def _sites(device: Device) -> list[SiteId]:

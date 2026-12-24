@@ -140,27 +140,40 @@ prohibit(region(X2Y1, X3Y14))
 - `sr` is an instance of `column`. `sr.d` and `sr.q` are pins that its macro names.
 - `prohibit` keeps the design out of the tiles between two corners.
 
-The [chip database](#chip-databases) of this fabric is in the repository. Unpack it, then route and
-compile the design:
+The [chip database](#chip-databases) of this fabric is in the repository. Unpack it, then write
+the flat design:
 
 ```
 xz -dc tests/data/fabulous/demo.bin.xz > chipdb.bin
-fasm-toolkit route shift.fasmpp --chipdb chipdb.bin > routed.fasmpp
-fasm-toolkit compile routed.fasmpp --chipdb chipdb.bin > shift.fasm
+fasm-toolkit elaborate shift.fasmpp --chipdb chipdb.bin > flat.fasmpp
 ```
 
-`route` writes a flat design with a path for each gap. These are some of its lines:
+The flat design has each cell and each net of the macros. These are some of its lines:
 
 ```
 sr.s[0].ff = X1Y13.A {
   LUT.O = I0
   FF = ON { cell = "u_shift/q_reg" }
 }
+sr.s[0].ff.O ~> sr.s[1].ff.I0
+1'b0 ~> dout.T
+```
+
+`compile` needs the steps of each path. Write them in the place of the gaps in `flat.fasmpp`, as in
+these two lines:
+
+```
 sr.s[0].ff.O -> X1Y13/JN2BEG6 -> X1Y12/J2MID_ABa_BEG0 -> LA_I0 -> sr.s[1].ff.I0
 1'b0 -> X0Y14/A_T -> dout.T
 ```
 
-`compile` writes the FASM, which starts with these lines:
+[`query route`](#search-the-device) finds such steps. When no gap is left, compile the design:
+
+```
+fasm-toolkit compile flat.fasmpp --chipdb chipdb.bin > shift.fasm
+```
+
+The FASM starts with these lines:
 
 ```
 { part = "eFPGA" }
@@ -328,7 +341,7 @@ or `1'b1`. Each step after that is a pin, a wire or a PIP. The last step can be 
 
 - `->` states the way to the next step. `compile` finds the one PIP there. If several PIPs fit,
   `compile` lists them, and you write the source wire of one of them as a step before it.
-- `~>` is a gap. `compile` reports it, and `route` fills it.
+- `~>` is a gap. `compile` reports it as a fault. Write its steps before you compile.
 - After a wire, a single name is a wire of the same tile. `SE6BEG0` above is in `INT_R_X41Y56`. If a
   value of the program has that name too, that is a fault. Write the wire with its tile then.
 
@@ -428,8 +441,8 @@ prohibit([X1Y13.B, X1Y13/LB_O])
 prohibit(X1Y13/LA_O -> JN2BEG6)
 ```
 
-`prohibit` binds the whole design: the lines above it, the macros and the imported files too. `route`
-finds no path in a prohibited part. A cell or a written path there is a fault.
+`prohibit` binds the whole design: the lines above it, the macros and the imported files too. A
+cell or a path in a prohibited part is a fault.
 
 - A prohibited wire keeps nets out of its whole node.
 - A prohibited PIP leaves its two wires free.
@@ -485,15 +498,14 @@ X1Y13.A.FF
 ### The flat form
 
 A flat design has no macros, functions, loops and imports. It has only cells, FASM lines, `prohibit`
-and nets. `elaborate` writes it with the gaps still open, and `route` writes it with paths in their
-place:
+and nets. `elaborate` writes it, with the gaps still open:
 
 ```
 fasm-toolkit elaborate shift.fasmpp --chipdb chipdb.bin
 ```
 
 The flat text is in the same language, so every command reads it, and it gives the same design. It
-has no comments. All nets come after all cells. `elaborate` and `route` do not change the source file.
+has no comments. All nets come after all cells. `elaborate` does not change the source file.
 
 ### Compile a design
 
@@ -501,31 +513,13 @@ A fault is an error in the design. `compile` lists every fault with its line, an
 it finds one. A fault in a macro or a function also names the calls around it:
 
 ```
-shift.fasmpp:17 (via sr = column(...) on line 26): the path from sr.s[0].ff.O to sr.s[1].ff.I0 is open. Run `route` to fill it, or write its steps
+shift.fasmpp:17 (via sr = column(...) on line 26): the path from sr.s[0].ff.O to sr.s[1].ff.I0 is open. Write its steps
 ```
 
 It rejects unknown names, two drivers on one wire, a step that no PIP makes, open gaps, and two
 features that give one bit different values. Where a net breaks, it suggests each PIP that would
 join it. `--json` writes the faults to stderr as JSON. The `code` of a fault, such as `open-gap`, is
 one word for its kind. `via` has the calls. `file` is there if the line is in an imported file.
-
-### Route the gaps
-
-`route` fills the gaps of every net, or of the nets that `--net` picks by name. `*` is any text. The
-other gaps stay open:
-
-```
-fasm-toolkit route shift.fasmpp --chipdb chipdb.bin --net din.O --net "sr.*"
-```
-
-- Each path has the fewest free PIPs, in the order of the flat text. It avoids the wires of other
-  nets, prohibited parts and features that give one bit two values. Fewest PIPs does not mean
-  lowest delay.
-- `route` moves no net to make room. If a gap has no free path, change the order of the nets, or
-  write some of the steps.
-- `route` does not search PIPs that need features in other tiles, such as those of a clock network.
-- A gap without a path is a fault that names both ends and what is in the way. `route` then writes
-  nothing.
 
 ### Search the device
 
@@ -545,7 +539,8 @@ fasm-toolkit query route X1Y13.A O X0Y14.A I --design shift.fasmpp --chipdb chip
 
 It avoids the wires and the Bels that the design uses, and starts anywhere that the net already
 reaches. To move a route, delete it first. Without `--design`, the device is empty. `--count` gives
-more routes. `query route` does not search routes through LUTs, nor the PIPs that `route` leaves out.
+more routes. `query route` does not search routes through LUTs, nor PIPs that need
+features in other tiles, such as those of a clock network.
 
 ### Lift FASM of nextpnr
 
@@ -606,7 +601,6 @@ from fasm_toolkit import (
     compile_design,
     footprint,
     load_design,
-    route_design,
     stub,
     write_design,
 )
@@ -614,9 +608,10 @@ from fasm_toolkit import (
 path = Path("shift.fasmpp")
 device = Device.open(Path("chipdb.bin"))
 design = load_design(path, device=device)
-routed = route_design(design, device=device, nets=["din.O", "sr.*"])
-print(write_design(routed, device=device).text)
-print(compile_design(route_design(routed, device=device), device=device).to_string())
+print(write_design(design, device=device).text)
+
+flat = load_design(Path("flat.fasmpp"), device=device)
+print(compile_design(flat, device=device).to_string())
 
 verilog = stub(path, ["column<stage, 4>"], device=device, hdl=Hdl.VERILOG)
 bel = anchors("stage", path, device=device)[0]
@@ -666,7 +661,7 @@ for pip in device.uphill(node):
 error if they are not known.
 `device.luts(site)` and `device.settings(site)` return the LUTs and the settings of a site,
 and `device.lut` and `device.setting` find one by its name.
-`load_design`, `route_design`, `compile_design`, `write_design`, `lift_design`, `occupy`,
+`load_design`, `compile_design`, `write_design`, `lift_design`, `occupy`,
 `anchors`, `footprint` and `stub` take the same `Device`.
 
 ### Adding FASM names
@@ -886,5 +881,5 @@ General*. The release workflow can also be run manually via
 
 ## Status and roadmap
 
-FASM++ has cells, nets, macros, functions and gaps that `route` fills. Low-level
+FASM++ has cells, nets, macros and functions. Gaps that `compile` fills and low-level
 bitstream hooks are planned.
