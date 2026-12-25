@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.0](https://github.com/KelvinChung2000/fasm-toolkit/compare/v0.1.3...v0.2.0) (2026-12-25)
+
+
+### Features
+
+* parse and write FASM with a Rust crate ([#25](https://github.com/KelvinChung2000/fasm-toolkit/issues/25)) ([56f3ab7](https://github.com/KelvinChung2000/fasm-toolkit/commit/56f3ab75180afb686d694ef6236359eb56614afa))
+
 ## [0.1.3](https://github.com/KelvinChung2000/fasm-toolkit/compare/v0.1.2...v0.1.3) (2026-12-18)
 
 
