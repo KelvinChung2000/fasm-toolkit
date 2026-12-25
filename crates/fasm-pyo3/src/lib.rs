@@ -9,7 +9,7 @@ pub use lines::{
     FeatureParts, LineTypes, read_annotation, read_annotations, read_feature, read_line,
 };
 use pyo3::prelude::*;
-pub use python::{Members, read_all, read_field, tuple, unexpected};
+pub use python::{Members, tuple};
 
 pyo3::import_exception!(fasm_toolkit.errors, FasmSyntaxError);
 pyo3::import_exception!(fasm_toolkit.errors, FasmValidationError);

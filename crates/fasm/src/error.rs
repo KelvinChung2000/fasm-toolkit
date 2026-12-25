@@ -36,11 +36,6 @@ pub enum ValidationError {
     NumberTooWide { value: BigUint, width: u64 },
     #[error("a plain decimal cannot declare the width {width}. Use a format with a radix")]
     PlainWithWidth { width: u64 },
-    #[error(
-        "the text has {bytes} bytes, but a FASM++ file has at most {}. Split it with `import`",
-        u32::MAX
-    )]
-    TextTooLong { bytes: usize },
 }
 
 /// The first fault in a FASM text. Lines and columns count from one, columns in characters.
