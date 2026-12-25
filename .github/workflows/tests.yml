@@ -4,6 +4,9 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   rust:
     runs-on: ubuntu-latest
@@ -18,7 +21,7 @@ jobs:
       - name: Lint
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test the crates
-        run: cargo test --workspace --exclude fasm-python --locked
+        run: cargo test --workspace --locked
 
   test:
     runs-on: ubuntu-latest
@@ -32,7 +35,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install dependencies
-        run: uv sync --dev --all-extras
+        run: uv sync
       - name: Test with python ${{ matrix.python-version }}
         run: uv run pytest
 
@@ -44,7 +47,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install dependencies
-        run: uv sync --dev --all-extras
+        run: uv sync
       - name: Install the reference fasm package
         run: |
           uv venv "$RUNNER_TEMP/fasm"
@@ -60,6 +63,6 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install dependencies
-        run: uv sync --dev
+        run: uv sync
       - name: Run the pre-commit hooks
         run: uv run pre-commit run --all-files --show-diff-on-failure

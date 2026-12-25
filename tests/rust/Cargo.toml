@@ -3,6 +3,7 @@ name = "fasm-tests"
 version = "0.0.0"
 description = "The Rust tests of the workspace"
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish = false

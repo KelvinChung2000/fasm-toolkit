@@ -4,7 +4,8 @@ dynamic = ["version"]
 description = "A modern FPGA Assembly (FASM) parser and manipulation toolkit with a typed IR"
 readme = "README.md"
 requires-python = ">=3.11"
-license = { text = "Apache-2.0" }
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 authors = [
     { name = "Kelvin Chung", email = "kinglokchung2000@gmail.com" },
 ]
@@ -14,8 +15,8 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Programming Language :: Rust",
-    "License :: OSI Approved :: Apache Software License",
     "Operating System :: OS Independent",
     "Topic :: Scientific/Engineering :: Electronic Design Automation (EDA)",
 ]
@@ -30,9 +31,6 @@ fasm-toolkit = "fasm_toolkit.cli:app"
 [project.urls]
 Homepage = "https://github.com/KelvinChung2000/fasm-toolkit"
 Repository = "https://github.com/KelvinChung2000/fasm-toolkit"
-
-[project.optional-dependencies]
-docs = ["sphinx", "sphinx-rtd-theme", "myst-parser"]
 
 [build-system]
 requires = ["maturin>=1.16,<2"]
@@ -72,6 +70,7 @@ dev = [
     "ty",
     "pre-commit",
 ]
+docs = ["sphinx", "sphinx-rtd-theme", "myst-parser"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests/python"]

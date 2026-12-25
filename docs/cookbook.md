@@ -83,6 +83,8 @@ Selections match by `prefix`, exact `name`, an arbitrary `predicate`, or
 `Editor`: `insert_before`, `insert_after`, and `append`.
 
 ```python
+from fasm_toolkit import FasmLine
+
 editor = edit(file)
 header = editor.select(name="BLOCK_A.LUT.INIT")
 out = editor.insert_before(header, (FasmLine(comment=" --- block A ---"),)).commit()
