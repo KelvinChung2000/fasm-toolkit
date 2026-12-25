@@ -91,7 +91,7 @@ print(fasm.fasm_tuple_to_string(merged), end="")
 
 Invalid input raises a subclass of `fasm_toolkit.FasmError`, where `fasm` raises
 `Exception` or `AssertionError`. Each line is converted to the old types, so parsing
-takes 26% to 29% longer than `parse_file` on three of the designs below.
+takes 61% to 65% longer than `parse_file` on the designs [below](#speed).
 
 New code should use the main API:
 
@@ -110,28 +110,25 @@ New code should use the main API:
 
 The table compares `parse_file` with the ANTLR parser of the `fasm` package
 ([commit `2f57ccb`](https://github.com/openXC7/fasm/tree/2f57ccb)), without import time
-(median of 7 runs). The designs are in `tests/data/openxc7`. The
-fasm-toolkit times are from version 0.1.0, before its parser moved to Rust.
+(median of 7 runs). fasm-toolkit is at commit `0994af8`, which has the Rust parser. The
+designs are in `tests/data/openxc7`.
 
 | Design | Lines | ANTLR | fasm-toolkit | Speed-up |
 |---|---:|---:|---:|---:|
-| LiteX DDR, Arty S7 | 171,682 | 0.85 s | 0.34 s | 2.5x |
-| LiteX DDR, Kintex-7 | 285,188 | 1.47 s | 0.50 s | 2.9x |
-| LiteX Linux, VC707 | 371,339 | 1.96 s | 0.68 s | 2.9x |
-| Sonata Linux | 859,472 | 4.78 s | 1.58 s | 3.0x |
-| CDC6000, VC707 | 1,708,572 | 9.52 s | 3.37 s | 2.8x |
+| LiteX DDR, Arty S7 | 171,682 | 1.01 s | 0.15 s | 6.7x |
+| LiteX DDR, Kintex-7 | 285,188 | 1.66 s | 0.25 s | 6.7x |
+| LiteX Linux, VC707 | 371,339 | 2.19 s | 0.33 s | 6.6x |
+| Sonata Linux | 859,472 | 5.25 s | 0.76 s | 6.9x |
+| CDC6000, VC707 | 1,708,572 | 10.19 s | 1.49 s | 6.9x |
 
-The times are from CPython 3.11 on Linux with a Ryzen 9 7950X.
+The times are from CPython 3.13 on Linux with a Core Ultra 7 155H.
 
 Garbage collection is paused for the whole process during a parse, because a
 parse creates many objects and frees almost none.
 
-ANTLR is faster in two cases:
-
-- **Many assignments.** In generated files, ANTLR was faster above about 23%
-  assignment lines, and 1.8x as fast when every line was an assignment. The
-  five designs above have 3% to 5%.
-- **Small files.** fasm-toolkit takes about 45 ms longer to import.
+The `fasm` package is faster on small files, because fasm-toolkit takes about 45 ms longer
+to import. To start Python, read the 617-line Blinky design and format it takes 74 ms with
+fasm-toolkit and 36 ms with `fasm`.
 
 ## Command line
 
@@ -174,10 +171,10 @@ uv run ruff format      # format
 uv run ty check         # type-check the library
 cargo test --workspace                         # test the Rust crates
 cargo clippy --workspace --all-targets         # lint the Rust code
-uv sync --extra docs && uv run sphinx-build -b html docs docs/_build/html  # docs
+uv run --group docs sphinx-build -b html docs docs/_build/html  # docs
 ```
 
-A build needs a [Rust toolchain](https://rustup.rs). `uv sync` and `uv run` build
+A build needs a [Rust toolchain](https://rustup.rs), version 1.93 or later. `uv sync` and `uv run` build
 the native module again when a Rust file changes.
 
 Install the git hooks with `uv run pre-commit install`.
@@ -189,13 +186,13 @@ environment there to build the native module. `nix flake check` builds the packa
 All tests are in `tests`. `tests/python` has the tests of the Python package, `tests/rust`
 is a crate with the tests of the Rust crates and `tests/data` has the files that the tests read.
 
-The parity tests in `tests/python/test_parity.py` compare output against a reference
-`fasm` checkout in a sibling `../fasm` directory and are skipped when it is not
-present.
+The parity tests in `tests/python/test_parity.py` compare output with the reference `fasm`
+package. Set `FASM_REFERENCE_PYTHON` to a Python interpreter that has `fasm` installed.
+Without it, the tests use `../fasm/.venv/bin/python`, and are skipped when that is absent.
 
 `tests/python/test_openxc7_designs.py` compares output on 13 real designs with digests
-recorded from the `fasm` package, so it needs no checkout. It takes about 70 s and
-1.5 GB of memory. To skip it, pass `--ignore tests/python/test_openxc7_designs.py`.
+recorded from the `fasm` package, so it needs no checkout. It takes about 35 s and
+2 GB of memory. To skip it, pass `--ignore tests/python/test_openxc7_designs.py`.
 
 ## Releasing
 
