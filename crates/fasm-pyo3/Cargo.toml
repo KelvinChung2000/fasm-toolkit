@@ -3,6 +3,7 @@ name = "fasm-pyo3"
 version.workspace = true
 description = "PyO3 conversions between the lines of the fasm-toolkit crate and those of the fasm_toolkit Python package"
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish = false

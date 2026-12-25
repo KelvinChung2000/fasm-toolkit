@@ -3,6 +3,7 @@ name = "fasm-toolkit"
 version.workspace = true
 description = "FPGA Assembly (FASM) model, parser and writer"
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 readme = "../../README.md"
