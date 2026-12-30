@@ -21,7 +21,7 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Electronic Design Automation (EDA)",
 ]
 dependencies = [
-    "typer>=0.16",
+    "typer>=0.30.1",
     "loguru>=0.7",
 ]
 
@@ -33,7 +33,7 @@ Homepage = "https://github.com/KelvinChung2000/fasm-toolkit"
 Repository = "https://github.com/KelvinChung2000/fasm-toolkit"
 
 [build-system]
-requires = ["maturin>=1.16,<2"]
+requires = ["maturin>=1.17.1,<2"]
 build-backend = "maturin"
 
 [tool.maturin]
